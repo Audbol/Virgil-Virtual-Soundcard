@@ -68,6 +68,7 @@ use std::{
 };
 use trust_dns_client::{
 	op::Message as DnsMessage,
+	rr::RecordType,
 	serialize::binary::{BinDecodable, BinEncodable, BinEncoder},
 };
 
@@ -183,6 +184,27 @@ impl Broadcaster {
 			};
 
 			for query in message.queries() {
+				// Inferno/Virgil patch: answer A queries for a service's host
+				// name once (several services share one host name).
+				if matches!(query.query_type(), RecordType::A | RecordType::ANY) {
+					let cfg = config.read().unwrap();
+					let host = cfg.services.iter().find(|service| {
+						service.port() != 0 && service.service_hostname() == query.name()
+					});
+					if let Some(service) = host {
+						send_buf.clear();
+						if service.host_a_response(query.name()).emit(&mut BinEncoder::new(&mut send_buf)).is_ok() {
+							let sent = if query.mdns_unicast_response() {
+								tx.send_to(&send_buf, addr).await.map(|_| ())
+							} else {
+								tx.send_multicast(&send_buf).await.map(|_| ())
+							};
+							if let Err(err) = sent {
+								log::warn!("Failed to send mDNS host address response (requested by {addr}): {err}");
+							}
+						}
+					}
+				}
 				for service in config.read().unwrap().services.iter().filter(|service| {
 					if service.service_type() == query.name() {
 						return true;

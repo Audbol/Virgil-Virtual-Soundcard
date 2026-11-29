@@ -169,6 +169,38 @@ impl Service {
 	}
 
 	#[inline(always)]
+	/// The host name the service's SRV record points to (its A records' name).
+	pub fn service_hostname(&self) -> &DnsName {
+		&self.service_hostname
+	}
+
+	/// Inferno/Virgil patch: a response answering an A query for the
+	/// service's host name, for resolvers that look the SRV target up
+	/// themselves instead of using the additional records.
+	pub fn host_a_response(&self, queried: &DnsName) -> DnsMessage {
+		let mut response = DnsMessage::new();
+		let mut header = DnsHeader::new();
+		header.set_authoritative(true);
+		header.set_message_type(DnsMessageType::Response);
+		header.set_op_code(DnsOpCode::Query);
+		response.set_header(header);
+		for addr in self.ip_addresses.iter() {
+			if let IpAddr::V4(v4) = addr {
+				let mut record = DnsRecord::new();
+				record
+					.set_dns_class(DnsClass::IN)
+					.set_rr_type(DnsRecordType::A)
+					.set_data(Some(RData::A(*v4)))
+					.set_name(queried.clone()) // as asked: some resolvers compare exactly
+					.set_ttl(self.ttl)
+					.set_mdns_cache_flush(true);
+				response.add_answer(record);
+			}
+		}
+		response
+	}
+
+	#[inline(always)]
 	/// The IP addresses this service is available on.
 	pub fn ip_addresses(&self) -> &BTreeSet<IpAddr> {
 		&self.ip_addresses
@@ -346,6 +378,16 @@ impl ServiceBuilder {
 			ttl: 120,
 			additional_txt: None,
 		}))
+	}
+
+	/// Inferno/Virgil patch: sets the host name the SRV record points to
+	/// (default: the service name), e.g. the device's host name, as Dante
+	/// devices do. A name with spaces or '@' is not a host name that every
+	/// resolver accepts.
+	pub fn hostname(mut self, host: impl IntoDnsName) -> Result<Self, BadDnsNameError> {
+		let local = DnsName::from_labels(["local"]).unwrap();
+		self.0.service_hostname = host.into_name().map_err(|_| BadDnsNameError)?.append_domain(&local).map_err(|_| BadDnsNameError)?;
+		Ok(self)
 	}
 
 	/// Sets the TTL of the service.

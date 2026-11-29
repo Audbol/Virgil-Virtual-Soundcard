@@ -43,6 +43,13 @@ fn multicast_ip_to_name(addr: Ipv4Addr) -> Name {
   .unwrap()
 }
 
+/// Virgil patch: the host name channel and bundle records point to, in lower
+/// case: the SRV target is sent in lower case (canonical form), so the A
+/// record carries the same bytes for resolvers that compare them exactly.
+fn device_host_name(self_info: &DeviceInfo) -> Name {
+  Name::from_labels([self_info.friendly_hostname.to_lowercase().as_bytes()]).unwrap()
+}
+
 impl DeviceMDNSResponder {
   pub fn start(
     self_info: Arc<DeviceInfo>,
@@ -111,7 +118,12 @@ impl DeviceMDNSResponder {
           return None;
         }
       };
+      // Virgil patch: the SRV record points to the device's host name, as
+      // on Dante hardware, not to "<channel>@<device>.local": older Dante
+      // firmware (original Brooklyn) never subscribed to such a target.
       let mut b = ServiceBuilder::new(service_type("_netaudio-chan"), name, self_info.flows_control_port)
+        .unwrap()
+        .hostname(device_host_name(self_info))
         .unwrap()
         .add_ip_address(IpAddr::V4(self_info.ip_address))
         .add_txt_truncated("txtvers=2")
@@ -192,6 +204,8 @@ impl DeviceMDNSResponder {
       Name::from_labels([format!("{}@{}", bundle_id, self_info.friendly_hostname).as_bytes()]).unwrap();
     let handle = self.handle.read().unwrap();
     let service = ServiceBuilder::new(service_type("_netaudio-bund"), name, self_info.flows_control_port)
+      .unwrap()
+      .hostname(device_host_name(self_info))
       .unwrap()
       .add_ip_address(IpAddr::V4(self_info.ip_address))
       .add_txt_truncated("txtvers=1")

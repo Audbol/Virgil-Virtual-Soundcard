@@ -43,6 +43,24 @@ pub struct AdvertisedBundle {
   pub media_addr: SocketAddr,
 }
 
+/// Start code of flow requests, for transmitters that don't advertise dbcp1.
+pub const DEFAULT_DBCP1: u16 = 0x1102;
+
+/// "max,min" (current firmware) or a single value (older firmware) -> (max, min).
+pub fn parse_fpp(s: &str) -> Option<(u16, u16)> {
+  let (max, min) = match s.split_once(',') {
+    Some((a, b)) => (a.trim().parse().ok()?, b.trim().parse().ok()?),
+    None => {
+      let v: u16 = s.trim().parse().ok()?;
+      (v, v)
+    }
+  };
+  if min > max {
+    return Some((min, max));
+  }
+  Some((max, min))
+}
+
 #[derive(Debug, Clone)]
 pub struct AdvertisedChannel {
   pub addr: SocketAddr,
@@ -271,25 +289,34 @@ impl MdnsClient {
         break;
       }
     }
-    let (fpp1, fpp2) = result
+    // Virgil patch: older Dante firmware (original Brooklyn) advertises a
+    // single "fpp=N" and no dbcp1 (only dbcp=0x1005); both were required,
+    // so its channels were never resolved. A single value is both limits;
+    // dbcp1 is only carried along (requests always use start code 0x1102).
+    let fpp_txt = result
       .properties
       .get("fpp")
-      .ok_or(Box::new(io::Error::from(io::ErrorKind::NotFound)))?
-      .split_once(",")
-      .ok_or(Box::new(io::Error::from(io::ErrorKind::InvalidData)))?;
+      .ok_or(Box::new(io::Error::from(io::ErrorKind::NotFound)))?;
+    let (fpp1, fpp2) = parse_fpp(fpp_txt).ok_or_else(|| {
+      error!("unable to parse fpp={fpp_txt} of {full_name}");
+      Box::new(io::Error::from(io::ErrorKind::InvalidData))
+    })?;
     let ch = AdvertisedChannel {
       addr: result.addr,
       tx_channels_per_flow: parse_int("nchan")?,
       tx_channel_id: parse_int("id")? as u16,
       bits_per_sample: parse_int("enc").or_else(|_| parse_int("en"))? as u32,
-      dbcp1: parse_int("dbcp1")? as u16,
-      fpp_min: fpp2.parse()?,
-      fpp_max: fpp1.parse()?,
+      dbcp1: match result.properties.get("dbcp1") {
+        Some(_) => parse_int("dbcp1")? as u16,
+        None => DEFAULT_DBCP1,
+      },
+      fpp_min: fpp2,
+      fpp_max: fpp1,
       min_rx_latency_ns: parse_int("latency_ns")?,
       multicast,
     };
     if ch.fpp_max == 0 {
-      error!("ignoring advertised channel {full_name}: fpp {fpp1},{fpp2}");
+      error!("ignoring advertised channel {full_name}: fpp {fpp_txt}");
       return Err(Box::new(io::Error::from(io::ErrorKind::InvalidData)));
     }
     Self::check_advertised(&full_name, ch.tx_channels_per_flow, ch.bits_per_sample, ch.min_rx_latency_ns)?;
@@ -330,5 +357,20 @@ impl MdnsClient {
       return Err(Box::new(io::Error::from(io::ErrorKind::InvalidData)));
     }
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod virgil_fpp_tests {
+  use super::parse_fpp;
+
+  #[test]
+  fn fpp_formats() {
+    assert_eq!(parse_fpp("32,2"), Some((32, 2))); // current firmware: max,min
+    assert_eq!(parse_fpp("2"), Some((2, 2))); // original Brooklyn (RedNet 3)
+    assert_eq!(parse_fpp("4,16"), Some((16, 4)));
+    assert_eq!(parse_fpp(""), None);
+    assert_eq!(parse_fpp("a,b"), None);
+    assert_eq!(parse_fpp("70000"), None);
   }
 }
