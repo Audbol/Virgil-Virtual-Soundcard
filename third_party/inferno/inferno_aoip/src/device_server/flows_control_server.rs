@@ -7,6 +7,8 @@ use tokio::sync::Mutex;
 
 use super::flows_tx::{FlowsTransmitter, FPP_MAX, MAX_FLOWS};
 use crate::protocol::flows_control::{FlowControlError, FlowHandle};
+const HEADER_LEN: usize = req_resp::HEADER_LENGTH;
+
 use crate::{
   byte_utils::{make_u16, read_0term_str_from_buffer},
   device_info::DeviceInfo,
@@ -67,8 +69,19 @@ pub async fn run_server(
               }
             })
             .collect_vec();
-          let fpp = make_u16(c[offset], c[offset + 1]);
-          let rx_flow_name_offset = make_u16(c[offset + 2], c[offset + 3]) as usize;
+          // Virgil patch: after the channel list comes the (packet) offset of
+          // a block [u16, u16, fpp, flow name offset]. Current firmware puts
+          // that block right there, which the fixed offset assumed; older
+          // firmware (original Brooklyn, e.g. RedNet 3: start code 0x1004)
+          // puts it after the device name, so follow the pointer.
+          let block = make_u16(c[16 + num_channels as usize * 2], c[17 + num_channels as usize * 2]) as usize;
+          // (c is the packet after its HEADER_LEN-byte header.)
+          let (fpp, rx_flow_name_offset) = if block >= HEADER_LEN && block - HEADER_LEN + 8 <= c.len() {
+            let b = block - HEADER_LEN;
+            (make_u16(c[b + 4], c[b + 5]), make_u16(c[b + 6], c[b + 7]) as usize)
+          } else {
+            (make_u16(c[offset], c[offset + 1]), make_u16(c[offset + 2], c[offset + 3]) as usize)
+          };
 
           let req_bytes = request.into_storage();
           let (hostname, rx_flow_name) = match (

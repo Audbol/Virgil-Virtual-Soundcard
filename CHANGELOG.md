@@ -1,9 +1,10 @@
 # Changelog
 
-## 0.8.4
+## 0.8.5
 - **Routing to and from older Dante hardware (original Brooklyn, e.g. Focusrite RedNet 3).** A user's Wireshark capture showed two causes, one per direction:
   - *RedNet → Virgil showed "Unresolved".* The older firmware announces its channels with a single `fpp=2` (frames per packet) and without `dbcp1`; Virgil required both and quietly ignored the channel. A single value now counts as both limits and `dbcp1` is optional. Tested with the RedNet's exact announcement: Virgil now asks it for the flow (48 kHz, 24 bit, 2 frames per packet).
   - *Virgil → RedNet stayed at "Flow creation in progress".* Virgil's channel records pointed to the host name `Out 1@Virgil-pi5.local` (a space and an `@`, different capitals in the two records) and Virgil did not answer address lookups for it. They now point to the device's host name (`virgil-pi5.local`, as Dante hardware does) and Virgil answers address lookups for it.
+  - With that, the RedNet's flow requests reached Virgil but were refused ("invalid flow request, bad name offsets", every 5 s): the older firmware places the frames-per-packet value and the flow name elsewhere in the request, behind a pointer that current firmware also sends. Virgil now follows the pointer; the RedNet's exact request (from the user's log) is accepted and answered, and current-format requests work as before.
 
 ## 0.8.3
 From network fuzzing (9.2 million packets on every Dante port and PTP, also under AddressSanitizer: no memory-safety problems) and monkey testing of the control panel, its API, the configuration and the web panel (no crashes, hangs or leaks); these are their fixes, together with the ones since 0.8.2.
