@@ -141,6 +141,16 @@ impl<P: ProxyToSamplesBuffer> FlowsReceiverInternal<P> {
             if wrapped_diff(now, timestamp).unsigned_abs() > sample_rate as usize {
               super::rx_stats::recv_error();
               Self::log_error(sd, format_args!("dropping packet with timestamp {timestamp}, now is {now}"));
+              // The transmitter is sending: keep its flow alive (keepalives go
+              // to last_source, the flow timeout reads last_packet_time) even
+              // though the audio is not written. Typically our clock has not
+              // locked yet (a start or reload steps it by decades a few
+              // seconds later); without keepalives the transmitter dropped the
+              // flow and the subscription broke for ~10 s after every start.
+              if write {
+                sd.last_packet_time.store(ref_instant.elapsed().as_secs() as _, Ordering::Relaxed);
+              }
+              sd.last_source = Some(src);
               continue;
             }
           }
@@ -811,20 +821,23 @@ mod tests {
       errors_suppressed: 0,
     };
     let sender = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
-    // Returns whether the packet was taken (only those set last_source).
-    // write=false: the drop check comes first, and the global rx_stats
+    // Returns (taken, source kept alive). A dropped packet is logged (which
+    // sets error_log_quiet_until) but still keeps the flow alive: its sender
+    // becomes the keepalive target. write=false: the global rx_stats
     // counters other tests read are left alone.
     let send_and_receive = |sd: &mut SocketData<P>, clock: &mut MediaClock, ts: Clock| {
       sd.last_source = None;
+      sd.error_log_quiet_until = None;
+      sd.errors_suppressed = 0;
       sender.send_to(&packet_at(ts, sr, 16), addr).unwrap();
       let mut b = [0u8; 16];
       let give_up = Instant::now() + Duration::from_secs(2);
       while sd.socket.peek_from(&mut b).is_err() && Instant::now() < give_up {}
       FlowsReceiverInternal::<P>::receive(sd, sr, clock, Instant::now(), false);
-      sd.last_source.is_some()
+      (sd.error_log_quiet_until.is_none(), sd.last_source.is_some())
     };
-    assert!(!send_and_receive(&mut sd, &mut clock, now.wrapping_add(10 * sr as usize)));
-    assert!(!send_and_receive(&mut sd, &mut clock, now.wrapping_sub(10 * sr as usize)));
-    assert!(send_and_receive(&mut sd, &mut clock, now));
+    assert_eq!(send_and_receive(&mut sd, &mut clock, now.wrapping_add(10 * sr as usize)), (false, true));
+    assert_eq!(send_and_receive(&mut sd, &mut clock, now.wrapping_sub(10 * sr as usize)), (false, true));
+    assert_eq!(send_and_receive(&mut sd, &mut clock, now), (true, true));
   }
 }
