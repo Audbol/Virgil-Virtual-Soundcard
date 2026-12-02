@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.6
+- **No more ~10 s outage of received channels after every start or Settings save.** Until Virgil's clock has locked to the Dante clock leader (a few seconds after a start, or after a saved setting restarts the engine), received audio is stamped far from Virgil's own time and is dropped (since 0.8.1). The dropped packets also stopped Virgil's keepalives to the transmitter, so a Yamaha Tio ended the flow; Virgil then timed it out and re-made the subscription about 10 s later. Dropped packets now keep the flow alive: tested with two Virgils, keepalives go out from the first packet instead of only after the clock locks.
+
 ## 0.8.5
 - **Routing to and from older Dante hardware (original Brooklyn, e.g. Focusrite RedNet 3).** A user's Wireshark capture showed two causes, one per direction:
   - *RedNet → Virgil showed "Unresolved".* The older firmware announces its channels with a single `fpp=2` (frames per packet) and without `dbcp1`; Virgil required both and quietly ignored the channel. A single value now counts as both limits and `dbcp1` is optional. Tested with the RedNet's exact announcement: Virgil now asks it for the flow (48 kHz, 24 bit, 2 frames per packet).
