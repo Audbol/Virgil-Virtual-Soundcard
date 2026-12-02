@@ -178,5 +178,9 @@ TEST(soundcard_loopback_half_ms_tick) { loopback(8, 500); }
 TEST(soundcard_loopback_half_ms_tick_128_channels) { loopback(kMaxChannels, 500); }
 // Wi-Fi latencies: 150 ms receive, 120 ms transmit, beyond the drivers' ring.
 TEST(soundcard_loopback_wifi_latencies) { loopback(8, 1000, 150000, 120000); }
+// Above 4 ms the transmit latency is split evenly between the engine and the
+// sending thread: at 6 ms Inferno reads frames 3.5 ms (not 2.5 ms) after
+// their media time; the stamps, and so the latency, stay the same.
+TEST(soundcard_loopback_split_tx_latency) { loopback(8, 1000, 20000, 6000); }
 
 TEST_MAIN()

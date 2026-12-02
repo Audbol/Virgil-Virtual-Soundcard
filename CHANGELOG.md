@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.8.6
+- **Transmit latency shared between the audio engine and the sending thread.** The engine had to finish each tick within 1.5 ms of its due time whatever the transmit latency, so on Windows a 1.5-2 ms stall still left a short gap in the audio to the network (a user's report: 11 such gaps in 30 min at 6 ms). Above about 4 ms both now get the same room, (transmit latency - one tick) / 2 each: at 6 ms 2.5 ms each instead of 1.5 and 3.5. Audio is still stamped the transmit latency ahead, so no latency changes. The transmit latency suggestion now checks both threads (each needs its latest time seen + 0.5 ms).
+- The diagnostics report shows how long the audio engine itself works per tick (mean and worst), so a busy Virgil (many channels) can be told apart from a stalled computer.
 - **No more ~10 s outage of received channels after every start or Settings save.** Until Virgil's clock has locked to the Dante clock leader (a few seconds after a start, or after a saved setting restarts the engine), received audio is stamped far from Virgil's own time and is dropped (since 0.8.1). The dropped packets also stopped Virgil's keepalives to the transmitter, so a Yamaha Tio ended the flow; Virgil then timed it out and re-made the subscription about 10 s later. Dropped packets now keep the flow alive: tested with two Virgils, keepalives go out from the first packet instead of only after the clock locks.
 
 ## 0.8.5

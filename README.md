@@ -232,23 +232,30 @@ recent log, to attach to a bug report.
 ### Transmit latency and the mixing tick
 
 Virgil's sending thread hands each frame to the network a *send delay* after
-its media time (two mixing ticks + 0.5 ms: 2.5 ms at the default 1 ms tick)
-and stamps it *transmit latency* ahead. What is left over is the room the
-thread has to wake up late; when it wakes later than that, audio to the
-network is dropped (*Dropouts and diagnostics* lists it). Hence the minimum:
-two ticks + 1.5 ms, i.e. 3.5 ms at the 1 ms tick.
+its media time and stamps it *transmit latency* ahead. The transmit latency is
+the room two threads share when the computer stalls: the audio engine must
+have mixed a frame before it is sent (send delay − one tick), and the sending
+thread's packets should reach the receiver before their stamp (transmit
+latency − send delay). At the minimum, two ticks + 1.5 ms (3.5 ms at the 1 ms
+tick), the send delay is two ticks + 0.5 ms: 1.5 ms for the engine, 1 ms for
+the sending thread. Above about 4 ms they get equal room, (transmit latency −
+one tick) / 2 each (2.5 ms each at 6 ms), the engine at most 5 ms (a larger,
+Wi-Fi latency is left for the network). Either way the audio is stamped the
+transmit latency ahead: the split changes no latency. When a thread is later
+than its room, audio is dropped (*Dropouts and diagnostics* lists it).
 
 **How to choose.** Start with the default (4 ms; 6 ms on Windows) and use the
 computer as you normally do, with a Dante device receiving Virgil's channels.
-While packets go out, Virgil records the latest wakeup of its sending thread.
-After 30 minutes of sending, Settings (next to *Transmit latency*, in every
-Virgil Control app and the web panel) and *Dropouts and diagnostics* show a
-suggestion: send delay + the latest wakeup seen + 1 ms of margin, rounded up
-to 0.5 ms, between the minimum and 40 ms:
+While packets go out, Virgil records the latest wakeup of its sending thread
+and, while an app plays, the latest end of an engine tick. After 30 minutes
+of sending, Settings (next to *Transmit latency*, in every Virgil Control app
+and the web panel) and *Dropouts and diagnostics* show a suggestion: the
+smallest setting, in 0.5 ms steps between the minimum and 40 ms, that gives
+each thread its latest time seen + 0.5 ms of margin:
 
 * *can be lowered to X ms*: *Apply suggestion* puts it in the field; press
   *Apply* to save it. It only suggests going down by 0.5 ms or more.
-* *should be raised to X ms*: the thread came within 1 ms of the limit, or
+* *should be raised to X ms*: a thread came within 0.5 ms of its limit, or
   audio was dropped (the number of late sends is given). Raise it.
 * *the transmit latency of X ms is right*: nothing to do.
 
@@ -271,8 +278,8 @@ latency plus the receiver's latency.
 
 **Mixing tick.** *Mixing tick* in Settings (`tick_us` in `[device]`) is how
 often Virgil moves audio between the apps and the network: *1 ms (default)* or
-*0.5 ms (lower latency, more CPU)*. At 0.5 ms the send delay is 1.5 ms and the
-minimum transmit latency 2.5 ms, so a fast computer can go down to 2.5–3 ms.
+*0.5 ms (lower latency, more CPU)*. At 0.5 ms the minimum transmit latency is
+2.5 ms (send delay 1.5 ms), so a fast computer can go down to 2.5–3 ms.
 The cost:
 
 * CPU: the engine wakes twice as often and busy-waits `spin_us` (50 us) before

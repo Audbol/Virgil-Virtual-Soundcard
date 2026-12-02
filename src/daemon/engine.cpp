@@ -481,9 +481,10 @@ void Engine::tick_loop() {
       continue;
     }
     sleep_until_ns(deadline, spin);
+    const int64_t woke = mono_ns();
     {
       // Late by more than the drivers' margin: their audio missed the tick.
-      const int64_t late = mono_ns() - deadline;
+      const int64_t late = woke - deadline;
       if (late > period_ns / 2) hdr_->late_ticks.fetch_add(1, std::memory_order_relaxed);
       atomic_max(max_late_ns_, late);
       if (late > overdue_ns) {
@@ -601,6 +602,12 @@ void Engine::tick_loop() {
       zero_frames(dtx_.data(), dtmask, txch, next + dtring_ / 2 - P, P);
     }
 
+    {
+      const int64_t work = mono_ns() - woke;
+      atomic_max(max_work_ns_, work);
+      work_ns_total_.fetch_add(uint64_t(work > 0 ? work : 0), std::memory_order_relaxed);
+      work_ticks_.fetch_add(1, std::memory_order_relaxed);
+    }
     next += P;
   }
 }
@@ -745,6 +752,9 @@ EngineCounters Engine::counters() {
   c.overdue_episodes = overdue_episodes_.load(std::memory_order_relaxed);
   c.stalls = stalls_.load(std::memory_order_relaxed);
   c.max_late_ns = max_late_ns_.exchange(0, std::memory_order_relaxed);
+  c.max_work_ns = max_work_ns_.exchange(0, std::memory_order_relaxed);
+  c.work_ns_total = work_ns_total_.load(std::memory_order_relaxed);
+  c.work_ticks = work_ticks_.load(std::memory_order_relaxed);
   c.rx_lost_late_samples = rx_lost_late_.load(std::memory_order_relaxed);
   c.resyncs = resyncs_.load(std::memory_order_relaxed);
   c.max_offset_ns = max_offset_ns_.exchange(0, std::memory_order_relaxed);

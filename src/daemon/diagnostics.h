@@ -27,6 +27,9 @@ struct TxLatencyObservation {
   double worst_lag_ms = 0;   // worst sending-thread wakeup lag
   uint64_t late_sends = 0;   // wakeups after the transmit latency (audio dropped)
   double worst_late_ms = 0;  // worst of those
+  // Worst engine tick (wake-up lateness + its own work) while an app was
+  // attached: the engine needs send delay - one tick of slack for it.
+  double worst_engine_ms = 0;
   double current_ms = 4;     // transmit latency in use
 };
 struct TxLatencySuggestion {
@@ -39,12 +42,13 @@ struct TxLatencySuggestion {
   double suggested_ms = 0;  // == current_ms unless Lower / Raise (0 while collecting)
   double min_ms = 0;        // smallest valid setting at this tick
   uint64_t late_sends = 0;
+  double worst_engine_ms = 0;
   double worst_lag_ms = 0;
   const char* confidence = "";  // "low" | "medium" | "high" ("" while collecting)
   std::string text;             // one sentence for the settings and the hints
 };
 constexpr double kTxSuggestNeededS = 30 * 60;  // only offered after this much sending
-constexpr double kTxSuggestMarginMs = 1.0;     // on top of the worst lag
+constexpr double kTxSuggestMarginMs = 0.5;     // on top of each thread's worst lateness
 constexpr double kTxSuggestMaxMs = 40.0;       // validate_config's maximum
 TxLatencySuggestion suggest_tx_latency(const TxLatencyObservation& o);
 const char* tx_suggestion_state_name(TxLatencySuggestion::State s);       // "collecting" | "ready"
@@ -123,6 +127,10 @@ class Diagnostics {
   double worst_age_ms_ = 0;  // since reset
   uint64_t near_late_packets_ = 0;  // older than the receive latency, still played (since reset)
   double worst_stall_ms_ = 0;  // since reset
+  // The engine's own work per tick (since reset): worst, and sum / count
+  // for the mean.
+  double worst_work_ms_ = 0;
+  uint64_t work_ns_sum_ = 0, work_ticks_sum_ = 0;
   double worst_wakeup_lag_ms_ = 0;  // sending thread, late or not (since reset)
   uint64_t send_lag_over_[4] = {};  // wakeups later than 0.5 / 1 / 2 / 4 ms (since reset)
   int64_t last_stall_ms_ = 0;  // an engine stall was seen in this sample (wall ms)

@@ -74,16 +74,32 @@ struct Config {
   // How far capture reads trail the clock (drivers): Inferno already applies
   // the Dante receive latency; this only covers the hand-over ticks.
   uint32_t rx_latency_frames() const { return 3 * period_frames(); }
-  // How long after its media time a mixed frame is handed to the network:
-  // the tick that mixes it ends one tick later, plus room for one packet and
-  // scheduling jitter. tx_latency_us must cover this plus the network.
-  // At 48 kHz a packet holds up to 32 frames (0.67 ms): with a 0.5 ms tick
-  // the 1.5 ms delay covers the tick, one packet and ~0.3 ms of jitter.
-  uint32_t tx_send_delay_us() const { return 2 * tick_us + 500; }
-  // Smallest transmit latency validate_config accepts: the send delay plus
-  // 1 ms for the sending thread to wake late (3.5 ms at a 1 ms tick, 2.5 ms
-  // at 0.5 ms).
-  uint32_t min_tx_latency_us() const { return tx_send_delay_us() + 1000; }
+  // How long after its media time a mixed frame is handed to the network.
+  // The transmit latency (how far ahead packets are stamped) is split
+  // between two threads that both wake late when the computer stalls:
+  //   - the engine, whose tick mixes [T-P, T) and must finish before the
+  //     frames are sent: send delay - one tick of slack;
+  //   - the sending thread, whose packets should reach the receiver before
+  //     their stamp: transmit latency - send delay of slack.
+  // The minimum, 2 ticks + 0.5 ms (one tick, one packet of up to 0.67 ms at
+  // 48 kHz and a little jitter), leaves the engine 1 tick + 0.5 ms. Above it
+  // the two get equal slack, (transmit latency - tick) / 2 each, the engine
+  // at most kMaxEngineSlackUs: a large (Wi-Fi) latency is for the network.
+  // Packets are still stamped the transmit latency ahead, so this changes no
+  // latency, only which thread may be how late.
+  static constexpr uint32_t kMaxEngineSlackUs = 5000;
+  static uint32_t tx_send_delay_for(uint32_t tick_us, uint32_t tx_latency_us) {
+    const uint32_t base = 2 * tick_us + 500;
+    const uint32_t even = uint32_t((uint64_t(tx_latency_us) + tick_us) / 2);
+    const uint32_t cap = tick_us + kMaxEngineSlackUs;
+    const uint32_t d = even < cap ? even : cap;
+    return d > base ? d : base;
+  }
+  uint32_t tx_send_delay_us() const { return tx_send_delay_for(tick_us, tx_latency_us); }
+  // Smallest transmit latency validate_config accepts: the minimal send
+  // delay plus 1 ms for the sending thread to wake late (3.5 ms at a 1 ms
+  // tick, 2.5 ms at 0.5 ms).
+  uint32_t min_tx_latency_us() const { return 2 * tick_us + 500 + 1000; }
   uint32_t tx_lead_frames() const {
     return tx_lead_us ? us_to_frames(tx_lead_us) : 2 * period_frames();
   }

@@ -37,6 +37,11 @@ struct EngineCounters {
   // skipped ahead (audio paused) without realigning the drivers.
   uint64_t stalls = 0;
   int64_t max_late_ns = 0;     // latest tick wake-up since the last sample
+  // Time a tick spends working (mixing, copying), from its wake-up to its
+  // end: the engine's own share of a late tick. Worst since the last
+  // sample; sum and count cumulative (for the mean).
+  int64_t max_work_ns = 0;
+  uint64_t work_ns_total = 0, work_ticks = 0;
   uint64_t resyncs = 0;        // media clock realigned while running (clock steps)
   // Frames of received audio that Inferno wrote after the engine had handed
   // them to the apps for the last time: arrived too late and lost.
@@ -166,6 +171,8 @@ class Engine {
   std::atomic<uint64_t> overdue_episodes_{0};
   std::atomic<uint64_t> stalls_{0};
   std::atomic<int64_t> max_late_ns_{0};
+  std::atomic<int64_t> max_work_ns_{0};
+  std::atomic<uint64_t> work_ns_total_{0}, work_ticks_{0};
   std::atomic<uint64_t> rx_lost_late_{0};
   std::atomic<int64_t> max_offset_ns_{0};
   std::array<std::atomic<uint64_t>, kMaxTxClients> underrun_ticks_{};

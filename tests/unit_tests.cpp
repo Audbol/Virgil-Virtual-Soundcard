@@ -1825,26 +1825,30 @@ TEST(tx_latency_suggestion_logic) {
   o.observed_s = 0;
   CHECK(suggest_tx_latency(o).text.find("0 of 30 min") != std::string::npos);
 
-  // Ready: send delay 2.5 + 0.12 + 1 = 3.62, rounded up to 4.
+  // Ready. At 3.5 ms (1 ms tick) the send delay is 2.5 ms: the sending
+  // thread has 1 ms, enough for 0.12 + 0.5 margin.
   o.observed_s = 1800;
   o.worst_lag_ms = 0.12;
   r = suggest_tx_latency(o);
   CHECK(r.state == S::State::Ready && r.direction == S::Direction::Lower);
-  CHECK(r.suggested_ms == 4.0 && r.min_ms == 3.5 && std::string(r.confidence) == "low");
+  CHECK(r.suggested_ms == 3.5 && r.min_ms == 3.5 && std::string(r.confidence) == "low");
   CHECK(std::string(tx_suggestion_direction_name(r.direction)) == "lower");
-  CHECK(r.text.find("can be lowered to 4 ms (now 6 ms)") != std::string::npos);
+  CHECK(r.text.find("can be lowered to 3.5 ms (now 6 ms)") != std::string::npos);
   CHECK(r.text.find("over 30 min of sending, low confidence") != std::string::npos);
-  // Exactly on a 0.5 ms step stays there.
+  // Exactly the 1 ms the sending thread has at 3.5 ms stays there; more
+  // needs 4 ms (send delay still 2.5 ms: 1.5 ms).
   o.worst_lag_ms = 0.5;
-  CHECK(suggest_tx_latency(o).suggested_ms == 4.0);
+  CHECK(suggest_tx_latency(o).suggested_ms == 3.5);
   o.worst_lag_ms = 0.51;
-  CHECK(suggest_tx_latency(o).suggested_ms == 4.5);
+  CHECK(suggest_tx_latency(o).suggested_ms == 4.0);
   // Never below the smallest valid setting (2.5 ms at the 0.5 ms tick).
   o.tick_us = 500;
   o.worst_lag_ms = 0;
   r = suggest_tx_latency(o);
   CHECK(r.suggested_ms == 2.5 && r.min_ms == 2.5);
-  o.worst_lag_ms = 0.5;  // 1.5 + 0.5 + 1 = 3.0
+  o.worst_lag_ms = 0.5;  // 2.5 - send delay 1.5 = 1.0 >= 0.5 + 0.5
+  CHECK(suggest_tx_latency(o).suggested_ms == 2.5);
+  o.worst_lag_ms = 0.6;  // 3.0: send delay 1.75, 1.25 left
   CHECK(suggest_tx_latency(o).suggested_ms == 3.0);
   // Odd hand-edited tick: the minimum 2.1 ms rounds up to 2.5.
   o.tick_us = 300;
@@ -1854,7 +1858,7 @@ TEST(tx_latency_suggestion_logic) {
   // No churn: 4.2 -> 4.0 is less than 0.5 ms down, so keep.
   o.tick_us = 1000;
   o.current_ms = 4.2;
-  o.worst_lag_ms = 0.3;  // 3.8 -> 4.0
+  o.worst_lag_ms = 0.8;  // needs 1.3 ms: 4.0 (1.5 ms)
   r = suggest_tx_latency(o);
   CHECK(r.direction == S::Direction::Keep && r.suggested_ms == 4.2);
   CHECK(r.text.find("The transmit latency of 4.2 ms is right") != std::string::npos);
@@ -1865,20 +1869,20 @@ TEST(tx_latency_suggestion_logic) {
 
   // Too little margin, no dropouts yet: raise (by any amount).
   o.current_ms = 3.5;
-  o.worst_lag_ms = 0.8;  // 4.3 -> 4.5
+  o.worst_lag_ms = 1.2;  // needs 1.7 ms: 4.5 (send delay 2.75, 1.75 left)
   r = suggest_tx_latency(o);
   CHECK(r.direction == S::Direction::Raise && r.suggested_ms == 4.5);
-  CHECK(r.text.find("should be raised to 4.5 ms (now 3.5 ms): the sending thread woke up to 0.8 ms late") !=
+  CHECK(r.text.find("should be raised to 4.5 ms (now 3.5 ms): the sending thread woke up to 1.2 ms late") !=
         std::string::npos);
 
   // Late sends: always above the current setting.
   o.current_ms = 4;
   o.worst_lag_ms = 4.2;
   o.late_sends = 3;
-  o.worst_late_ms = 4.2;  // 2.5 + 4.2 + 1 = 7.7 -> 8
+  o.worst_late_ms = 4.2;  // needs 4.7 ms: 10.5 (send delay 5.75, 4.75 left)
   r = suggest_tx_latency(o);
-  CHECK(r.direction == S::Direction::Raise && r.suggested_ms == 8.0 && r.late_sends == 3);
-  CHECK(r.text.find("raised to 8 ms (now 4 ms): 3 late sends dropped audio") != std::string::npos);
+  CHECK(r.direction == S::Direction::Raise && r.suggested_ms == 10.5 && r.late_sends == 3);
+  CHECK(r.text.find("raised to 10.5 ms (now 4 ms): 3 late sends dropped audio") != std::string::npos);
   o.worst_lag_ms = 0;  // lag figures missing: still at least 0.5 ms more
   o.worst_late_ms = 0;
   o.late_sends = 1;
@@ -1891,6 +1895,26 @@ TEST(tx_latency_suggestion_logic) {
   o.current_ms = 40;
   r = suggest_tx_latency(o);
   CHECK(r.direction == S::Direction::Keep && r.text.find("too busy") != std::string::npos);
+
+  // The engine's share. 6 ms: 2.5 ms each, covering an engine 1.9 ms late
+  // and a sending thread 2.0 ms late (both + 0.5): keep.
+  o = TxLatencyObservation();
+  o.observed_s = 1800;
+  o.current_ms = 6;
+  o.worst_lag_ms = 2.0;
+  o.worst_engine_ms = 1.9;
+  r = suggest_tx_latency(o);
+  CHECK(r.direction == S::Direction::Keep && r.text.find("the audio engine 1.9 ms") != std::string::npos);
+  // An engine 3 ms late needs a send delay of 4.5 ms: 8 ms.
+  o.worst_lag_ms = 0.2;
+  o.worst_engine_ms = 3.0;
+  r = suggest_tx_latency(o);
+  CHECK(r.direction == S::Direction::Raise && r.suggested_ms == 8.0);
+  CHECK(r.text.find("the audio engine finished its ticks up to 3.0 ms late") != std::string::npos);
+  // Its share stops at 5 ms (send delay 6 ms from 11 ms on): asked for no
+  // more than that.
+  o.worst_engine_ms = 9.0;
+  CHECK(suggest_tx_latency(o).suggested_ms == 11.0);
 
   // Confidence by hours observed.
   o = TxLatencyObservation();
@@ -1944,19 +1968,19 @@ TEST(diagnostics_tx_latency_suggestion_observation) {
   send(1200, 12);  // lag 0.25 ms
   s = d.tx_latency_suggestion();
   CHECK(s.state == TxLatencySuggestion::State::Ready && s.observed_s == 1800 && s.current_ms == 5);
-  // 2.5 + 0.25 + 1 = 3.75 -> 4
-  CHECK(s.direction == TxLatencySuggestion::Direction::Lower && s.suggested_ms == 4.0);
+  // 0.25 + 0.5 fits in the 1 ms the sending thread has at 3.5 ms
+  CHECK(s.direction == TxLatencySuggestion::Direction::Lower && s.suggested_ms == 3.5);
   const std::string j = d.json(t);
   CHECK(j.find("\"state\":\"ready\"") != std::string::npos && j.find("\"direction\":\"lower\"") != std::string::npos);
-  CHECK(j.find("\"suggested_ms\":4") != std::string::npos && j.find("\"tick_us\":1000") != std::string::npos);
+  CHECK(j.find("\"suggested_ms\":3.5") != std::string::npos && j.find("\"tick_us\":1000") != std::string::npos);
   // ... as a hint for every UI, and in the report.
-  CHECK(j.find("Transmit latency can be lowered to 4 ms (now 5 ms)") != std::string::npos);
+  CHECK(j.find("Transmit latency can be lowered to 3.5 ms (now 5 ms)") != std::string::npos);
   CHECK(j.find("Dante receivers keep their own latency setting") != std::string::npos);
   CHECK(d.report(t).find("transmit latency suggestion (tick 1000 us, 1800 s of sending") != std::string::npos);
   vc::Diagnostics g;
   CHECK(vc::parse_diagnostics(j, &g));
   CHECK(g.tx_suggestion.present && g.tx_suggestion.ready && g.tx_suggestion.direction == "lower");
-  CHECK(g.tx_suggestion.suggested_ms == 4.0 && g.tx_suggestion.suggested_text() == "4");
+  CHECK(g.tx_suggestion.suggested_ms == 3.5 && g.tx_suggestion.suggested_text() == "3.5");
   CHECK(g.tx_suggestion.tick_us == 1000 && g.tx_suggestion.actionable());
   vc::TxSuggestion only;
   CHECK(vc::parse_tx_suggestion(j, &only) && only.text == g.tx_suggestion.text);
@@ -1975,9 +1999,21 @@ TEST(diagnostics_tx_latency_suggestion_observation) {
   d.sample(c, cfg, t += 1000);
   s = d.tx_latency_suggestion();
   CHECK(s.direction == TxLatencySuggestion::Direction::Raise && s.late_sends == 2);
-  CHECK(s.suggested_ms == 9.5);  // 2.5 + 6 + 1
-  CHECK(d.json(t).find("Raise Transmit latency to 9.5 ms in Settings") != std::string::npos);
-  CHECK(d.json(t).find("should be raised to 9.5 ms (now 5 ms): 2 late sends") != std::string::npos);
+  // 6 + 0.5 for the sending thread: 12.5 ms (send delay capped at 6 ms)
+  CHECK(s.suggested_ms == 12.5);
+  CHECK(d.json(t).find("Raise Transmit latency to 12.5 ms in Settings") != std::string::npos);
+  CHECK(d.json(t).find("should be raised to 12.5 ms (now 5 ms): 2 late sends") != std::string::npos);
+  // The engine's lateness + work, with an app attached, is observed too;
+  // its work per tick is reported.
+  c.tx_running_wakeups += 1500;
+  c.max_late_ns = 1200000;
+  c.max_work_ns = 300000;
+  c.work_ns_total += 1000 * 150000ull;
+  c.work_ticks += 1000;
+  d.sample(c, cfg, t += 1000);
+  CHECK(d.tx_latency_suggestion().worst_engine_ms > 1.49 && d.tx_latency_suggestion().worst_engine_ms < 1.51);
+  CHECK(d.report(t).find("audio engine work per tick: mean 0.15 ms, worst 0.30 ms") != std::string::npos);
+  CHECK(d.json(t).find("\"engine_work_worst_ms\":0.3") != std::string::npos);
 
   // A new tick starts over (the send delay depends on it) ...
   cfg.tick_us = 500;
@@ -2000,6 +2036,13 @@ TEST(config_half_ms_tick) {
   CHECK(parse_config("[device]\ntick_us = 500\ntx_latency_us = 2500\n", &c, &err));
   CHECK(validate_config(&c, &err));
   CHECK(c.period_frames() == 24 && c.tx_send_delay_us() == 1500 && c.min_tx_latency_us() == 2500);
+  // The split (see tx_send_delay_for): the minimum up to 3 ticks + 1 ms, then
+  // equal slack for the engine and the sending thread, the engine's at most
+  // 5 ms.
+  CHECK(Config::tx_send_delay_for(1000, 3500) == 2500 && Config::tx_send_delay_for(1000, 4000) == 2500);
+  CHECK(Config::tx_send_delay_for(1000, 6000) == 3500 && Config::tx_send_delay_for(1000, 5000) == 3000);
+  CHECK(Config::tx_send_delay_for(1000, 11000) == 6000 && Config::tx_send_delay_for(1000, 200000) == 6000);
+  CHECK(Config::tx_send_delay_for(500, 4000) == 2250 && Config::tx_send_delay_for(500, 2500) == 1500);
   CHECK(c.tx_lead_frames() == 48);
   Config low;
   parse_config("[device]\ntick_us = 500\ntx_latency_us = 2400\n", &low, &err);
