@@ -3,7 +3,9 @@
 
 #include <atomic>
 #include <functional>
+#include <memory>
 #include <mutex>
+#include <thread>
 #include <string>
 #include <vector>
 
@@ -47,7 +49,8 @@ class ControlServer {
   bool start(uint16_t port, bool remote);
   // After a reload: listen again if remote access was turned on or off.
   void set_remote(bool remote);
-  void stop() { http_.stop(); }
+  void stop();
+  ~ControlServer() { stop(); }
 
  private:
   HttpResponse handle(const HttpRequest& r);
@@ -58,6 +61,9 @@ class ControlServer {
   HttpResponse save_config(const HttpRequest& r, bool local);
   HttpResponse diagnostics_report();
   HttpResponse set_running(bool on);
+  // Dante network view (/api/network): the latest scan, and a new one in
+  // the background when the last is older than kNetworkRescanMs.
+  HttpResponse network_json();
 
   DaemonContext* ctx_;
   HttpServer http_;
@@ -68,6 +74,13 @@ class ControlServer {
   // (looked up once per address; guarded by ctx_->mutex).
   uint32_t adapter_addr_ = 0;
   std::string adapter_name_;
+  // Network view state (own lock: a scan takes seconds).
+  std::mutex net_mutex_;
+  std::thread net_thread_;
+  bool net_scanning_ = false;
+  int64_t net_started_ms_ = 0, net_done_ms_ = 0;
+  std::string net_result_;  // JSON from the last scan, "" before the first
+  std::string net_address_; // address it scanned from
 };
 
 // Wall clock in ms since the Unix epoch (diagnostics timestamps).

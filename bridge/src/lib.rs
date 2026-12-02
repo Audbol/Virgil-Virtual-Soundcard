@@ -242,6 +242,36 @@ pub extern "C" fn vg_dante_set_clock(last_sync: i64, shift: i64, freq_scale: f64
     usrvclock::publish(Some(usrvclock::ClockOverlay { clock_id: 1, last_sync, shift, freq_scale }));
 }
 
+/// Read-only view of the Dante network (see inferno_aoip::network_view):
+/// every device advertising Dante control and its receive channels'
+/// subscriptions, as JSON. Blocks for a few seconds (mDNS browsing, then one
+/// request per page of channels per device). Runs on its own runtime, so it
+/// does not depend on (or disturb) a running device. The string is freed with
+/// vg_dante_free_string; NULL on an invalid address or a panic.
+#[no_mangle]
+pub extern "C" fn vg_dante_network_scan(bind_ip: *const c_char) -> *mut c_char {
+    let ip = match unsafe { cstr(bind_ip) }.and_then(|s| s.parse::<Ipv4Addr>().ok()) {
+        Some(ip) => ip,
+        None => return std::ptr::null_mut(),
+    };
+    let result = std::panic::catch_unwind(|| {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().ok()?;
+        let devices = rt.block_on(inferno_aoip::network_view::scan(ip, std::time::Duration::from_millis(1200)));
+        CString::new(inferno_aoip::network_view::to_json(&devices)).ok()
+    });
+    match result {
+        Ok(Some(c)) => c.into_raw(),
+        _ => std::ptr::null_mut(),
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn vg_dante_free_string(s: *mut c_char) {
+    if !s.is_null() {
+        unsafe { drop(CString::from_raw(s)) };
+    }
+}
+
 /// Version shown as the device's software version in Dante Controller.
 #[no_mangle]
 pub extern "C" fn vg_dante_set_version(major: u32, minor: u32, patch: u32) {

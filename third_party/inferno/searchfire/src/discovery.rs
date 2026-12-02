@@ -222,6 +222,40 @@ impl Discovery {
 			//deadline += forgiveness.elapsed(); // Add the time we spent processing the packet to the deadline
 		}
 	}
+
+	/// Inferno/Virgil patch: sends one query and collects every response that
+	/// answers it until `window` has passed (browsing: each device answers a
+	/// PTR query separately). Responses are returned in arrival order.
+	pub async fn collect_query(
+		self,
+		types: &[DnsRecordType],
+		fqdn: &DnsName,
+		window: Duration,
+	) -> Result<Vec<DnsResponse>, MultiIpIoError> {
+		let query_packet = query_packet(false, &types, &fqdn)?;
+		let socket = self.socket.into_async().await?;
+		socket.send_multicast(&query_packet).await?;
+		let mut socket_recv = socket.recv(vec![0; 9000]);
+		let deadline = tokio::time::Instant::now() + window;
+		let mut out = Vec::new();
+		loop {
+			let ((recv_size, _origin), packet) = match tokio::time::timeout_at(deadline, socket_recv.recv_multicast()).await {
+				Ok(Ok(recv)) => recv,
+				Ok(Err(err)) => return Err(err),
+				Err(_) => return Ok(out),
+			};
+			if recv_size == 0 {
+				continue;
+			}
+			let response = match DnsMessage::from_bytes(&packet[..recv_size]) {
+				Ok(response) if response.message_type() == DnsMessageType::Response => DnsResponse::from(response),
+				_ => continue,
+			};
+			if response.answers().iter().any(|answer| answer.name() == fqdn) {
+				out.push(response);
+			}
+		}
+	}
 }
 impl Discovery {
 	async fn impl_run(self, handler: EventHandler, shutdown_rx: Option<tokio::sync::oneshot::Receiver<()>>) -> Result<(), MultiIpIoError> {

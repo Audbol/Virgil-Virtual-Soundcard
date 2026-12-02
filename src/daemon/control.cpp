@@ -6,6 +6,7 @@
 #include <fstream>
 #include <sstream>
 
+#include "virgil/dante_bridge.h"
 #include "virgil/engine.h"
 #include "virgil/log.h"
 #include "virgil/net.h"
@@ -103,6 +104,62 @@ bool ControlServer::start(uint16_t port, bool remote) {
   return http_.start(0x7F000001, port, handler);
 }
 
+void ControlServer::stop() {
+  http_.stop();
+  std::thread t;
+  {
+    std::lock_guard<std::mutex> l(net_mutex_);
+    t = std::move(net_thread_);
+  }
+  if (t.joinable()) t.join();  // a scan ends within seconds
+}
+
+namespace {
+constexpr int64_t kNetworkRescanMs = 8000;
+}
+
+HttpResponse ControlServer::network_json() {
+  std::string address;
+  {
+    std::lock_guard<std::mutex> l(ctx_->mutex);
+    if (ctx_->engine) address = ipv4_to_string(ctx_->engine->interface_address());
+  }
+  const int64_t now = wall_ms();
+  Json j;
+  j.begin_obj();
+  std::lock_guard<std::mutex> l(net_mutex_);
+  if (address.empty() || address == "0.0.0.0") {
+    j.kvb("available", false).kv("reason", "Virgil is not on the Dante network (stopped or starting)");
+    j.end_obj();
+    return {200, "application/json", j.take(), ""};
+  }
+  // Only while someone looks: a scan starts when asked for and the last
+  // one is old (or was made from another address).
+  if (!net_scanning_ && (net_result_.empty() || now - net_done_ms_ >= kNetworkRescanMs || address != net_address_)) {
+    if (net_thread_.joinable()) net_thread_.join();  // finished: net_scanning_ is false
+    net_scanning_ = true;
+    net_started_ms_ = now;
+    net_thread_ = std::thread([this, address] {
+      char* out = vg_dante_network_scan(address.c_str());
+      std::string result = out ? out : "";
+      vg_dante_free_string(out);
+      std::lock_guard<std::mutex> g(net_mutex_);
+      if (!result.empty()) {
+        net_result_ = std::move(result);
+        net_address_ = address;
+      }
+      net_done_ms_ = wall_ms();
+      net_scanning_ = false;
+    });
+  }
+  j.kvb("available", true).kvb("scanning", net_scanning_).kv("address", address);
+  j.kv("age_s", net_result_.empty() ? -1.0 : double(now - net_done_ms_) / 1000.0);
+  std::string body = j.take();
+  // The scan's own JSON object ({"devices":[...]}) as "result".
+  body += ",\"result\":" + (net_result_.empty() ? std::string("null") : net_result_) + "}";
+  return {200, "application/json", body, ""};
+}
+
 void ControlServer::set_remote(bool remote) {
   if (remote == remote_ || !port_) return;
   http_.stop();
@@ -161,6 +218,7 @@ HttpResponse ControlServer::handle(const HttpRequest& r) {
     if (r.path == "/api/diagnostics")
       return {200, "application/json", ctx_->diag.json(wall_ms()), ""};
     if (r.path == "/api/diagnostics/report") return diagnostics_report();
+    if (r.path == "/api/network") return network_json();
     return json_error(404, "not found");
   }
 

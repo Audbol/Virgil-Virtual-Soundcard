@@ -96,6 +96,7 @@ pub mod device_info;
 pub mod device_server;
 mod mdns_client;
 mod media_clock;
+pub mod network_view;
 mod protocol;
 mod ring_buffer;
 mod state_storage;

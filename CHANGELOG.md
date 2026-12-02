@@ -1,5 +1,8 @@
 # Changelog
 
+## 0.8.7
+- **Dante network view** in the control panel: every Dante device on the network and what it receives from whom, as a wiring diagram (senders left, receivers right, one wire per pair of devices, its colour the connection status, click it for the channels) and a card per device. View only: nothing is changed on any device. Devices are found by mDNS and asked for their receive channels over the Dante control protocol, only while the section is open; also at `/api/network`. Tested with Virgils on a test network (two directions, 64 channels over two pages, an unresolved subscription); read the same way as network-audio-controller reads Dante hardware.
+
 ## 0.8.6
 - **Transmit latency shared between the audio engine and the sending thread.** The engine had to finish each tick within 1.5 ms of its due time whatever the transmit latency, so on Windows a 1.5-2 ms stall still left a short gap in the audio to the network (a user's report: 11 such gaps in 30 min at 6 ms). Above about 4 ms both now get the same room, (transmit latency - one tick) / 2 each: at 6 ms 2.5 ms each instead of 1.5 and 3.5. Audio is still stamped the transmit latency ahead, so no latency changes. The transmit latency suggestion now checks both threads (each needs its latest time seen + 0.5 ms).
 - The diagnostics report shows how long the audio engine itself works per tick (mean and worst), so a busy Virgil (many channels) can be told apart from a stalled computer.

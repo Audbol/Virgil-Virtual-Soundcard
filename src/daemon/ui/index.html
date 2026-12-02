@@ -102,6 +102,34 @@ footer { color: var(--muted); font-size: 12px; text-align: center; }
 .namegrid label span { font-family: var(--mono); font-size: 11.5px; text-align: right; }
 .namegrid input { padding: 5px 7px; }
 .namegrid input:invalid { border-color: var(--bad); }
+.wires { margin-top: 12px; overflow-x: auto; }
+.wires svg { display: block; width: 100%; }
+.wires .node rect { fill: var(--panel-2); stroke: var(--line); }
+.wires .node.self rect { stroke: var(--accent); }
+.wires .node.missing rect { stroke-dasharray: 4 3; fill: none; }
+.wires .node.missing text { fill: var(--muted); }
+.wires .node text { fill: var(--text); font-size: 12.5px; font-weight: 600; }
+.wires .colhead { fill: var(--muted); font-size: 11px; font-weight: 600; letter-spacing: .04em; }
+.wires .wire { fill: none; stroke-linecap: round; opacity: .85; cursor: pointer; }
+.wires .wire:hover, .wires .wire.sel { opacity: 1; }
+.wires .hit { fill: none; stroke: transparent; stroke-width: 14; cursor: pointer; }
+.wires .wlabel { font-size: 11px; font-weight: 600; fill: var(--text); paint-order: stroke; stroke: var(--panel); stroke-width: 4px; pointer-events: none; }
+.wires .ok { stroke: var(--ok); } .wires .warn { stroke: var(--warn); } .wires .bad { stroke: var(--bad); }
+.wires .dim { opacity: .18; }
+.wiredetail { font-size: 12.5px; margin-top: 8px; }
+.wiredetail .conn { margin-top: 4px; }
+.wires-idle { color: var(--muted); font-size: 12px; margin-top: 6px; }
+.netgrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; margin-top: 12px; }
+.netcard { border: 1px solid var(--line); border-radius: 9px; padding: 12px 14px; background: var(--panel-2); min-width: 0; }
+.netcard h3 { margin: 0; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.netcard .tag { font-size: 11px; font-weight: 600; color: var(--accent); border: 1px solid currentColor; border-radius: 999px; padding: 0 7px; }
+.netcard .meta { color: var(--muted); font-size: 12px; margin: 2px 0 8px; overflow-wrap: anywhere; }
+.netcard h4 { margin: 10px 0 4px; font-size: 11.5px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.conn { list-style: none; margin: 0; padding: 0; font-size: 12.5px; }
+.conn li { display: grid; grid-template-columns: 10px 1fr; gap: 6px; align-items: baseline; padding: 2px 0; overflow-wrap: anywhere; }
+.conn li .dot { margin-top: 4px; }
+.conn .st { color: var(--muted); font-size: 11.5px; }
+.conn .none { color: var(--muted); grid-template-columns: 1fr; }
 .diag-top { display: flex; gap: 16px; align-items: center; flex-wrap: wrap; }
 .diag-top .big { font-size: 18px; font-weight: 600; }
 .chart { display: flex; align-items: flex-end; gap: 2px; height: 64px; margin: 14px 0 4px; padding: 0 2px;
@@ -190,6 +218,16 @@ footer { color: var(--muted); font-size: 12px; text-align: center; }
     <p id="routing" style="margin:0">Open <b>Dante Controller</b>: this computer appears as <b id="r-name">Virgil</b> with
       <span id="r-tx">8</span> transmit and <span id="r-rx">8</span> receive channels. Subscribe its receive channels to any
       Dante transmitter (and other devices to its transmit channels) there. Subscriptions are kept by this computer across restarts.</p>
+  </section>
+
+  <section aria-labelledby="h-net" id="network">
+    <div class="head"><h2 id="h-net">Dante network</h2><span class="hint" id="n-hint">every Dante device and what it receives from whom (view only)</span>
+      <span class="spacer"></span><button id="n-refresh" hidden>Refresh</button></div>
+    <details id="n-wrap"><summary>Show devices and connections</summary>
+      <div id="n-wires" class="wires"></div>
+      <div id="n-wiredetail" class="wiredetail"></div>
+      <div id="n-body" class="netgrid"></div>
+    </details>
   </section>
 
   <section aria-labelledby="h-set" id="settings">
@@ -677,6 +715,147 @@ $("d-report").addEventListener("click", () => { location.href = "/api/diagnostic
 $("d-clear").addEventListener("click", async () => {
   try { await api("/api/diagnostics/reset", { method: "POST" }); renderDiag(await api("/api/diagnostics")); } catch (e) { }
 });
+
+// ---------- Dante network ----------
+const NET_LIST_MAX = 40;
+function netState(st) { return st === "ok" ? "ok" : st === "error" ? "bad" : st === "none" ? "" : "warn"; }
+function renderNet(n) {
+  const body = $("n-body");
+  if (!n.available) { body.innerHTML = `<p class="empty">${esc(n.reason || "Not available")}</p>`; $("n-hint").textContent = ""; return; }
+  const devs = (n.result && n.result.devices) || [];
+  $("n-hint").textContent = n.result
+    ? `${devs.length} device${devs.length === 1 ? "" : "s"} · ${n.scanning ? "updating…" : "updated " + Math.round(n.age_s) + " s ago"}`
+    : "searching the network…";
+  if (!n.result) { body.innerHTML = `<p class="empty">Searching for Dante devices (a few seconds)…</p>`; return; }
+  if (!devs.length) { body.innerHTML = `<p class="empty">No Dante devices found on ${esc(n.address)}.</p>`; return; }
+  const key = s => String(s || "").toLowerCase();
+  // Who receives from each device: every subscription that names it.
+  const sends = new Map();
+  for (const d of devs) for (const c of d.rx) {
+    if (!c.tx_channel || !c.tx_device) continue;
+    const k = key(c.tx_device);
+    if (!sends.has(k)) sends.set(k, []);
+    sends.get(k).push({ to: d.name, rx: c.name, tx: c.tx_channel, state: c.state, label: c.label });
+  }
+  const list = (items, row, none) => {
+    if (!items.length) return `<ul class="conn"><li class="none">${none}</li></ul>`;
+    const more = items.length > NET_LIST_MAX ? `<li class="none">and ${items.length - NET_LIST_MAX} more</li>` : "";
+    return `<ul class="conn">${items.slice(0, NET_LIST_MAX).map(row).join("")}${more}</ul>`;
+  };
+  const self = S.status && S.status.device && S.status.device.address;
+  renderWires(devs, self);
+  body.innerHTML = devs.map(d => {
+    const subs = d.rx.filter(c => c.tx_channel);
+    const free = d.rx.length - subs.length;
+    const out = sends.get(key(d.name)) || [];
+    // Inferno-based devices (Virgil) advertise an internal model id ("_000…"): not shown.
+    const model = [d.manufacturer, d.model && !d.model.startsWith("_") ? d.model : ""].filter(Boolean).join(" ");
+    const counts = d.rx_count == null ? "" : ` · ${d.tx_count} out / ${d.rx_count} in`;
+    const recv = list(subs,
+      c => `<li title="${esc(c.label)}"><span class="dot ${netState(c.state)}"></span><span>${esc(c.name)} ← <b>${esc(c.tx_channel)}</b>@${esc(c.tx_device)}` +
+           (c.state === "ok" ? "" : ` <span class="st">${esc(c.label)}</span>`) + `</span></li>`,
+      d.error ? esc("Could not read its channels: " + d.error) : "Nothing subscribed");
+    const sent = list(out,
+      o => `<li title="${esc(o.label)}"><span class="dot ${netState(o.state)}"></span><span><b>${esc(o.tx)}</b> → ${esc(o.to)}: ${esc(o.rx)}</span></li>`,
+      "No device receives from it");
+    return `<div class="netcard"><h3>${esc(d.name)}${d.address && d.address === self ? '<span class="tag">this computer</span>' : ""}</h3>
+      <div class="meta">${esc(model || "Dante device")} · ${esc(d.address || "address unknown")}${counts}</div>
+      <h4>Receives${free > 0 && !d.error ? ` <span class="st">(${free} not subscribed)</span>` : ""}</h4>${recv}
+      <h4>Sends to</h4>${sent}</div>`;
+  }).join("");
+}
+// Wiring diagram: senders left, receivers right, one wire per pair of
+// devices (width by channel count, colour by the worst channel's status).
+const NS = "http://www.w3.org/2000/svg";
+const RANK = { bad: 3, warn: 2, ok: 1, "": 0 };
+let wireSel = null;  // "from\u0000to" of the selected wire, kept across refreshes
+function renderWires(devs, selfAddr) {
+  const box = $("n-wires"), detail = $("n-wiredetail");
+  const key = s => String(s || "").toLowerCase();
+  const byName = new Map(devs.map(d => [key(d.name), d]));
+  const pairs = new Map();
+  for (const d of devs) for (const c of d.rx) {
+    if (!c.tx_channel || !c.tx_device) continue;
+    const from = byName.get(key(c.tx_device)) ? byName.get(key(c.tx_device)).name : c.tx_device;
+    const k = key(from) + "\u0000" + key(d.name);
+    if (!pairs.has(k)) pairs.set(k, { k, from, to: d.name, chans: [], cls: "" });
+    const p = pairs.get(k), cls = netState(c.state);
+    p.chans.push({ tx: c.tx_channel, rx: c.name, label: c.label, cls });
+    if (RANK[cls] > RANK[p.cls]) p.cls = cls;
+  }
+  const wires = [...pairs.values()];
+  if (!wires.length) {
+    box.innerHTML = `<p class="wires-idle">No connections between the devices found.</p>`; detail.innerHTML = ""; return;
+  }
+  const order = (names) => [...new Set(names)].sort((a, b) => key(a).localeCompare(key(b)));
+  const left = order(wires.map(w => w.from)), right = order(wires.map(w => w.to));
+  const W = Math.max(260, box.clientWidth || 700), rowH = 40, top = 26, nodeH = 28;
+  const nodeW = Math.min(220, Math.max(84, W * (W < 500 ? 0.34 : 0.28)));
+  const H = top + Math.max(left.length, right.length) * rowH + 4;
+  const xl = 2, xr = W - nodeW - 2;
+  const yOf = (list, name) => top + list.indexOf(name) * rowH + nodeH / 2;
+  const svg = document.createElementNS(NS, "svg");
+  svg.setAttribute("viewBox", `0 0 ${W} ${H}`); svg.setAttribute("height", H);
+  svg.setAttribute("role", "img"); svg.setAttribute("aria-label", "Dante connections between devices");
+  const el = (tag, attrs, parent = svg) => { const e = document.createElementNS(NS, tag); for (const a in attrs) e.setAttribute(a, attrs[a]); parent.appendChild(e); return e; };
+  el("text", { x: xl, y: 14, class: "colhead" }).textContent = "SENDS";
+  el("text", { x: xr + nodeW, y: 14, class: "colhead", "text-anchor": "end" }).textContent = "RECEIVES";
+  const sel = wireSel && pairs.has(wireSel) ? wireSel : null;
+  const placed = [];
+  for (const w of wires.sort((a, b) => RANK[a.cls] - RANK[b.cls])) {  // failing wires drawn on top
+    const y1 = yOf(left, w.from), y2 = yOf(right, w.to), x1 = xl + nodeW, x2 = xr, dx = (x2 - x1) * 0.45;
+    const d = `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`;
+    const width = Math.min(9, 2 + Math.log2(w.chans.length) * 1.6);
+    const g = el("g", {});
+    const path = el("path", { d, class: `wire ${w.cls || "ok"}${sel && sel !== w.k ? " dim" : ""}${sel === w.k ? " sel" : ""}`, "stroke-width": width }, g);
+    const hit = el("path", { d, class: "hit" }, g);
+    const tip = el("title", {}, g);
+    tip.textContent = `${w.from} → ${w.to}: ${w.chans.length} channel${w.chans.length === 1 ? "" : "s"}`;
+    // Label a third of the way along its wire (near its sender, where wires
+    // are apart), moved down past a label already there.
+    const t = 0.33, u = 1 - t;
+    const lx = u * u * u * x1 + 3 * u * u * t * (x1 + dx) + 3 * u * t * t * (x2 - dx) + t * t * t * x2;
+    let ly = u * u * u * y1 + 3 * u * u * t * y1 + 3 * u * t * t * y2 + t * t * t * y2 + 4;
+    while (placed.some(p => Math.abs(p.x - lx) < 40 && Math.abs(p.y - ly) < 13)) ly += 13;
+    placed.push({ x: lx, y: ly });
+    const lbl = el("text", { x: lx, y: ly, class: "wlabel", "text-anchor": "middle" });
+    lbl.textContent = `${w.chans.length} ch`;
+    if (sel && sel !== w.k) lbl.setAttribute("opacity", ".25");
+    const pick = () => { wireSel = wireSel === w.k ? null : w.k; renderWires(devs, selfAddr); };
+    hit.addEventListener("click", pick); path.addEventListener("click", pick);
+  }
+  const node = (name, x, y, anchor) => {
+    const d = byName.get(key(name));
+    const g = el("g", { class: "node" + (!d ? " missing" : d.address && d.address === selfAddr ? " self" : "") });
+    el("rect", { x, y: y - nodeH / 2, width: nodeW, height: nodeH, rx: 7 }, g);
+    const t = el("text", { x: anchor === "start" ? x + 10 : x + nodeW - 10, y: y + 4, "text-anchor": anchor }, g);
+    const max = Math.max(4, Math.floor((nodeW - 20) / 7.2));
+    t.textContent = name.length > max ? name.slice(0, max - 1) + "…" : name;
+    el("title", {}, g).textContent = d ? `${name} · ${d.address || ""}` : `${name} (not found on the network)`;
+  };
+  const Hall = Math.max(H, ...placed.map(p => p.y + 6));
+  svg.setAttribute("viewBox", `0 0 ${W} ${Hall}`); svg.setAttribute("height", Hall);
+  left.forEach(n => node(n, xl, yOf(left, n), "start"));
+  right.forEach(n => node(n, xr, yOf(right, n), "end"));
+  box.replaceChildren(svg);
+  const idle = devs.filter(d => !left.includes(d.name) && !right.includes(d.name)).map(d => d.name);
+  if (idle.length) box.insertAdjacentHTML("beforeend", `<p class="wires-idle">Not connected: ${idle.map(esc).join(", ")}</p>`);
+  if (sel) {
+    const w = pairs.get(sel);
+    detail.innerHTML = `<b>${esc(w.from)} → ${esc(w.to)}</b> <span class="st">(click the wire again to close)</span><ul class="conn">` +
+      w.chans.map(c => `<li title="${esc(c.label)}"><span class="dot ${c.cls}"></span><span><b>${esc(c.tx)}</b> → ${esc(c.rx)}` +
+        (c.cls === "ok" ? "" : ` <span class="st">${esc(c.label)}</span>`) + `</span></li>`).join("") + `</ul>`;
+  } else detail.innerHTML = "";
+}
+let netTimer = 0;
+async function pollNet() {
+  clearTimeout(netTimer);
+  if (!$("n-wrap").open) return;
+  try { renderNet(await api("/api/network")); } catch (e) { }
+  netTimer = setTimeout(pollNet, document.hidden ? 15000 : 3000);
+}
+$("n-wrap").addEventListener("toggle", () => { $("n-refresh").hidden = !$("n-wrap").open; pollNet(); });
+$("n-refresh").addEventListener("click", pollNet);
 
 // ---------- polling ----------
 let failures = 0;

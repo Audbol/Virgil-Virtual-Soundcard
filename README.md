@@ -217,6 +217,28 @@ The same controls are also available in a browser at http://127.0.0.1:8480/
 (*Open control panel in browser* in the menu), which is handy on a headless
 Raspberry Pi over SSH. It also has an editor for the raw configuration file.
 
+### Dante network view
+
+The control panel's *Dante network* section (open *Show devices and
+connections*) shows every Dante device on the network and what it receives
+from whom. It only looks: nothing is changed on any device (subscribe in Dante
+Controller, as before).
+
+* A wiring diagram: devices that send on the left, devices that receive on
+  the right, one wire per pair, thicker for more channels and labelled with
+  their number; green while audio flows, amber while a connection is being set
+  up, red when it fails. Click a wire to list its channels. A device named in
+  a subscription but not on the network has a dashed outline.
+* A card per device: model, address, channel counts, each subscribed receive
+  channel (`RX 1 ← 01@Tio`) with its status when it is not flowing (for
+  example *Unresolved: the transmitter is not on the network*), and which
+  devices receive from it.
+
+Virgil finds the devices through mDNS (`_netaudio-arc._udp`) on its Dante
+network adapter and asks each one for its receive channels over the Dante
+control protocol, every few seconds while the section is open (nothing is
+sent otherwise). The same data is at `/api/network`.
+
 ### Dropouts and diagnostics
 
 Virgil watches for everything that can make audio drop out and keeps a log of

@@ -68,6 +68,14 @@ void* vg_dante_start(const VgDanteConfig* config);
 void vg_dante_set_version(unsigned major, unsigned minor, unsigned patch);
 // Why the last vg_dante_start() failed (NULL if unknown).
 const char* vg_dante_last_error(void);
+
+// Read-only view of the Dante network as JSON: {"devices":[{name, address,
+// port, manufacturer, model, tx_count, rx_count, error, rx:[{id, name,
+// tx_channel, tx_device, status, rx_status, state, label}]}]}. Blocks a few
+// seconds; independent of a running device. Free with vg_dante_free_string.
+// NULL on an invalid bind address.
+char* vg_dante_network_scan(const char* bind_ip);
+void vg_dante_free_string(char* s);
 // Publishes the PTP clock: ptp_ns = t + shift + (t - last_sync) * freq_scale,
 // t being mono_ns(). Call whenever the servo updates.
 void vg_dante_set_clock(int64_t last_sync, int64_t shift, double freq_scale);
