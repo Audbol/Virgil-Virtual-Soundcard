@@ -100,6 +100,9 @@ class Engine {
   std::string grandmaster() const { return clock_ ? clock_->grandmaster() : std::string(); }
   // The clock in use (a PtpClock when clock = ptp); null when stopped.
   const ClockSource* clock_source() const { return clock_.get(); }
+  // Why PTP could not start (PtpClock::start_error: "permission",
+  // "in-use"), "" when it runs or was not asked for.
+  const std::string& clock_error() const { return clock_error_; }
   bool dante_running() const { return dante_ != nullptr; }
   // First Dante control port in use (4440 = the standard ports).
   uint16_t control_port_base() const { return alt_port_ ? alt_port_ : 4440; }
@@ -139,6 +142,7 @@ class Engine {
 
   Config cfg_;
   uint32_t iface_ = 0;
+  std::string clock_error_;
   SharedMemory shm_own_;
   SharedMemory* shm_ext_ = nullptr;
   SharedMemory& shm() { return shm_ext_ ? *shm_ext_ : shm_own_; }

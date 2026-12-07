@@ -235,12 +235,16 @@ impl<P: ProxyToSamplesBuffer> FlowsReceiverInternal<P> {
       return;
     }
     let more = std::mem::take(&mut sd.errors_suppressed);
+    // Virgil patch: a steady stream (every packet dropped, e.g. while this
+    // computer's clock is not synced) is logged once a minute, not every
+    // second: it filled the log and pushed everything else out of reports.
+    let steady = more >= 100;
     if more > 0 {
-      error!("{msg} ({more} more since the last such line)");
+      error!("{msg} ({more} more since the last such line{})", if steady { "; next in a minute" } else { "" });
     } else {
       error!("{msg}");
     }
-    sd.error_log_quiet_until = Some(now + Duration::from_secs(1));
+    sd.error_log_quiet_until = Some(now + Duration::from_secs(if steady { 60 } else { 1 }));
   }
   async fn take_command(receiver: &mut mpsc::Receiver<Command<P>>) -> Command<P> {
     receiver.recv().await.unwrap_or(Command::Shutdown)

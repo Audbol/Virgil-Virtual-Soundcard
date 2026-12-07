@@ -185,6 +185,7 @@ bool Engine::start(std::unique_ptr<ClockSource> clock) {
     o.wifi = cfg_.ptp_wifi;
     p->set_listener(&Engine::on_clock, this);
     if (!p->start(o)) {
+      clock_error_ = p->start_error();
       VIRGIL_LOG_WARN("falling back to a free-running clock; Dante devices will not lock to it");
       clock_ = std::make_unique<FreeRunClock>();
     } else {

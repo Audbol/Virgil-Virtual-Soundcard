@@ -214,6 +214,10 @@ class PtpClock : public ClockSource {
 
   ~PtpClock() override { stop(); }
   bool start(const Options& o);
+  // Why start() failed: "permission" (the system refused ports 319/320:
+  // on Linux they need root or CAP_NET_BIND_SERVICE), "in-use" (another
+  // program has them), or "".
+  const std::string& start_error() const { return start_error_; }
   void stop();
 
   ClockModel model() const override { return cell_.load(); }
@@ -264,6 +268,7 @@ class PtpClock : public ClockSource {
   void publish(const ClockModel& m);
 
   Options opt_;
+  std::string start_error_;
   ptp1::Header proto_;  // template header (subdomain, our identity)
   UdpSocket event_, general_;
   std::thread thread_;

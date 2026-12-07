@@ -9,6 +9,10 @@
 
 #include "json.h"
 
+#if defined(__linux__)
+#include <unistd.h>
+#endif
+
 namespace virgil {
 
 namespace {
@@ -69,6 +73,47 @@ const char* tx_suggestion_direction_name(TxLatencySuggestion::Direction d) {
     case TxLatencySuggestion::Direction::Raise: return "raise";
     default: return "keep";
   }
+}
+
+std::string clock_fix_command(const std::string& clock_error) {
+#if defined(__linux__)
+  if (clock_error != "permission") return std::string();
+  char buf[4096];
+  const ssize_t n = readlink("/proc/self/exe", buf, sizeof buf - 1);
+  if (n <= 0) return std::string();
+  const std::string exe(buf, size_t(n));
+  // Installed packages run virgild as a root service: there the service
+  // itself was started some other way.
+  if (exe.rfind("/usr/", 0) == 0) return "sudo systemctl restart virgild";
+  std::string quoted = "'";
+  for (char ch : exe) quoted += ch == '\'' ? std::string("'\\''") : std::string(1, ch);
+  quoted += "'";
+  return "sudo setcap cap_net_bind_service,cap_sys_nice+ep " + quoted;
+#else
+  (void)clock_error;
+  return std::string();
+#endif
+}
+
+std::string clock_problem_text(const std::string& clock_error) {
+  if (clock_error.empty()) return std::string();
+  std::string t = "Not synced to the Dante network: clock sync (PTP) could not start, ";
+  if (clock_error == "permission") {
+    t += "because this computer did not let Virgil use UDP ports 319 and 320. Dante devices do not sync with "
+         "Virgil and the audio it receives is dropped.";
+    const std::string fix = clock_fix_command(clock_error);
+    if (fix.rfind("sudo setcap", 0) == 0)
+      t += " Allow it once, in a terminal: " + fix +
+           " (then restart Virgil), or install the .deb / .rpm package, which runs Virgil as a system service.";
+    else if (!fix.empty())
+      t += " Restart the service: " + fix + ".";
+    else
+      t += " Run Virgil with administrator rights.";
+  } else {
+    t += "because another program uses UDP ports 319 and 320 (PTP software such as ptp4l, or another "
+         "Virgil or Inferno). Close it and restart Virgil.";
+  }
+  return t;
 }
 
 TxLatencySuggestion suggest_tx_latency(const TxLatencyObservation& o) {
@@ -298,8 +343,15 @@ TxLatencySuggestion Diagnostics::tx_latency_suggestion() const {
   return tx_suggestion_locked();
 }
 
+void Diagnostics::set_clock_problem(const std::string& clock_error, int64_t now) {
+  std::lock_guard<std::mutex> l(m_);
+  clock_problem_ = clock_problem_text(clock_error);
+  if (!clock_problem_.empty()) add_locked(Kind::ClockLost, std::string(), 1, 0, now, clock_problem_);
+}
+
 void Diagnostics::engine_started(const Config& cfg, int64_t now) {
   std::lock_guard<std::mutex> l(m_);
+  clock_problem_.clear();
   if (!since_ms_) since_ms_ = now;
   have_prev_ = false;
   prev_apps_.clear();
@@ -450,6 +502,7 @@ uint64_t Diagnostics::recent_dropouts(int64_t now, int64_t seconds) const {
 
 std::vector<std::string> Diagnostics::hints_locked(int64_t now) const {
   std::vector<std::string> h;
+  if (!clock_problem_.empty()) h.push_back(clock_problem_);
   double age = 0, send_lag = 0;
   bool net_late = false, lost = false, engine = false, clock = false;
   std::vector<std::string> apps;
@@ -561,7 +614,7 @@ std::vector<std::string> Diagnostics::hints_locked(int64_t now) const {
     h.push_back("The computer kept Virgil's audio engine waiting. Close heavy programs, set the CPU governor to "
                 "performance, and check that virgild has real-time priority (see the README).");
 #endif
-  if (clock)
+  if (clock && clock_problem_.empty())
     h.push_back("The clock was disturbed. Keep the Dante clock leader connected, and have only one network "
                 "adapter of this computer on the Dante network.");
   return h;

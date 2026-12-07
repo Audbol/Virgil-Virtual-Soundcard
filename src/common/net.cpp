@@ -262,7 +262,13 @@ bool UdpSocket::open(uint16_t port, bool reuse) {
   sa.sin_family = AF_INET;
   sa.sin_port = htons(port);
   sa.sin_addr.s_addr = htonl(INADDR_ANY);
+  open_denied_ = false;
   if (bind(fd, reinterpret_cast<sockaddr*>(&sa), sizeof sa) != 0) {
+#ifdef _WIN32
+    open_denied_ = WSAGetLastError() == WSAEACCES;
+#else
+    open_denied_ = errno == EACCES || errno == EPERM;
+#endif
     close();
     return false;
   }

@@ -209,6 +209,7 @@ int run_daemon(virgil::DaemonContext& ctx, void (*on_started)()) {
         ctx.error.clear();
         rc = 0;
         ctx.diag.engine_started(ctx.cfg, virgil::wall_ms());
+        ctx.diag.set_clock_problem(engine->clock_error(), virgil::wall_ms());
       } else {
         const std::string err = virgil::last_error_message();
         engine.reset();

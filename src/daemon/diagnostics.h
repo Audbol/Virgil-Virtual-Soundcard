@@ -54,6 +54,14 @@ TxLatencySuggestion suggest_tx_latency(const TxLatencyObservation& o);
 const char* tx_suggestion_state_name(TxLatencySuggestion::State s);       // "collecting" | "ready"
 const char* tx_suggestion_direction_name(TxLatencySuggestion::Direction d);  // "keep" | "lower" | "raise"
 
+// Clock sync (PTP) could not start (Engine::clock_error: "permission" or
+// "in-use"): the command that fixes a refused permission on Linux (portable
+// folder: give virgild the right to use ports 319/320 and real-time
+// priority), or "" (other systems, other errors).
+std::string clock_fix_command(const std::string& clock_error);
+// The sentence for the report's suggestions and the event list.
+std::string clock_problem_text(const std::string& clock_error);
+
 class Diagnostics {
  public:
   enum class Kind {
@@ -75,6 +83,9 @@ class Diagnostics {
   // A new engine (its counters start from zero).
   void engine_started(const Config& cfg, int64_t wall_ms);
   void note(Kind k, const std::string& text, int64_t wall_ms);
+  // The engine started without clock sync (Engine::clock_error, "" = fine):
+  // an event, and the first suggestion while it lasts.
+  void set_clock_problem(const std::string& clock_error, int64_t wall_ms);
   void reset(int64_t wall_ms);
 
   // JSON for /api/diagnostics.
@@ -127,6 +138,7 @@ class Diagnostics {
   double worst_age_ms_ = 0;  // since reset
   uint64_t near_late_packets_ = 0;  // older than the receive latency, still played (since reset)
   double worst_stall_ms_ = 0;  // since reset
+  std::string clock_problem_;  // clock_problem_text of the running engine, or ""
   // The engine's own work per tick (since reset): worst, and sum / count
   // for the mean.
   double worst_work_ms_ = 0;

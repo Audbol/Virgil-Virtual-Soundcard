@@ -792,6 +792,59 @@ TEST(config_wifi_latencies) {
   CHECK(format_config(forty).find("wifi") == std::string::npos);
 }
 
+// Clock sync (PTP) could not start: the status says why and how to fix it,
+// every app shows it at once (before the "no leader" notice), and the report
+// suggests the same.
+TEST(control_clock_sync_could_not_start) {
+  const std::string base =
+      "{\"status\":\"running\",\"pid\":4242,\"device\":{\"name\":\"V\",\"address\":\"10.0.0.2\",\"dante\":true},"
+      "\"clock\":{\"state\":\"free-run\",\"source\":\"ptp\",\"grandmaster\":\"\"";
+  vc::Status s;
+  CHECK(vc::parse_status(base + ",\"error\":\"permission\",\"fix\":\"sudo setcap cap_net_bind_service,"
+                                "cap_sys_nice+ep '/home/u/Virgil/virgild'\"}}",
+                         &s));
+  CHECK(s.pid == 4242 && s.clock_error == "permission");
+  vc::ClockNotice n = vc::clock_notice(s);
+  CHECK(n.show && n.headline == "Not synced: clock sync could not start");
+  CHECK(n.title.find("UDP 319 and 320") != std::string::npos && n.command.rfind("sudo setcap", 0) == 0);
+  CHECK(n.hints.size() == 3 && n.hints[0].find("/home/u/Virgil/virgild") != std::string::npos);
+  vc::Status q;
+  CHECK(vc::parse_status(base + ",\"error\":\"in-use\",\"fix\":\"\"}}", &q));
+  n = vc::clock_notice(q);
+  CHECK(n.show && n.title.find("another program") != std::string::npos && n.command.empty());
+  q.state = "stopped";
+  CHECK(!vc::clock_notice(q).show);
+  vc::Status fine;
+  CHECK(vc::parse_status(base + ",\"error\":\"\",\"fix\":\"\"}}", &fine));
+  CHECK(!vc::clock_notice(fine).show);
+
+  CHECK(clock_problem_text("").empty());
+  CHECK(clock_problem_text("in-use").find("another program") != std::string::npos);
+  CHECK(clock_problem_text("permission").find("UDP ports 319 and 320") != std::string::npos);
+#if defined(__linux__)
+  // This test binary is not under /usr: the portable fix, quoted.
+  CHECK(clock_fix_command("permission").rfind("sudo setcap cap_net_bind_service,cap_sys_nice+ep '/", 0) == 0);
+#endif
+  CHECK(clock_fix_command("in-use").empty() && clock_fix_command("").empty());
+  Config cfg;
+  std::string err;
+  CHECK(validate_config(&cfg, &err));
+  Diagnostics d;
+  int64_t t = 1700000000000LL;
+  d.engine_started(cfg, t);
+  d.set_clock_problem("permission", t);
+  std::string r = d.report(t);
+  CHECK(r.find("Not synced to the Dante network") != std::string::npos);
+  CHECK(r.find("The clock was disturbed") == std::string::npos);  // not the generic hint
+  d.engine_started(cfg, t + 1000);  // a new engine starts clean
+  d.set_clock_problem("", t + 1000);
+  r = d.report(t + 1000);
+  // Its event stays in the history; the suggestion is gone.
+  const size_t sug = r.find("Suggestions"), ev = r.find("Events");
+  CHECK(sug == std::string::npos || r.substr(sug, ev - sug).find("Not synced to") == std::string::npos);
+  CHECK(r.find("Not synced to", ev) != std::string::npos);
+}
+
 TEST(control_no_clock_leader_notice) {
   // Older daemons send no "clock.ptp": no notice, parse still fine.
   const std::string base =

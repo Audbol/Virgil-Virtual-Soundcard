@@ -77,6 +77,7 @@ GdkPixbuf* g_logo;
 GtkWidget* g_autostart_item;
 GtkWidget* g_settings_item;
 GtkWidget* g_restart_item;
+GtkWidget* g_clockfix_item;  // "Allow clock sync…" (portable, ports 319/320 refused)
 GtkWidget* g_run_item;  // Stop Virgil / Start Virgil
 GtkWidget* g_context_menu;
 int g_busy = 0;  // service requests in flight (controls are disabled meanwhile)
@@ -458,6 +459,13 @@ void build_window() {
 }
 
 // Menu items, the cursor and the log button follow the status and pending requests.
+// Clock sync could not start because this (portable) virgild may not use
+// ports 319/320, and the fix is a setcap on it: offered as one action.
+bool can_fix_clock(const vc::Status& s) {
+  return portable() && s.reachable && vc::clock_notice(s).command.rfind("sudo setcap", 0) == 0;
+}
+void allow_clock_sync();
+
 void update_controls() {
   const vc::Status& s = g_view.status();
   const bool idle = g_busy == 0;
@@ -466,6 +474,10 @@ void update_controls() {
     gtk_widget_set_sensitive(g_run_item, s.reachable && idle);
   }
   if (g_restart_item) gtk_widget_set_sensitive(g_restart_item, s.reachable && s.state != "stopped" && idle);
+  if (g_clockfix_item) {
+    gtk_widget_set_visible(g_clockfix_item, can_fix_clock(s));
+    gtk_widget_set_sensitive(g_clockfix_item, idle);
+  }
   if (g_settings_item) gtk_widget_set_sensitive(g_settings_item, idle);
   if (g_log_button) gtk_widget_set_visible(g_log_button, !s.reachable);
   set_cursor();
@@ -493,6 +505,12 @@ gboolean apply_status(gpointer data) {
       std::string body = n.title + ".";
       for (const std::string& h : n.hints) body += "\n" + h;
       notify(n.headline, body);
+    }
+    // Once per run of the app: offer the fix right away.
+    static bool offered = false;
+    if (!offered && can_fix_clock(s)) {
+      offered = true;
+      allow_clock_sync();
     }
   }
   return G_SOURCE_REMOVE;
@@ -616,6 +634,57 @@ void start_service() {
                              "Could not start the Virgil service.\n\nIn a terminal: sudo systemctl start virgild\n"
                              "and see why with: journalctl -u virgild -n 50");
                  });
+}
+
+// Gives the portable virgild the rights it needs (ports 319/320 for clock
+// sync, real-time priority) with setcap, asking for the password with
+// pkexec, then restarts it so they take effect.
+void allow_clock_sync() {
+  const vc::Status s = g_view.status();
+  if (!can_fix_clock(s) || !begin_action()) return;
+  GtkWidget* d = gtk_message_dialog_new(
+      parent_window(), GTK_DIALOG_MODAL, GTK_MESSAGE_QUESTION, GTK_BUTTONS_NONE, "%s",
+      "Virgil is not synced to the Dante network: this computer does not let it use the Dante clock ports "
+      "(UDP 319 and 320).");
+  gtk_message_dialog_format_secondary_text(
+      GTK_MESSAGE_DIALOG(d), "%s",
+      "Allow it now? This gives the virgild program in this folder the right to use those ports and real-time "
+      "priority (it asks for your password), then restarts Virgil.\n\nThe .deb / .rpm package does not need "
+      "this: it runs Virgil as a system service.");
+  gtk_dialog_add_buttons(GTK_DIALOG(d), "_Not now", GTK_RESPONSE_CANCEL, "_Allow", GTK_RESPONSE_OK, nullptr);
+  gtk_dialog_set_default_response(GTK_DIALOG(d), GTK_RESPONSE_OK);
+  gtk_window_set_title(GTK_WINDOW(d), "Virgil");
+  const int answer = gtk_dialog_run(GTK_DIALOG(d));
+  gtk_widget_destroy(d);
+  if (answer != GTK_RESPONSE_OK) {
+    end_action();
+    return;
+  }
+  const std::string exe = exe_dir() + "/virgild";
+  const unsigned long pid = s.pid;
+  const unsigned port = g_port;
+  run_async<int>(
+      [exe, pid, port] {
+        const int rc = run({"pkexec", "setcap", "cap_net_bind_service,cap_sys_nice+ep", exe});
+        if (rc != 0) return rc;
+        // New rights apply to a new process: stop this one (ours: started
+        // from this folder) and wait until it is gone.
+        if (pid > 1) kill(pid_t(pid), SIGTERM);
+        for (int i = 0; i < 100 && vc::http(port, "GET", "/api/status").status == 200; ++i)
+          std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        return 0;
+      },
+      [exe](const int& rc) {
+        end_action();
+        if (rc == 0) {
+          start_service();
+          return;
+        }
+        message(GTK_MESSAGE_WARNING,
+                "Could not give Virgil the rights it needs.\n\nIn a terminal:\n  sudo setcap "
+                "cap_net_bind_service,cap_sys_nice+ep '" + exe + "'\nthen restart Virgil Control. "
+                "Or install the .deb / .rpm package.");
+      });
 }
 
 void show_log() {
@@ -1117,6 +1186,7 @@ void build_menu() {
   g_settings_item = menu_item("Settings…", show_settings);
   menu_item("Desktop audio…", show_desktop_audio);
   g_restart_item = menu_item("Restart audio engine", restart_engine);
+  g_clockfix_item = menu_item("Allow clock sync\xE2\x80\xA6", allow_clock_sync);
   g_run_item = gtk_menu_item_new_with_label("Stop Virgil");
   g_signal_connect(g_run_item, "activate", G_CALLBACK(+[](GtkMenuItem*, gpointer) { toggle_running(); }), nullptr);
   gtk_menu_shell_append(GTK_MENU_SHELL(g_menu), g_run_item);
@@ -1136,6 +1206,7 @@ void build_menu() {
   menu_sep();
   menu_item("Quit Virgil Control", quit_app);
   gtk_widget_show_all(g_menu);
+  gtk_widget_hide(g_clockfix_item);  // shown by update_controls when it applies
 
   // Right click in the window (the only menu when there is no tray icon).
   g_context_menu = gtk_menu_new();

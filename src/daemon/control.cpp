@@ -263,6 +263,7 @@ HttpResponse ControlServer::status_json(bool local) {
   Json j;
   j.begin_obj();
   j.kv("version", VIRGIL_VERSION);
+  j.kv("pid", (unsigned long long)process_id());  // of virgild (the portable apps restart it)
   j.kv("status", ctx_->status);
   j.kv("error", ctx_->error);
   j.kv("config_path", ctx_->config_path);
@@ -313,6 +314,9 @@ HttpResponse ControlServer::status_json(bool local) {
   j.kv("offset_us", h ? double(h->ptp_offset_ns.load()) / 1000.0 : 0.0);
   j.kv("grandmaster", e ? e->grandmaster() : std::string());
   j.kv("source", c.clock);
+  // Clock sync could not start (see Engine::clock_error) and how to fix it.
+  j.kv("error", e ? e->clock_error() : std::string());
+  j.kv("fix", e ? clock_fix_command(e->clock_error()) : std::string());
   // What the PTP follower has heard (clock = ptp only, engine running): the
   // apps warn when no Dante clock leader is found. Leaves out the leader
   // case, where nobody else has to be heard.

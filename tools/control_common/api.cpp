@@ -487,6 +487,7 @@ bool parse_status(const std::string& body, Status* st) {
   Status s;
   s.reachable = true;
   s.version = j["version"].str();
+  s.pid = (unsigned long)std::max(0.0, j["pid"].num());
   s.state = j["status"].str();
   s.error = j["error"].str();
   s.config_path = j["config_path"].str();
@@ -503,6 +504,8 @@ bool parse_status(const std::string& body, Status* st) {
   const Json& c = j["clock"];
   s.clock = c["state"].str("stopped");
   s.clock_source = c["source"].str("ptp");
+  s.clock_error = c["error"].str();
+  s.clock_fix = c["fix"].str();
   s.offset_us = c["offset_us"].num();
   s.grandmaster = c["grandmaster"].str();
   const Json& pt = c["ptp"];
@@ -537,6 +540,29 @@ bool parse_status(const std::string& body, Status* st) {
 
 ClockNotice clock_notice(const Status& s) {
   ClockNotice n;
+  // Clock sync could not start at all: shown at once, before anything else.
+  if (s.reachable && s.state == "running" && s.dante && !s.clock_error.empty()) {
+    n.show = true;
+    n.headline = "Not synced: clock sync could not start";
+    n.command = s.clock_fix;
+    if (s.clock_error == "permission") {
+      n.title = "Not synced to the Dante network: this computer did not let Virgil use the Dante clock ports "
+                "(UDP 319 and 320)";
+      if (s.clock_fix.rfind("sudo setcap", 0) == 0)
+        n.hints = {"Allow it once, in a terminal: " + s.clock_fix + ", then restart Virgil.",
+                   "Or install the .deb / .rpm package, which runs Virgil as a system service.",
+                   "Until then Dante devices do not sync with Virgil and the audio it receives is dropped."};
+      else if (!s.clock_fix.empty())
+        n.hints = {"Restart the service: " + s.clock_fix + "."};
+      else
+        n.hints = {"Run Virgil with administrator rights."};
+    } else {
+      n.title = "Not synced to the Dante network: another program uses the Dante clock ports (UDP 319 and 320)";
+      n.hints = {"Close other PTP or Dante clock software on this computer (ptp4l, another Virgil or Inferno), "
+                 "then restart Virgil."};
+    }
+    return n;
+  }
   if (!s.reachable || s.state != "running" || !s.dante || s.clock_source != "ptp" || !s.ptp_info) return n;
   if (s.clock == "ptp-locked" || s.clock == "ptp-master" || s.clock == "stopped") return n;
   if (!(s.no_leader_s > kNoLeaderNoticeS)) return n;

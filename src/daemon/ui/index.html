@@ -404,6 +404,20 @@ function renderMeters(el, vals, holds, n, prefix, names) {
 const NO_LEADER_NOTICE_S = 15;
 function clockNotice(st) {
   const d = st.device || {}, c = st.clock || {}, p = c.ptp;
+  // Clock sync could not start at all (ports 319/320 refused or taken).
+  if (st.status === "running" && d.dante && c.error) {
+    const fix = c.fix || "";
+    if (c.error === "permission") return { headline: "Not synced: clock sync could not start",
+      title: "Not synced to the Dante network: this computer did not let Virgil use the Dante clock ports (UDP 319 and 320)",
+      hints: fix.startsWith("sudo setcap")
+        ? [`Allow it once, in a terminal: ${fix}, then restart Virgil.`,
+           "Or install the .deb / .rpm package, which runs Virgil as a system service.",
+           "Until then Dante devices do not sync with Virgil and the audio it receives is dropped."]
+        : fix ? [`Restart the service: ${fix}.`] : ["Run Virgil with administrator rights."] };
+    return { headline: "Not synced: clock sync could not start",
+      title: "Not synced to the Dante network: another program uses the Dante clock ports (UDP 319 and 320)",
+      hints: ["Close other PTP or Dante clock software on this computer (ptp4l, another Virgil or Inferno), then restart Virgil."] };
+  }
   if (st.status !== "running" || !d.dante || c.source !== "ptp" || !p) return null;
   if (c.state === "ptp-locked" || c.state === "ptp-master" || c.state === "stopped") return null;
   if (!((p.no_leader_s || 0) > NO_LEADER_NOTICE_S)) return null;
@@ -446,7 +460,7 @@ function render(st) {
   else if (c.state === "ptp-locked") setPill("ok", "Clock locked");
   else if (c.state === "ptp-master") setPill("info", "Clock leader");
   else if (localOnly) setPill("warn", "Local clock only");
-  else if (notice) setPill("warn", notice.headline);
+  else if (notice) setPill(c.error ? "bad" : "warn", notice.headline);
   else setPill("warn", "Free-running clock");
   const cb = $("clockbanner");
   cb.classList.toggle("show", !!notice);

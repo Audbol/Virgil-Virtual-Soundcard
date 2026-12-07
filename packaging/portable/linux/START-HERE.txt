@@ -12,8 +12,12 @@ Controller as a device named "Virgil-<computer name>"; route it there.
 2. ./virgil-control
    Starts virgild from this folder and opens the Virgil Control window
    (meters, settings, Stop / Start), with a tray icon where the desktop has one.
-   For PTP (ports 319/320) and real-time priority, run virgild with
-   privileges instead:  sudo ./virgild -c virgil.conf
+   Linux lets only privileged programs use the Dante clock ports (UDP 319
+   and 320): without them Virgil does not sync to the Dante network. Virgil
+   Control then offers "Allow clock sync" (asks for your password once), or
+   run once in this folder:
+     sudo setcap cap_net_bind_service,cap_sys_nice+ep ./virgild
+   (also gives real-time priority), then restart Virgil Control.
 
 3. In Dante Controller, subscribe Virgil's channels.
 

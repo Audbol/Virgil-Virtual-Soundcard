@@ -59,6 +59,7 @@ struct Client {
 struct Status {
   bool reachable = false;
   std::string version, state, error, config_path;
+  unsigned long pid = 0;  // virgild's process id (0 from older daemons)
   std::string name, address, iface;
   unsigned rate = 48000, tx = 0, rx = 0, latency_us = 0, tx_latency_us = 0;
   bool dante = false;
@@ -73,6 +74,9 @@ struct Status {
   bool ptp_master_heard = false;  // a clock leader was followed since start
   double no_leader_s = 0;         // seconds without a clock leader
   std::string ptp_adapter;        // OS name of the adapter Virgil runs on
+  // Clock sync could not start: "permission" / "in-use" ("" = fine), and
+  // the command that fixes a refused permission (Linux), or "".
+  std::string clock_error, clock_fix;
   unsigned long long late_ticks = 0, clock_steps = 0;
   unsigned long long dropouts_last_hour = 0;
   std::vector<std::string> tx_names, rx_names;  // channel names (Dante Controller)
@@ -89,6 +93,7 @@ struct ClockNotice {
   std::string headline;  // short, for the header's clock line ("No Dante clock leader")
   std::string title;     // "No Dante clock leader found on eth0 (192.168.1.5)"
   std::vector<std::string> hints;  // likely fixes, one short sentence each
+  std::string command;  // a command to run that fixes it (copyable), or ""
 };
 constexpr double kNoLeaderNoticeS = 15;
 ClockNotice clock_notice(const Status& s);

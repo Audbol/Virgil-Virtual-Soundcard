@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.8.8
+- **Linux: clear message when clock sync cannot start.** The portable Linux folder started from Virgil Control runs as a normal user, and Linux keeps the Dante clock ports (UDP 319 and 320) for privileged programs: Virgil never synced (Dante Controller: "Sync Status: Disabled") and dropped all the audio it received, with no explanation in the panel or the report (a user's report). Now the control panel, Virgil Control and the diagnostics report say "Not synced: clock sync could not start", why, and the fix: the exact `sudo setcap cap_net_bind_service,cap_sys_nice+ep '<folder>/virgild'` for this folder, or the .deb / .rpm package. The portable Linux Virgil Control offers it as one click (*Allow clock sync…*: asks for the password, then restarts Virgil). Tested as a non-root user: the message and command appear, and after the command Virgil locks to the clock leader. Another program on those ports gets its own message.
+- A steady stream of dropped packets (all of them, e.g. while the clock is not synced) is logged once a minute instead of every second, so it no longer pushes everything else out of the log and the report.
+
 ## 0.8.7
 - **Dante network view** in the control panel: every Dante device on the network and what it receives from whom, as a wiring diagram (senders left, receivers right, one wire per pair of devices, its colour the connection status, click it for the channels) and a card per device. View only: nothing is changed on any device. Devices are found by mDNS and asked for their receive channels over the Dante control protocol, only while the section is open; also at `/api/network`. Tested with Virgils on a test network (two directions, 64 channels over two pages, an unresolved subscription); read the same way as network-audio-controller reads Dante hardware.
 

@@ -55,6 +55,9 @@ class UdpSocket {
   // Bind to INADDR_ANY:port (port 0 = ephemeral) with SO_REUSEADDR/PORT so
   // several receivers and other PTP software can share the port.
   bool open(uint16_t port, bool reuse = true);
+  // Why the last open() failed: true when the system refused the port for
+  // lack of rights (EACCES / WSAEACCES), not because it is in use.
+  bool last_open_denied() const { return open_denied_; }
   void close();
   bool is_open() const { return fd_ != kInvalid; }
 
@@ -96,6 +99,7 @@ class UdpSocket {
   static constexpr Fd kInvalid = -1;
 #endif
   Fd fd_ = kInvalid;
+  bool open_denied_ = false;
   bool kernel_ts_ = false;
   bool tx_ts_ = false;
   uint32_t tx_key_ = 0;           // SOF_TIMESTAMPING_OPT_ID key of the next send

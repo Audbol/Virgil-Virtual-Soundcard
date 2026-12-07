@@ -370,9 +370,13 @@ bool PtpClock::start(const Options& o) {
   if (o.wifi) opt_.sync_window = std::max(opt_.sync_window, 16);
   servo_.set_wifi(o.wifi);
   master_timeout_ns_ = o.wifi ? 10000000000LL : 4000000000LL;
+  start_error_.clear();
   if (!event_.open(ptp1::kEventPort) || !general_.open(ptp1::kGeneralPort)) {
-    VIRGIL_LOG_ERROR("ptp: cannot bind UDP 319/320 (needs administrator/root, or another PTP "
-                  "program uses them)");
+    const bool denied = event_.last_open_denied() || general_.last_open_denied();
+    start_error_ = denied ? "permission" : "in-use";
+    VIRGIL_LOG_ERROR("ptp: cannot bind UDP 319/320 (%s)",
+                     denied ? "not allowed: needs root, or CAP_NET_BIND_SERVICE on Linux"
+                            : "another PTP program uses them");
     event_.close();
     general_.close();
     return false;
