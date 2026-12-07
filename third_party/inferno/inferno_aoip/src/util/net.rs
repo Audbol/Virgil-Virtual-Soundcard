@@ -127,6 +127,10 @@ mod sockopt {
   const SOL_SOCKET: c_int = 0xffff;
   #[cfg(not(any(target_os = "linux", target_os = "android")))]
   const SO_RCVBUF: c_int = 0x1002;
+  #[cfg(any(target_os = "linux", target_os = "android"))]
+  const SO_SNDBUF: c_int = 7;
+  #[cfg(not(any(target_os = "linux", target_os = "android")))]
+  const SO_SNDBUF: c_int = 0x1001;
   const IPPROTO_IP: c_int = 0;
   #[cfg(any(target_os = "linux", target_os = "android"))]
   const IP_TOS: c_int = 1;
@@ -148,6 +152,13 @@ mod sockopt {
         == 0
     }
   }
+  pub fn set_sndbuf(fd: c_int, bytes: usize) -> bool {
+    let v: c_int = bytes.min(c_int::MAX as usize) as c_int;
+    unsafe {
+      setsockopt(fd, SOL_SOCKET, SO_SNDBUF, &v as *const c_int as *const c_void, std::mem::size_of::<c_int>() as u32)
+        == 0
+    }
+  }
 }
 
 #[cfg(windows)]
@@ -155,6 +166,7 @@ mod sockopt {
   use std::os::raw::{c_char, c_int, c_void};
   const SOL_SOCKET: c_int = 0xffff;
   const SO_RCVBUF: c_int = 0x1002;
+  const SO_SNDBUF: c_int = 0x1001;
   // _WSAIOW(IOC_VENDOR, 12) and _WSAIOW(IOC_VENDOR, 15)
   const SIO_UDP_CONNRESET: u32 = 0x9800_000C;
   const SIO_UDP_NETRESET: u32 = 0x9800_000F;
@@ -177,6 +189,13 @@ mod sockopt {
     let v: c_int = bytes.min(c_int::MAX as usize) as c_int;
     unsafe {
       setsockopt(s, SOL_SOCKET, SO_RCVBUF, &v as *const c_int as *const c_char, std::mem::size_of::<c_int>() as c_int)
+        == 0
+    }
+  }
+  pub fn set_sndbuf(s: usize, bytes: usize) -> bool {
+    let v: c_int = bytes.min(c_int::MAX as usize) as c_int;
+    unsafe {
+      setsockopt(s, SOL_SOCKET, SO_SNDBUF, &v as *const c_int as *const c_char, std::mem::size_of::<c_int>() as c_int)
         == 0
     }
   }
@@ -245,6 +264,31 @@ pub fn tune_flow_socket<S: std::os::windows::io::AsRawSocket>(socket: &S, rcvbuf
   }
 }
 
+/// Send buffer of each transmit flow socket. The sockets are non-blocking and
+/// a packet that does not fit is dropped: Windows' default (a few packets'
+/// worth) overflowed with the burst a sending thread sends after waking a few
+/// ms late, dropping audio ("send error WouldBlock", ~2% of a flow's packets
+/// on a PC with long driver stalls). 1 MB holds over a second of a 64-channel
+/// flow; only what is waiting uses memory. Linux caps it at wmem_max, which
+/// already holds hundreds of packets.
+pub const FLOW_TX_SOCKET_BUFFER_BYTES: usize = 1 << 20;
+
+/// Gives a transmit flow socket the larger send buffer (best effort).
+#[cfg(unix)]
+pub fn enlarge_send_buffer<S: std::os::fd::AsRawFd>(socket: &S) {
+  if !sockopt::set_sndbuf(socket.as_raw_fd(), FLOW_TX_SOCKET_BUFFER_BYTES) {
+    log::debug!("could not set SO_SNDBUF on a flow socket");
+  }
+}
+
+/// Gives a transmit flow socket the larger send buffer (best effort).
+#[cfg(windows)]
+pub fn enlarge_send_buffer<S: std::os::windows::io::AsRawSocket>(socket: &S) {
+  if !sockopt::set_sndbuf(socket.as_raw_socket() as usize, FLOW_TX_SOCKET_BUFFER_BYTES) {
+    log::debug!("could not set SO_SNDBUF on a flow socket");
+  }
+}
+
 /// DSCP of audio packets: EF (46), as Dante devices mark them. Wi-Fi (WMM)
 /// then sends them from the voice queue and QoS switches ahead of other
 /// traffic; unmarked they waited behind everything else.
@@ -275,6 +319,28 @@ mod tests {
     let (socket, _) = create_mio_udp_socket(Ipv4Addr::LOCALHOST).unwrap();
     // just must not fail or panic; the size actually granted depends on the OS
     tune_flow_socket(&socket, Some(FLOW_RX_SOCKET_BUFFER_BYTES));
+  }
+
+  #[test]
+  fn transmit_socket_gets_bigger_send_buffer() {
+    let socket = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    #[cfg(unix)]
+    let get = || {
+      use std::os::fd::AsRawFd;
+      extern "C" {
+        fn getsockopt(fd: i32, level: i32, name: i32, value: *mut std::os::raw::c_void, len: *mut u32) -> i32;
+      }
+      let linux = cfg!(any(target_os = "linux", target_os = "android"));
+      let (level, name) = if linux { (1, 7) } else { (0xffff, 0x1001) };
+      let (mut v, mut len) = (0i32, 4u32);
+      assert_eq!(unsafe { getsockopt(socket.as_raw_fd(), level, name, &mut v as *mut i32 as *mut _, &mut len) }, 0);
+      v
+    };
+    #[cfg(unix)]
+    let before = get();
+    enlarge_send_buffer(&socket);
+    #[cfg(unix)]
+    assert!(get() > before, "SO_SNDBUF {} -> {}", before, get());
   }
 
   #[test]

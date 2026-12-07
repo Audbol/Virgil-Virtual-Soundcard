@@ -796,6 +796,9 @@ impl FlowsTransmitter {
         // receiver would otherwise fail later sends with WSAECONNRESET.
         crate::net_utils::tune_flow_socket(&socket, None);
         crate::net_utils::mark_audio_socket(&socket);
+        // Virgil patch: room for the burst after a late wakeup (see
+        // FLOW_TX_SOCKET_BUFFER_BYTES); packets that did not fit were dropped.
+        crate::net_utils::enlarge_send_buffer(&socket);
         //socket.set_read_timeout(Some(Duration::from_micros(1)))?;
 
         self
