@@ -326,40 +326,55 @@ fn write_groups(source: &impl Source, groups: &[Group], style: Style) -> Result<
 }
 
 /// Packs groups into as few messages as fit in [`MAX_MESSAGE`], in order. A
-/// group never spans two messages. A group too big alone is sent without its
-/// additional records, or dropped if even that does not fit.
+/// group never spans two messages. A group too big for a message of its own
+/// loses its additional records first; if it still does not fit, it is split
+/// into one group per record (its questions go with the first). A single
+/// record too big for any message is dropped.
 fn pack(source: &impl Source, groups: Vec<Group>, style: Style) -> Vec<Vec<u8>> {
+    let mut queue: VecDeque<Group> = groups.into();
     let mut messages = Vec::new();
     let mut current: Vec<Group> = Vec::new();
     let mut written: Option<Vec<u8>> = None;
-    for group in groups {
+    while let Some(group) = queue.pop_front() {
         current.push(group);
-        match write_groups(source, &current, style) {
-            Ok(packet) => written = Some(packet),
-            Err(_) => {
-                let group = current.pop().unwrap_or_default();
-                if let Some(packet) = written.take() {
-                    messages.push(packet);
+        if let Ok(packet) = write_groups(source, &current, style) {
+            written = Some(packet);
+            continue;
+        }
+        let group = current.pop().unwrap_or_default();
+        if !current.is_empty() {
+            // Close this message and try the group in a fresh one.
+            messages.extend(written.take());
+            current.clear();
+            queue.push_front(group);
+        } else if !group.additionals.is_empty() {
+            queue.push_front(Group {
+                additionals: Vec::new(),
+                ..group
+            });
+        } else if group.answers.len() + group.authorities.len() > 1 {
+            let mut questions = group.questions;
+            let singles: Vec<Group> = group
+                .answers
+                .iter()
+                .map(|&i| Group {
+                    answers: alloc::vec![i],
+                    ..Group::default()
+                })
+                .chain(group.authorities.iter().map(|&i| Group {
+                    authorities: alloc::vec![i],
+                    ..Group::default()
+                }))
+                .collect();
+            for (n, mut single) in singles.into_iter().enumerate().rev() {
+                if n == 0 {
+                    single.questions = core::mem::take(&mut questions);
                 }
-                current.clear();
-                let mut alone = group;
-                for attempt in 0..2 {
-                    match write_groups(source, core::slice::from_ref(&alone), style) {
-                        Ok(packet) => {
-                            written = Some(packet);
-                            current.push(alone);
-                            break;
-                        }
-                        Err(_) if attempt == 0 => alone.additionals.clear(),
-                        Err(_) => break,
-                    }
-                }
+                queue.push_front(single);
             }
         }
     }
-    if let Some(packet) = written {
-        messages.push(packet);
-    }
+    messages.extend(written);
     messages
 }
 
@@ -707,12 +722,19 @@ impl Responder {
         }
     }
 
-    /// One group per name, so an instance's records travel together.
+    /// One group per unique name, so an instance's SRV and TXT travel
+    /// together; shared records (the many pointers of one service) each get
+    /// a group of their own.
     fn groups_by_name(&self, indices: &[usize]) -> Vec<Group> {
         let mut groups: Vec<(Vec<u8>, Group)> = Vec::new();
         for &i in indices {
-            let name = &self.entries[i].name;
-            match groups.iter_mut().find(|(n, _)| wire_eq(n, name)) {
+            let entry = &self.entries[i];
+            let name = &entry.name;
+            let joined = entry.unique;
+            match groups
+                .iter_mut()
+                .find(|(n, g)| joined && self.entries[g.answers[0]].unique && wire_eq(n, name))
+            {
                 Some((_, group)) => group.answers.push(i),
                 None => groups.push((
                     name.clone(),
@@ -1009,12 +1031,17 @@ impl Cached {
     }
 }
 
-struct CacheSource<'a>(&'a [Cached]);
+/// Cached records as known answers: with the TTL they have left.
+struct CacheSource<'a> {
+    cache: &'a [Cached],
+    now: u64,
+}
 
 impl Source for CacheSource<'_> {
     fn record(&self, index: usize) -> (&[u8], &Data, u32, bool) {
-        let c = &self.0[index];
-        (&c.name, &c.data, c.ttl, false)
+        let c = &self.cache[index];
+        let age = u32::try_from(self.now.saturating_sub(c.received) / 1000).unwrap_or(u32::MAX);
+        (&c.name, &c.data, c.ttl.saturating_sub(age).max(1), false)
     }
 }
 
@@ -1320,19 +1347,32 @@ impl Browser {
             goodbye: false,
             flush: false,
         };
-        let source = CacheSource(&self.cache);
-        // Known answers that do not fit with their question are left out.
+        let source = CacheSource {
+            cache: &self.cache,
+            now,
+        };
+        // Known answers that do not fit in one message with their question
+        // are left out: as many as fit go along.
         let groups = groups
             .into_iter()
-            .map(|group| {
-                if write_groups(&source, core::slice::from_ref(&group), style).is_ok() {
-                    group
-                } else {
-                    Group {
-                        answers: Vec::new(),
-                        ..group
+            .map(|mut group| {
+                let fits =
+                    |g: &Group| write_groups(&source, core::slice::from_ref(g), style).is_ok();
+                if !fits(&group) {
+                    let all = core::mem::take(&mut group.answers);
+                    let (mut low, mut high) = (0, all.len());
+                    while low < high {
+                        let mid = (low + high).div_ceil(2);
+                        group.answers = all[..mid].to_vec();
+                        if fits(&group) {
+                            low = mid;
+                        } else {
+                            high = mid - 1;
+                        }
                     }
+                    group.answers = all[..low].to_vec();
                 }
+                group
             })
             .collect();
         for packet in pack(&source, groups, style) {

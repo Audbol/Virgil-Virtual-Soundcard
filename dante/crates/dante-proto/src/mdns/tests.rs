@@ -570,3 +570,48 @@ fn bad_input_is_ignored() {
     assert!(r.add_service(&"x".repeat(64), &ARC, 1, &[], 0).is_err());
     assert!(name(&[""]).is_err());
 }
+
+#[test]
+fn known_answer_lists_are_trimmed_to_fit() {
+    // 64 instances: their pointers do not all fit in one question message.
+    let mut r = Responder::new("big", [10, 77, 0, 1], 5).unwrap();
+    for i in 1..=64 {
+        let label = format!("channel-number-{i:02}@big");
+        r.add_service(&label, &CHAN, 4455, &[], 0).unwrap();
+    }
+    r.start(0);
+    let mut b = Browser::new(6);
+    b.browse(&CHAN, 0).unwrap();
+    let mut now = 0;
+    while now < 4000 {
+        r.poll(now);
+        while let Some(t) = r.pop_transmit() {
+            b.handle(now, &t.packet);
+        }
+        b.poll(now);
+        while b.pop_transmit().is_some() {}
+        now += 10;
+    }
+    assert_eq!(b.instances(&CHAN).len(), 64);
+    // The next browse question carries as many known answers as fit, with
+    // the TTL they have left.
+    let at = b.next_timeout().unwrap();
+    b.poll(at);
+    let packet = b.pop_transmit().unwrap().packet;
+    assert!(packet.len() <= MAX_MESSAGE);
+    let msg = Message::parse(&packet).unwrap();
+    assert_eq!(msg.questions().count(), 1);
+    let known: Vec<u32> = msg.answers().map(|a| a.ttl).collect();
+    assert!(known.len() > 20 && known.len() < 64, "{}", known.len());
+    assert!(known
+        .iter()
+        .all(|&ttl| ttl < TTL_OTHER && ttl > TTL_OTHER - 10));
+    // The responder answers only the pointers that were left out.
+    r.handle(at, &packet, PEER);
+    r.poll(at + 200);
+    let answered: usize = drain(&mut r)
+        .iter()
+        .map(|t| Message::parse(&t.packet).unwrap().answers().count())
+        .sum();
+    assert_eq!(answered, 64 - known.len());
+}
