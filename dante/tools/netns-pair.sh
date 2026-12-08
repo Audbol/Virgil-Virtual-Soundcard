@@ -36,6 +36,9 @@ up() {
   if [ -e /proc/sys/net/bridge/bridge-nf-call-iptables ]; then
     sysctl -q -w net.bridge.bridge-nf-call-iptables=0
   fi
+  # Big socket buffers, as Virgil asks for on the real network. These two are
+  # global: a namespace may not set them.
+  sysctl -q -w net.core.rmem_max=4194304 net.core.wmem_max=4194304
 
   local index=1
   for side in a b; do
@@ -47,8 +50,6 @@ up() {
     ip -n "$ns" addr add "$SUBNET.$index/24" dev eth0
     ip -n "$ns" link set eth0 up
     ip -n "$ns" route add 224.0.0.0/4 dev eth0
-    # Big socket buffers, as Virgil asks for on the real network.
-    ip netns exec "$ns" sysctl -q -w net.core.rmem_max=4194304 net.core.wmem_max=4194304 || true
     index=$((index + 1))
   done
   echo "vd-a: $SUBNET.1   vd-b: $SUBNET.2   bridge: $BRIDGE"

@@ -6,7 +6,8 @@
 //!
 //! Routes receive channels FIRST..FIRST+COUNT-1 of RX_IP to transmit channels
 //! 1..COUNT of TX_IP (by the names TX_IP reports). Default COUNT is every
-//! transmit channel, FIRST 1. ARC port 4440 on both.
+//! transmit channel, FIRST 1. COUNT 0 changes nothing and shows every receive
+//! channel of RX_IP. ARC port 4440 on both.
 
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
@@ -166,7 +167,7 @@ fn run() -> Result<(), String> {
         let page = arc::RxChannelsPage::parse(&reply[..r]).map_err(|e| format!("0x3000: {e}"))?;
         for channel in page.iter() {
             seen = channel.number;
-            if channel.number >= first && channel.number < first + count {
+            if count == 0 || (channel.number >= first && channel.number < first + count) {
                 println!(
                     "rx {:>3} {:<12} <- {}@{}  status {:#06x}",
                     channel.number,

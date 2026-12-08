@@ -4,3 +4,4 @@ Cargo.lock.bak
 !captures/*.pcap
 measure-*/
 peers/
+results/

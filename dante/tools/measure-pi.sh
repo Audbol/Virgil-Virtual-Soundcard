@@ -8,6 +8,11 @@
 #   sudo ./measure-pi.sh [process-name] [seconds] [label]
 #   sudo ./measure-pi.sh virgild 60 virgil-0.8.8-64ch
 #
+# On the netns bench, run it inside the endpoint's namespace so the UDP
+# counters are that namespace's, and name the process and interface:
+#
+#   sudo PID=<pid> IFACE=eth0 ip netns exec vd-b ./measure-pi.sh virgild 60 b-64ch
+#
 # It writes measure-<label>/ with a summary.txt. Run it once per channel count
 # and send the folders back. Nothing is changed on the system; sudo is only
 # needed to read the other process's stats and, if installed, run cyclictest.
@@ -25,6 +30,8 @@ if [ -z "$PID" ]; then
   echo "No process called '$NAME' is running. Start it first (or pass its name)." >&2
   exit 1
 fi
+# IFACE=<name> picks the interface when there is no default route (a namespace).
+IFACE=${IFACE:-$(ip route show default | awk '{print $5; exit}')}
 HZ=$(getconf CLK_TCK)
 NCPU=$(nproc)
 
@@ -42,8 +49,7 @@ NCPU=$(nproc)
   command -v vcgencmd >/dev/null && echo "throttled: $(vcgencmd get_throttled)"
   echo "preempt:  $(uname -v | grep -o 'PREEMPT[_A-Z]*' || echo none)"
   ip -br addr
-  IFACE=$(ip route show default | awk '{print $5; exit}')
-  echo "default iface: $IFACE"
+  echo "interface: $IFACE"
   command -v ethtool >/dev/null && { ethtool "$IFACE" 2>/dev/null | grep -E 'Speed|Duplex'; ethtool --show-eee "$IFACE" 2>/dev/null | head -3; }
   echo "threads of $NAME:"
   ps -L -o tid,cls,rtprio,ni,psr,comm -p "$PID"
@@ -60,9 +66,10 @@ snap() { # $1 = tag
   for t in /proc/$PID/task/*; do
     echo "$(basename "$t") $(cat "$t/comm") $(awk '{print $14, $15}' "$t/stat") $(grep -E '^(voluntary|nonvoluntary)_ctxt' "$t/status" | awk '{print $2}' | tr '\n' ' ')"
   done > "$OUT/threads.$1"
-  [ -n "${IFACE:-}" ] && ip -s link show "$IFACE" > "$OUT/link.$1"
+  if [ -n "$IFACE" ]; then
+    ip -s link show "$IFACE" > "$OUT/link.$1"
+  fi
 }
-IFACE=$(ip route show default | awk '{print $5; exit}')
 
 echo "Measuring '$NAME' (pid $PID) for ${SECS}s ..."
 snap start
