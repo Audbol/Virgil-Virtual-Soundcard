@@ -38,16 +38,105 @@ either, the device shows "Sync Status: Disabled" in Dante Controller [log, markw
 
 ## 2. Discovery (mDNS / DNS-SD)
 
-Services, all `._udp.local.`: `_netaudio-arc`, `_netaudio-cmc`, `_netaudio-dbc`,
-`_netaudio-chan`, `_netaudio-bund`. Sources: [na] `packages/netaudio-core/src/protocol.rs` and
-`packages/netaudio-endpoint/src/advertisement.rs`; [cap].
+`[vcap]` below means `captures/virgil-0.8.7/virgil-0.8.7-mdns-browse.pcap`
+(a probe on port 5353 asking Virgil every question below) and
+`virgil-0.8.7-mdns-4ch.pcap` (one Virgil subscribing to another).
 
-| Record | TXT keys | Source |
-|---|---|---|
-| arc | `arcp_vers`, `arcp_min`, `router_vers` (netaudio uses 2.7.255 / 2.7.255 / 4.0.0) | [na] `packages/netaudio-endpoint/src/advertisement.rs` |
-| cmc | `cmcp_vers`, `cmcp_min` (1.2.0), `id` (hex), `process`, `channels`, `mf`, `model`, `server_vers` | [na] same |
-| dbc | `dbcp1`, `dbcp` = `0x1102` | [na] same |
-| chan | one per transmit channel, instance `<channel>@<device>`. Keys: `txtvers=2`, `id` (1-based), `nchan`, `dbcp1`, `dbcp`, `rate`, `en`, `enc` (bits), `pcm` = "<bytes> <hex mask>", `fpp` = "<default>,<min>-<max>", `latency_ns`, flag `at2`, optional `subdomain` | [na] same |
+### Wire format [std]
+
+* Message: a 12-byte header (id, flags, then the counts of questions,
+  answers, authority and additional records), then the four sections. Names
+  are length-prefixed labels (at most 63 bytes each, 255 in all) ending in a
+  zero byte, or ending in a 2-byte pointer (top two bits set, 14-bit offset
+  from the start of the message) to a name written earlier. Record: name, type,
+  class, TTL (u32), data length (u16), data. Types: A 1, PTR 12, TXT 16,
+  AAAA 28, SRV 33, NSEC 47, ANY 255. [std] RFC 1035 §3.1, §4.1.
+* SRV data: priority, weight, port (u16 each), then the target name.
+  [std] RFC 2782.
+* mDNS runs on 224.0.0.251, UDP 5353. A response has flags 0x8400 (QR and AA),
+  id 0 and an empty question section; receivers ignore its questions. The top
+  bit of a question's class asks for a unicast reply (QU); the top bit of a
+  record's class is "cache flush", set on records only this host owns
+  ("unique": SRV, TXT, A) and never on shared ones (PTR). Names compare
+  case-insensitively (ASCII). [std] RFC 6762 §5.4, §6, §10.2, §16, §18.
+* A query whose source port is not 5353 is a "legacy unicast" query: answer it
+  by unicast to its source, with its id and its questions repeated, TTLs at
+  most 10 s and no cache-flush bits. [std] RFC 6762 §6.7.
+* Answer a question for a unique record at once; delay an answer that has
+  only shared records by a random 20–120 ms. Leave out a record the query
+  already lists as a known answer with at least half our TTL. [std] RFC 6762
+  §6, §7.1.
+* Startup: probe each unique name three times, 250 ms apart (the first after
+  a random 0–250 ms), with a question of type ANY and the proposed records in
+  the authority section; then announce every record in an unsolicited
+  response at least twice, one second apart. A response from someone else for
+  one of our unique names during probing is a conflict. On shutdown, send
+  every record again with TTL 0 ("goodbye"). [std] RFC 6762 §8.1, §8.3,
+  §10.1.
+* TTLs: 120 s for records that carry a host name (A, SRV), 4500 s for the
+  others. A querier refreshes a record at 80, 85, 90 and 95 % of its TTL
+  (plus up to 2 %), and repeats a browse question at intervals that at least
+  double, from 1 s up to 60 min. [std] RFC 6762 §5.2, §10.
+* A message must not exceed 9000 bytes with its IP and UDP headers; staying
+  within the link MTU avoids fragments. [std] RFC 6762 §17.
+* DNS-SD: browsing is a PTR question for `<service>.<proto>.local.`, whose
+  answers name instances `<instance>.<service>.<proto>.local.`; each instance
+  has an SRV (port, host) and a TXT. An instance label is any UTF-8 text,
+  spaces and dots included. TXT data is a series of length-prefixed strings
+  `key=value`; a string without `=` is a boolean key; an empty TXT is a single
+  zero byte. A responder answering a PTR question should add the SRV, TXT and
+  the host's address records as additional records. [std] RFC 6763 §4.1, §6,
+  §12.
+
+### Dante services
+
+All `._udp.local.`: `_netaudio-arc`, `_netaudio-cmc`, `_netaudio-dbc`,
+`_netaudio-chan`, `_netaudio-bund` [na] `packages/netaudio-core/src/protocol.rs`.
+
+| Service | Instance | SRV port | TXT keys | Source |
+|---|---|---|---|---|
+| arc | device name | ARC (4440) | `arcp_vers`, `arcp_min`, `router_vers` (netaudio: 2.7.255 / 2.7.255 / 4.0.0) | [na] `packages/netaudio-endpoint/src/advertisement.rs` |
+| cmc | device name | control/monitoring (8800) | `cmcp_vers`, `cmcp_min` (1.2.0), `id` (hex), `process`, `channels`, `mf`, `model`, `server_vers` | [na] same |
+| dbc | device name | flow control (4455) | `dbcp1`, `dbcp` = `0x1102` | [na] same |
+| chan | `<channel>@<device>`, one per transmit channel | flow control (4455) | `txtvers=2`, `id` (1-based), `nchan`, `dbcp1`, `dbcp`, `rate`, `en`, `enc` (bits), `pcm` = "<bytes> <hex mask>", `fpp` = "<default>,<min>-<max>", `latency_ns`, flag `at2`, optional `subdomain` | [na] same |
+
+netaudio's endpoint publishes the SRV ports of the sockets it bound: routing
+for arc, monitoring for cmc, and its flow-control ("source") socket for dbc and
+chan [na] `packages/netaudio-endpoint/src/virtual_endpoint/runtime.rs`
+(`Advertisement { .. }`), `advertisement.rs`.
+
+To resolve a subscription source, netaudio's receiver asks for SRV and TXT of
+`<device>._netaudio-arc._udp.local.` and of
+`<channel>@<device>._netaudio-chan._udp.local.`, then for the A record of the
+SRV target; it accepts one current record of each, and a unicast address only
+[na] `packages/netaudio-endpoint/src/virtual_endpoint/selection.rs`
+(`from_request`), `resolution/cache.rs` (`interests`, `resolve`).
+
+What released Virgil 0.8.7 does [vcap]:
+
+* It sends no probes, announcements or goodbyes; it only answers questions.
+* To resolve `01@virgil-a`, it asks SRV and TXT (QM) of
+  `01@virgil-a._netaudio-chan._udp.local.` and nothing else: the answer's
+  additional A record is enough.
+* Its answer to any question about an instance (PTR of the service, or ANY of
+  the instance) is one message per instance: PTR, SRV and TXT as answers and
+  the host's A as an additional record. Cache flush is set on TXT and A, not
+  on SRV. TTLs: 4500 s for every arc record and the A record in an arc answer;
+  120 s for cmc and chan, and their A. A question for the host's A record gets
+  the A alone (TTL 4500).
+* It publishes arc (port 4440), cmc (8800) and chan (4455), and no dbc, bund
+  or `_services._dns-sd._udp` enumeration. AAAA and unknown names get no
+  answer.
+* arc TXT: `arcp_vers=2.7.41`, `arcp_min=0.2.4`, `router_vers=4.0.2`,
+  `router_info=Inferno-AoIP`, `mf=Inferno-AoIP`, `model=_000000000000000b`.
+* cmc TXT: `id` (16 hex digits), `process=0`, `cmcp_vers=1.2.0`,
+  `cmcp_min=1.0.0`, `server_vers=4.0.2`, `channels=0x6000004d`, `mf`, `model`,
+  then two empty strings.
+* chan: each transmit channel twice, under its default name (`01`) and its
+  friendly name (`TX 1`). Keys: `txtvers=2`, `dbcp1=0x1102`, `dbcp=0x1004`,
+  `id`, `rate=48000`, `pcm=3 e`, `enc=24`, `en=24`, `latency_ns=4000000`,
+  `fpp=32,2`, `nchan` (its channel count), and on the default-name instance
+  only, the boolean key `default`.
 
 Facts from the field:
 
@@ -56,7 +145,8 @@ Facts from the field:
   The RedNet resolves the host through its own A query. Without an answer it
   never subscribes [cap, log: RedNet, Virgil 0.8.4/0.8.5].
 * **A RedNet's chan TXT may have no `dbcp1` key, and `fpp` may be a single
-  number or a range.** Parse both leniently [cap: RedNet].
+  number or a range.** Parse both leniently [cap: RedNet]. Virgil's `fpp` is
+  `<default>,<min>` with no range [vcap].
 * `_netaudio-bund` advertises multicast bundles. **NEEDS CAPTURE**: its TXT
   keys from a device that has a multicast flow.
 

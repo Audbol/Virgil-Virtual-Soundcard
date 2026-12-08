@@ -21,8 +21,8 @@ keep a clean record anyway, so that nobody has to take our word for it.
    Audbol is the copyright holder and may relicense it here. Read it through a
    sparse checkout of those folders only. **`third_party/` and `bridge/` are
    off limits**: the bridge is Rust code built around Inferno's API.
-5. Public standards: IEEE 1588 (PTP), RFC 6762/6763 (mDNS/DNS-SD), and
-   AES67 where it applies.
+5. Public standards: IEEE 1588 (PTP), RFC 6762/6763 (mDNS/DNS-SD) and the
+   DNS RFCs they build on (1035, 2782), and AES67 where it applies.
 6. **Packet captures of released Virgil** running as a black box on the netns
    bench (`tools/virgil-peer.sh`: the Linux release asset, never its source).
    Store them under `captures/virgil-<version>/`. Allowed by Audbol on
@@ -66,3 +66,4 @@ One line per file: path, author, sources used.
 | arc.rs: rx pages wider than 16 records accepted | M0/M1 session | an interop failure against released Virgil 0.8.7 on the bench, later written up as [vcap] facts |
 | captures/virgil-0.8.7/*.pcap | M0/M1 session | tcpdump on the bench bridge (source 6) |
 | docs/progress.md | M0/M1 session | none |
+| docs/protocol-facts.md section 2 (discovery rewrite) | M2 session | RFC 1035, 2782, 6762, 6763; netaudio 3e802dca (`advertisement.rs`, `selection.rs`, `resolution/cache.rs`); captures/virgil-0.8.7/*mdns*.pcap |
