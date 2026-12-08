@@ -59,9 +59,12 @@ sleep 8
 wait "$DISC" || true
 sleep 1
 
-echo "=== what vd-a found (last listing)"
-awk '/^--- at/ {block=""} {block=block $0 "\n"} END {printf "%s", block}' "$OUT/discover-a.txt" \
-  | grep -v "^  chan [0-9]" || true
+echo "=== what vd-a found at the end: devices and their chan instances"
+awk '/^---/ {delete n; delete seen; k = 0}
+     /^device/ {d = $2; if (!(d in seen)) {seen[d] = 1; order[++k] = d}}
+     /^  chan/ {n[d]++}
+     END {for (i = 1; i <= k; i++) printf "%-16s %3d chan\n", order[i], n[order[i]]}' \
+  "$OUT/discover-a.txt"
 echo "=== virgil-b's receive channels"
 tail -5 "$OUT/route.txt"
 echo "results in $OUT"

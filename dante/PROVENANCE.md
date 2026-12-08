@@ -67,3 +67,11 @@ One line per file: path, author, sources used.
 | captures/virgil-0.8.7/*.pcap | M0/M1 session | tcpdump on the bench bridge (source 6) |
 | docs/progress.md | M0/M1 session | none |
 | docs/protocol-facts.md section 2 (discovery rewrite) | M2 session | RFC 1035, 2782, 6762, 6763; netaudio 3e802dca (`advertisement.rs`, `selection.rs`, `resolution/cache.rs`); captures/virgil-0.8.7/*mdns*.pcap |
+| crates/dante-proto/src/{dns,mdns}.rs and their tests | M2 session (fresh; never read Inferno, or Virgil's `third_party/` or `bridge/`) | RFC 1035, 2782, 6762, 6763 as written up in `docs/protocol-facts.md` section 2; no mDNS library's code read or copied. Tests check against captures/virgil-0.8.7/*mdns*.pcap |
+| crates/dante-proto/src/discovery.rs and its tests | M2 session | Dante service names and TXT keys from `docs/protocol-facts.md` section 2 (netaudio `advertisement.rs`, [vcap] values from the Virgil captures); no code copied |
+| crates/dante-net/src/mdns.rs, crates/dante-net/examples/discover.rs | M2 session | none (std, socket2 docs, RFC 6762 §11 for TTL 255) |
+| crates/dante-net/examples/route.rs (several routes, explicit receive IP) | M2 session | none (dante-proto) |
+| crates/dante-net/Cargo.toml: `socket2` 0.5 | M2 session | crates.io, MIT OR Apache-2.0 |
+| fuzz/fuzz_targets/{dns_message,mdns_handle}.rs, crates/dante-proto/examples/fuzz_seeds.rs (mDNS seeds) | M2 session | none |
+| tools/discovery-bench.sh | M2 session | none (the bench scripts) |
+| captures/virgil-0.8.7/virgil-0.8.7-m2-discovery.pcap | M2 session | tcpdump on the bench bridge (source 6) |

@@ -3,6 +3,110 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M2: discovery (done, 2026-12-08)
+
+### What works
+
+Our own mDNS and DNS-SD, written from the RFCs (no mDNS library). It has
+three layers:
+
+| Module | What it does |
+|---|---|
+| `dante_proto::dns` | DNS message reader and writer (RFC 1035, 2782). Compression pointers must point backwards, so a hostile packet cannot loop. The writer compresses names, rolls back an item that does not fit, and keeps sections in order. TXT is read as strings and as key/value pairs, keys case-insensitive. |
+| `dante_proto::mdns` | Sans-IO `Responder` and `Browser` (RFC 6762, 6763). The caller passes time in ms and packets in, and takes packets and timeouts out. |
+| `dante_proto::discovery` | The Dante services (arc, cmc, dbc, chan), their TXT records in the values released Virgil uses, a lenient reader for chan TXT (`fpp` in all four forms, `dbcp1` optional), and `Device::publish`. |
+| `dante_net::mdns` | The socket (port 5353 shared, group joined on one interface, TTL 255) and a `Discovery` loop. The `discover` example publishes a device and lists what it finds. |
+
+What the `Responder` does:
+
+- **Probing and announcing:** it probes 3 times, 250 ms apart, then announces twice, 1 s apart.
+- **Answering:**
+  - unique records go out at once; shared ones wait 20–120 ms;
+  - known answers are respected;
+  - a record is not multicast twice within 1 s;
+  - legacy unicast and QU questions get a unicast reply.
+- **Conflicts:** they are reported, and published names are probed again.
+- **Goodbyes:** they go out with TTL 0.
+- **Packing:** answers fill messages of up to 1440 bytes. An instance's PTR, SRV and TXT stay in one message.
+- **What it publishes:**
+  - the host's A record; SRV targets are the lower-case host;
+  - the `_services._dns-sd._udp` listing;
+  - every transmit channel under its default name, and under its friendly name when that differs, like Virgil.
+
+What the `Browser` does:
+
+- **Browsing:** it browses at 1, 2, 4 s and so on, up to 1 h, and lists the known answers that fit.
+- **Refreshing:** it refreshes records at 80/85/90/95 % of their TTL.
+- **Cache:** it honours cache flush and goodbyes.
+- **Lookups:** it asks for a missing SRV, TXT or A after 100 ms and gives up after 4 tries (2, 4, 8, 16 s).
+
+### Acceptance
+
+The bench run is `tools/discovery-bench.sh`, on WSL2 Ubuntu 24.04. Released
+Virgil 0.8.7 runs in vd-b with 4 tx and 4 rx channels. Our `discover` runs in
+vd-a, publishing vd-a with 64 channels. The capture is
+`captures/virgil-0.8.7/virgil-0.8.7-m2-discovery.pcap`.
+
+| Test | Result |
+|---|---|
+| We list Virgil's device and channels | **pass.** virgil-b at 10.77.0.2:4440 and its 8 chan instances (01–04 by default name, TX 1–TX 4), all resolved, 0.5 s after start. We also find our own 64 channels by 1.0 s. |
+| Virgil lists our device and channels | **pass.** We routed Virgil's rx 1 and 2 to `01@vd-a` and `64@vd-a`. Virgil asked SRV+TXT for each, and we answered within the same millisecond with SRV, TXT and the A record. Both channels show **0x0015** from the first read: resolved, but the flow request to 10.77.0.1:4455 was refused ("Connection refused" in Virgil's log; flow control comes in M4). The control, rx 3 on `01@nobody`, shows 0x0001 (unresolved) throughout. |
+| Unit tests | 60 pass, 28 of them new: `dns` 8, `mdns` 14, `discovery` 6. They include Virgil's captured packets, parsed, rewritten by our writer and read back the same; our responder resolving a channel from Virgil's own query; and two hosts finding each other on a simulated link. |
+| `cargo fuzz`, 10 min per target | see the table below |
+
+On the wire, for 64 channels:
+
+- **Probes:** three rounds, 256 ms apart, of 9 messages each, at most 1429 bytes.
+- **Announcements:** two, 1.02 s apart, of 10 messages each (12 to 26 records).
+- **Goodbyes:** 10 messages, every record with TTL 0.
+- **Virgil's lookups:** each was answered with one message of SRV, TXT and A.
+
+The bench found one bug, now fixed. A service's 64 pointers went into one
+group, which was too big for a message and was dropped. Virgil still found
+our channels through its own SRV/TXT questions, but our browser had to look
+each one up. Groups that are too big are now split, and an instance's PTR,
+SRV and TXT travel together. In the final run our browser sent no lookups at
+all for our 64 channels. Known-answer lists are also cut to what fits, with
+the TTL each record has left. 61 of the 72 known pointers fit, so our
+responder answers the other 11 again on each browse; the RFC's truncated
+(TC) form would avoid that.
+
+Fuzzing, as for M1:
+
+| Target | What it runs | Runs in 10 min | Result |
+|---|---|---|---|
+| `dns_message` | message reader; names (Display, wire form); TXT and the Dante TXT readers; every message rewritten by our writer and read back the same | 4.6 M | no panic |
+| `mdns_handle` | a published two-channel `Responder` and a `Browser` fed any datagram, from port 5353 or a legacy port, then polled; all they send must parse and fit in 1440 bytes | 0.36 M (each run clones, feeds and polls both machines) | no panic |
+
+Seeds: Virgil's captured mDNS packets, and what our own responder and
+browser send.
+
+The first run found one bug, in both targets within minutes. The writer
+compressed a name that repeats itself (`x.y.x.y`) into a pointer to its own
+unfinished first half, which loops; our reader refused the message. Only
+finished names count for compression now, and a unit test covers it. The
+numbers above are from the run after the fix.
+
+### Not done yet
+
+- **Simultaneous probes:** the RFC 6762 §8.2 tie-break between two hosts
+  probing for the same name at the same moment. Today both sides back off.
+- **Rarely used parts of the RFC:** NSEC negative answers,
+  truncated (TC) multi-packet known-answer lists, and duplicate-answer
+  suppression.
+- **IPv6:** none. One interface per socket.
+- **`_netaudio-bund`:** waits for a capture of a device that has a multicast
+  flow.
+
+### What Virgil does differently
+
+These are noted in `docs/protocol-facts.md` [vcap].
+
+- It sends no probes or announcements.
+- It answers PTR questions at once and ignores known answers.
+- It asks again about 100 ms after the first question, then about every 13 s
+  while a subscription is not running.
+
 ## M1: dante-proto codecs (done, 2026-12-08)
 
 ### What works
@@ -198,6 +302,8 @@ tools/virgil-peer.sh run a 64 64 leader &
 tools/virgil-peer.sh run b 64 64 &
 ip netns exec vd-a target/release/examples/route 10.77.0.1 10.77.0.2   # a -> b
 ip netns exec vd-a target/release/examples/route 10.77.0.2 10.77.0.1 0 # show b -> a
+tools/discovery-bench.sh 64 45                     # M2: our mDNS against Virgil
+ip netns exec vd-a target/release/examples/discover 10.77.0.1 vd-a 8 30  # publish and list
 ```
 
 On Windows, `cargo fuzz` needs the MSVC AddressSanitizer runtime on `PATH`

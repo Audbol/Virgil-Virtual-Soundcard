@@ -81,9 +81,10 @@ either, the device shows "Sync Status: Disabled" in Dante Controller [log, markw
   within the link MTU avoids fragments. [std] RFC 6762 §17.
 * mDNS packets, multicast or unicast, are sent with IP TTL 255. [std] RFC 6762
   §11.
-* A responder answers a question about a record it multicast less than a
-  second ago only when defending a name (a probe); otherwise it waits.
-  [std] RFC 6762 §6.
+* A responder must not multicast a record again less than a second after it
+  last did, except to defend a name against a probe. [std] RFC 6762 §6.
+  virgil-dante leaves such records out of the answer: the querier has just
+  seen them.
 * DNS-SD: browsing is a PTR question for `<service>.<proto>.local.`, whose
   answers name instances `<instance>.<service>.<proto>.local.`; each instance
   has an SRV (port, host) and a TXT. An instance label is any UTF-8 text,
@@ -142,6 +143,18 @@ What released Virgil 0.8.7 does [vcap]:
   `id`, `rate=48000`, `pcm=3 e`, `enc=24`, `en=24`, `latency_ns=4000000`,
   `fpp=32,2`, `nchan` (its channel count), and on the default-name instance
   only, the boolean key `default`.
+* When a receive channel is routed to a source it does not know, it asks SRV
+  and TXT of the chan instance at once, again about 100 ms later, then about
+  every 13 s for as long as the subscription is not running [vcap]
+  `virgil-0.8.7-m2-discovery.pcap`.
+* It answers PTR questions at once, without the 20–120 ms delay RFC 6762 asks
+  for shared records, and it ignores known answers: a browse question that
+  listed its 8 chan pointers as known answers (TTL 119 of 120) still got all
+  8 instances back [vcap] `virgil-0.8.7-m2-discovery.pcap`.
+* It sends nothing in reply to another device's probes, announcements or
+  goodbyes. It asks about a routed channel even when that channel was
+  announced seconds before, and takes the answer's SRV, TXT and additional A
+  [vcap] `virgil-0.8.7-m2-discovery.pcap`.
 
 Facts from the field:
 
@@ -389,6 +402,13 @@ and its responder [na] `core/native_audio/endpoint_control/mod.rs` (`route`,
   `apply_routes`, `route`.
 * After a route is set, the 0x3000 page shows the tx channel and device names in
   the rx record and the subscription status [na] `apply_routes`.
+* Released Virgil 0.8.7, routed to a channel that resolves over mDNS but
+  whose flow request to the SRV port is refused, shows subscription status
+  0x0015 (netaudio: `TX_FAIL`, the transmitter could not set up the flow); it
+  retries the flow request every 14–16 s. Routed to a name nobody answers, it
+  shows 0x0001 with rx status 0 (netaudio: `UNRESOLVED`) [vcap]
+  `virgil-0.8.7-m2-discovery.pcap` and Virgil's log; [na]
+  `subscription_status.rs`.
 * Devices with protocol 0x2809, 0x280C or 0x280F get a paged form instead [na]
   `build_subscription_page_2729`, `spec/subscription_plan.rs`. Not used yet.
 * Released Virgil 0.8.7 accepts requests with c = 2 and n = 2 (protocol
