@@ -368,6 +368,10 @@ Failures are header-only (10 bytes). On success:
 netaudio's reply is 24 bytes for one interface. The flow id and generation
 together (bytes 10 to 15) are the handle used by stop and remap.
 
+Released Virgil 0.8.7 answers an 88-byte 0x0100 with 16 bytes and result
+0x0001 [vcap] `virgil-0.8.7-control-64ch.pcap`. **To decode in M4**: what
+those 16 bytes hold.
+
 ### 0x0101 stop and 0x0102 remap
 
 [na] `source.rs` (`admit`, `remap_committed`, `stop_committed`),
