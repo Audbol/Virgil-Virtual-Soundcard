@@ -36,7 +36,9 @@ HZ=$(getconf CLK_TCK)
 NCPU=$(nproc)
 
 # ---- system description -------------------------------------------------------
-{
+# Best effort: a missing tool or file only leaves its line out.
+(
+  set +e
   echo "label:    $LABEL"
   echo "date:     $(date -Is)"
   echo "process:  $NAME (pid $PID)"
@@ -53,7 +55,7 @@ NCPU=$(nproc)
   command -v ethtool >/dev/null && { ethtool "$IFACE" 2>/dev/null | grep -E 'Speed|Duplex'; ethtool --show-eee "$IFACE" 2>/dev/null | head -3; }
   echo "threads of $NAME:"
   ps -L -o tid,cls,rtprio,ni,psr,comm -p "$PID"
-} > "$OUT/system.txt" 2>&1
+) > "$OUT/system.txt" 2>&1
 
 # ---- snapshots -----------------------------------------------------------------
 snap() { # $1 = tag

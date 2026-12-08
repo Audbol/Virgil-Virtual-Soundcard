@@ -45,7 +45,7 @@ stop() {
   pkill -x virgild 2>/dev/null || true
   sleep 1
 }
-trap 'stop; tools/netns-pair.sh down' EXIT
+trap 'stop; "$ROOT/tools/netns-pair.sh" down' EXIT
 
 for n in $COUNTS; do
   stop
