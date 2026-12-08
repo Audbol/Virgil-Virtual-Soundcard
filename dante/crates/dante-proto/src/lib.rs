@@ -6,11 +6,86 @@
 //!
 //! Every protocol constant used here must be listed in `docs/protocol-facts.md`
 //! with its source. See `PROVENANCE.md` before writing code.
+//!
+//! Parsers return views that borrow the packet; encoders write into a buffer
+//! the caller owns and return the packet length. Nothing here allocates.
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+pub mod arc;
+pub mod flow;
+pub mod media;
+pub mod wire;
+
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn builds() {}
+pub(crate) mod testutil {
+    /// Runs `parse` on damaged copies of a valid packet: every prefix (with
+    /// and without the length field fixed up) and every single-byte change
+    /// to a few interesting values. The parsers must not panic on any of
+    /// them; the fuzz targets go much further.
+    pub fn torture(packet: &[u8], parse: impl Fn(&[u8])) {
+        let mut copy = packet.to_vec();
+        for len in 0..=packet.len() {
+            parse(&packet[..len]);
+            if len >= 4 {
+                let mut prefix = packet[..len].to_vec();
+                prefix[2..4].copy_from_slice(&(len as u16).to_be_bytes());
+                parse(&prefix);
+            }
+        }
+        for i in 0..packet.len() {
+            let old = copy[i];
+            for value in [0x00, 0x01, 0x02, 0x7F, 0x80, 0xFF, old ^ 0x01, old ^ 0x20] {
+                copy[i] = value;
+                parse(&copy);
+            }
+            copy[i] = old;
+        }
+    }
+}
+
+/// Why a packet could not be parsed or built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Error {
+    /// The packet is shorter than a field it must contain.
+    Truncated,
+    /// The declared length does not fit the datagram, or a fixed size is wrong.
+    BadLength,
+    /// The packet is of another kind (protocol id, opcode, discriminator).
+    WrongKind,
+    /// The packet is a request where a response was expected, or the reverse.
+    WrongDirection,
+    /// A count or capacity is outside what the format allows.
+    BadCount,
+    /// A pointer is 0 where a value is required, outside the packet, or into a
+    /// fixed part of it.
+    BadPointer,
+    /// A string has no NUL terminator.
+    Unterminated,
+    /// Text is not valid UTF-8, or contains a NUL where it would be written.
+    BadText,
+    /// Records are out of order or numbered wrongly.
+    BadSequence,
+    /// The output buffer (or the 16-bit length field) is too small.
+    NoSpace,
+    /// A value cannot be represented on the wire.
+    BadValue,
+}
+
+impl core::fmt::Display for Error {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Error::Truncated => "packet is truncated",
+            Error::BadLength => "declared length does not match the packet",
+            Error::WrongKind => "packet is of another kind",
+            Error::WrongDirection => "request and response confused",
+            Error::BadCount => "count out of range",
+            Error::BadPointer => "pointer out of range",
+            Error::Unterminated => "string is not terminated",
+            Error::BadText => "text is not valid",
+            Error::BadSequence => "records out of order",
+            Error::NoSpace => "output buffer too small",
+            Error::BadValue => "value does not fit the wire format",
+        })
+    }
 }

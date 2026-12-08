@@ -1,0 +1,424 @@
+use super::*;
+use crate::testutil::torture;
+
+fn request(opcode: u16, sequence: u16) -> Header {
+    Header {
+        protocol: protocol::ARC,
+        sequence,
+        opcode,
+        status: status::REQUEST,
+    }
+}
+
+const FORMAT: Format = Format {
+    sample_rate: 48_000,
+    bits: 24,
+};
+
+#[test]
+fn header_framing() {
+    let packet = [
+        0x27, 0xFF, 0x00, 0x0A, 0x00, 0x01, 0x10, 0x00, 0x00, 0x00, 0xEE,
+    ];
+    // Bytes after the declared length are ignored.
+    let (header, trimmed) = Header::parse(&packet).unwrap();
+    assert_eq!(header, request(opcode::CHANNEL_COUNTS, 1));
+    assert_eq!(trimmed.len(), 10);
+    assert_eq!(Header::parse(&packet[..9]), Err(Error::Truncated));
+    let mut long = packet;
+    long[3] = 0x0C;
+    assert_eq!(Header::parse(&long), Err(Error::BadLength));
+    long[3] = 0x09;
+    assert_eq!(Header::parse(&long), Err(Error::BadLength));
+}
+
+#[test]
+fn queries_match_netaudio() {
+    // netaudio `build_channel_count(1)` and `build_device_name(2)`.
+    let mut buf = [0u8; 64];
+    let n = encode_header(&mut buf, request(opcode::CHANNEL_COUNTS, 1)).unwrap();
+    assert_eq!(
+        &buf[..n],
+        &[0x27, 0xFF, 0x00, 0x0A, 0x00, 0x01, 0x10, 0x00, 0x00, 0x00]
+    );
+    let n = encode_header(&mut buf, request(opcode::DEVICE_NAME, 2)).unwrap();
+    assert_eq!(
+        &buf[..n],
+        &[0x27, 0xFF, 0x00, 0x0A, 0x00, 0x02, 0x10, 0x02, 0x00, 0x00]
+    );
+}
+
+#[test]
+fn range_requests_match_netaudio() {
+    let mut buf = [0u8; 64];
+    // netaudio `build_receivers(1, 7)`: page 1 starts at channel 17.
+    let n =
+        encode_range_request(&mut buf, protocol::ARC, 7, opcode::RX_CHANNELS, &[(17, 0)]).unwrap();
+    assert_eq!(
+        &buf[..n],
+        &[
+            0x27, 0xFF, 0x00, 0x10, 0x00, 0x07, 0x30, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x11,
+            0x00, 0x00
+        ]
+    );
+    // netaudio `build_transmitter_names(8, 3)`.
+    let n = encode_range_request(&mut buf, protocol::ARC, 3, opcode::TX_NAMES, &[(1, 8)]).unwrap();
+    assert_eq!(
+        &buf[..n],
+        &[
+            0x27, 0xFF, 0x00, 0x10, 0x00, 0x03, 0x20, 0x10, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01,
+            0x00, 0x08
+        ]
+    );
+    let parsed = RangeRequest::parse(&buf[..n]).unwrap();
+    assert_eq!(parsed.header, request(opcode::TX_NAMES, 3));
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed.first(), Some((1, 8)));
+}
+
+#[test]
+fn range_request_round_trip_and_errors() {
+    let mut buf = [0u8; 64];
+    let ranges = [(1, 4), (9, 0), (0, 3)];
+    let n = encode_range_request(
+        &mut buf,
+        protocol::ARC_2809,
+        9,
+        opcode::TX_CHANNELS,
+        &ranges,
+    )
+    .unwrap();
+    let parsed = RangeRequest::parse(&buf[..n]).unwrap();
+    assert!(parsed.ranges().eq(ranges.iter().copied()));
+    // Length must be exactly 12 + 4n.
+    let mut longer = [0u8; 64];
+    longer[..n].copy_from_slice(&buf[..n]);
+    longer[3] = (n + 2) as u8;
+    assert_eq!(RangeRequest::parse(&longer[..n + 2]), Err(Error::BadLength));
+    // A response is not a request.
+    buf[9] = 1;
+    assert_eq!(RangeRequest::parse(&buf[..n]), Err(Error::WrongDirection));
+}
+
+#[test]
+fn ranges_resolve_like_netaudio() {
+    assert_eq!(resolve_range(1, 0, 8), Some((1, 8)));
+    assert_eq!(resolve_range(3, 5, 8), Some((3, 5)));
+    assert_eq!(resolve_range(3, 99, 8), Some((3, 8)));
+    assert_eq!(resolve_range(0, 5, 8), Some((5, 5)));
+    assert_eq!(resolve_range(0, 0, 8), None);
+    assert_eq!(resolve_range(0, 9, 8), None);
+    assert_eq!(resolve_range(9, 0, 8), None);
+    assert_eq!(resolve_range(1, 0, 0), None);
+}
+
+#[test]
+fn channel_counts() {
+    let counts = ChannelCounts {
+        capabilities: 0,
+        tx: 64,
+        rx: 32,
+        tx_flow_slots: 8,
+        rx_flow_slots: 8,
+        tx_flows: 16,
+        rx_flows: 32,
+        interfaces: 1,
+    };
+    let mut buf = [0u8; 128];
+    let n = counts
+        .encode(&mut buf, &request(opcode::CHANNEL_COUNTS, 4))
+        .unwrap();
+    assert_eq!(n, 56);
+    assert_eq!(&buf[..10], &[0x27, 0xFF, 0, 56, 0, 4, 0x10, 0, 0, 1]);
+    assert_eq!(&buf[12..16], &[0, 64, 0, 32]);
+    assert_eq!(&buf[30..32], &[0, 1]);
+    assert_eq!(
+        ChannelCounts::parse(&buf[..n]),
+        Ok((
+            request(opcode::CHANNEL_COUNTS, 4).reply(status::SUCCESS),
+            counts
+        ))
+    );
+    // Below protocol id 0x2600 the flow counts are not read.
+    buf[0..2].copy_from_slice(&0x2500u16.to_be_bytes());
+    let (_, old) = ChannelCounts::parse(&buf[..n]).unwrap();
+    assert_eq!((old.tx, old.tx_flows, old.interfaces), (64, 0, 0));
+    // A short but valid response.
+    buf[3] = 16;
+    let (_, short) = ChannelCounts::parse(&buf[..16]).unwrap();
+    assert_eq!((short.tx, short.rx, short.tx_flow_slots), (64, 32, 0));
+    buf[3] = 14;
+    assert_eq!(ChannelCounts::parse(&buf[..14]), Err(Error::Truncated));
+    torture(&buf[..n], |p| {
+        let _ = ChannelCounts::parse(p);
+    });
+}
+
+#[test]
+fn device_name() {
+    let mut buf = [0u8; 64];
+    let n = encode_device_name(&mut buf, &request(opcode::DEVICE_NAME, 2), "Virgil-pc").unwrap();
+    assert_eq!(n, 11 + 9);
+    assert_eq!(&buf[10..n], b"Virgil-pc\0");
+    let (header, name) = parse_device_name(&buf[..n]).unwrap();
+    assert_eq!(header.status, status::SUCCESS);
+    assert_eq!(name, "Virgil-pc");
+    // Bytes after the NUL are tolerated.
+    buf[n] = b'x';
+    buf[3] += 1;
+    assert_eq!(parse_device_name(&buf[..n + 1]).unwrap().1, "Virgil-pc");
+    // No terminator.
+    buf[n - 1] = b'!';
+    buf[n] = b'!';
+    assert_eq!(parse_device_name(&buf[..n + 1]), Err(Error::Unterminated));
+    // An error status is not a name.
+    let n = encode_header(
+        &mut buf,
+        request(opcode::DEVICE_NAME, 2).reply(status::TOO_LONG),
+    )
+    .unwrap();
+    assert_eq!(parse_device_name(&buf[..n]), Err(Error::WrongKind));
+}
+
+#[test]
+fn tx_page_matches_netaudio_responder() {
+    // What netaudio's responder (`Endpoint::channels`) writes for two
+    // channels "tx-1", "tx-2" at 48 kHz / 24 bit.
+    let expected: &[u8] = &[
+        0x27, 0xFF, 0x00, 0x37, 0x00, 0x05, 0x20, 0x00, 0x00, 0x01, // header
+        0x02, 0x02, // capacity, count
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x1C, 0x00, 0x2C, // channel 1
+        0x00, 0x02, 0x00, 0x00, 0x00, 0x1C, 0x00, 0x32, // channel 2
+        0x00, 0x00, 0xBB, 0x80, 0x01, 0x01, 0x00, 0x18, // descriptor
+        0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, //
+        b't', b'x', b'-', b'1', 0, 0, // name 1, padding
+        b't', b'x', b'-', b'2', 0, // name 2
+    ];
+    let mut buf = [0u8; MAX_PACKET];
+    let mut page =
+        TxChannelsPageWriter::new(&mut buf, &request(opcode::TX_CHANNELS, 5), 2, FORMAT).unwrap();
+    page.push(1, 0, "tx-1").unwrap();
+    page.push(2, 0, "tx-2").unwrap();
+    assert_eq!(page.push(3, 0, "tx-3"), Err(Error::BadCount));
+    let n = page.finish(false).unwrap();
+    assert_eq!(&buf[..n], expected);
+
+    let parsed = TxChannelsPage::parse(expected).unwrap();
+    assert!(!parsed.more() && !parsed.is_older_form());
+    assert_eq!(parsed.len(), 2);
+    let channels: Vec<_> = parsed.iter().collect();
+    assert_eq!(channels[1].number, 2);
+    assert_eq!(channels[1].name, Some("tx-2"));
+    let format = channels[0].format.unwrap();
+    assert_eq!(format.sample_rate, 48_000);
+    assert_eq!(format.encoding(), Some(24));
+    assert!(format.encodings().eq([24]));
+    torture(expected, |p| {
+        if let Ok(page) = TxChannelsPage::parse(p) {
+            for c in page.iter() {
+                let _ = c.format.map(|f| f.encodings().count());
+            }
+        }
+    });
+}
+
+#[test]
+fn rx_page_matches_netaudio_responder() {
+    // netaudio's responder for one channel "rx-1", subscribed to tx-1@dev.
+    let expected: &[u8] = &[
+        0x27, 0xFF, 0x00, 0x3F, 0x00, 0x09, 0x30, 0x00, 0x00, 0x01, // header
+        0x01, 0x01, // capacity, count
+        0x00, 0x01, 0x04, 0x00, 0x00, 0x20, 0x00, 0x30, 0x00, 0x36, // record
+        0x00, 0x3A, 0x01, 0x01, 0x01, 0x01, 0x00, 0x00, 0x00, 0x00, //
+        0x00, 0x00, 0xBB, 0x80, 0x01, 0x01, 0x00, 0x18, // descriptor
+        0x00, 0x00, 0x00, 0x18, 0x00, 0x00, 0x00, 0x00, //
+        b't', b'x', b'-', b'1', 0, 0, // subscribed channel, padding
+        b'd', b'e', b'v', 0, // subscribed device
+        b'r', b'x', b'-', b'1', 0, // name
+    ];
+    let record = RxRecord {
+        number: 1,
+        flags: RX_FLAG_RENAME_PROHIBITED,
+        subscription: Some(("tx-1", "dev")),
+        name: "rx-1",
+        available_interfaces: 1,
+        asserted_interfaces: 1,
+        subscription_status: 0x0101,
+    };
+    let mut buf = [0u8; MAX_PACKET];
+    let mut page =
+        RxChannelsPageWriter::new(&mut buf, &request(opcode::RX_CHANNELS, 9), 1, FORMAT).unwrap();
+    page.push(&record).unwrap();
+    let n = page.finish(false).unwrap();
+    assert_eq!(&buf[..n], expected);
+
+    let parsed = RxChannelsPage::parse(expected).unwrap();
+    let channel = parsed.get(0).unwrap();
+    assert_eq!(channel.number, 1);
+    assert_eq!(channel.flags, RX_FLAG_RENAME_PROHIBITED);
+    assert_eq!(channel.tx_channel, Some("tx-1"));
+    assert_eq!(channel.tx_device, Some("dev"));
+    assert_eq!(channel.name, "rx-1");
+    assert_eq!(channel.subscription_status, 0x0101);
+    assert_eq!(channel.format.unwrap().encoding(), Some(24));
+    torture(expected, |p| {
+        if let Ok(page) = RxChannelsPage::parse(p) {
+            let _ = page.iter().count();
+        }
+    });
+}
+
+#[test]
+fn rx_paging() {
+    let mut buf = [0u8; MAX_PACKET];
+    let mut page = RxChannelsPageWriter::new(
+        &mut buf,
+        &request(opcode::RX_CHANNELS, 1),
+        RX_PER_PAGE,
+        FORMAT,
+    )
+    .unwrap();
+    let names = [
+        "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p",
+    ];
+    for (i, name) in names.iter().enumerate() {
+        page.push(&RxRecord {
+            number: 17 + i as u16,
+            flags: 0,
+            subscription: None,
+            name,
+            available_interfaces: 0,
+            asserted_interfaces: 0,
+            subscription_status: 0,
+        })
+        .unwrap();
+    }
+    let n = page.finish(true).unwrap();
+    let parsed = RxChannelsPage::parse(&buf[..n]).unwrap();
+    assert!(parsed.more());
+    assert_eq!(parsed.len(), 16);
+    assert!(parsed.iter().map(|c| c.number).eq(17..33));
+    assert!(parsed.iter().all(|c| c.tx_channel.is_none()));
+    assert_eq!(parsed.get(15).unwrap().name, "p");
+}
+
+#[test]
+fn page_writer_rolls_back_when_full() {
+    let long = "abcdefghijklmnopqrstuvwxyz01234"; // 31 characters
+    let mut buf = [0u8; 120];
+    let mut page =
+        TxChannelsPageWriter::new(&mut buf, &request(opcode::TX_CHANNELS, 1), 4, FORMAT).unwrap();
+    page.push(1, 0, long).unwrap();
+    assert_eq!(page.push(2, 0, long), Err(Error::NoSpace));
+    let n = page.finish(true).unwrap();
+    let parsed = TxChannelsPage::parse(&buf[..n]).unwrap();
+    assert!(parsed.more());
+    assert_eq!(parsed.len(), 1);
+    assert_eq!(parsed.get(0).unwrap().name, Some(long));
+}
+
+#[test]
+fn tx_names_round_trip() {
+    let mut buf = [0u8; MAX_PACKET];
+    let mut page = TxNamesPageWriter::new(&mut buf, &request(opcode::TX_NAMES, 3), 4).unwrap();
+    page.push(1, "Kick").unwrap();
+    page.push(2, "Snare").unwrap();
+    let n = page.finish(false).unwrap();
+    // Table of 4 × 8 bytes, as netaudio reserves; names after it.
+    assert_eq!(&buf[10..12], &[4, 2]);
+    assert_eq!(&buf[12..18], &[0, 0, 0, 1, 0, 44]);
+    let parsed = TxNamesPage::parse(&buf[..n]).unwrap();
+    assert!(parsed.iter().eq([(1, "Kick"), (2, "Snare")]));
+
+    // netaudio's responder sends an empty table; that parses as no names.
+    let mut empty = [0u8; MAX_PACKET];
+    let empty_len = TxNamesPageWriter::new(&mut empty, &request(opcode::TX_NAMES, 3), 4)
+        .unwrap()
+        .finish(false)
+        .unwrap();
+    assert_eq!(empty_len, 12 + 32);
+    assert!(TxNamesPage::parse(&empty[..empty_len]).unwrap().is_empty());
+    torture(&buf[..n], |p| {
+        if let Ok(page) = TxNamesPage::parse(p) {
+            let _ = page.iter().count();
+        }
+    });
+}
+
+#[test]
+fn older_page_forms() {
+    // 0x2000 with 00 00 at offset 10: records end with channel number 0 and
+    // the names start 4 bytes after the terminator.
+    let tx: &[u8] = &[
+        0x27, 0xFF, 0x00, 0x1A, 0x00, 0x01, 0x20, 0x00, 0x00, 0x01, 0x00, 0x00, // header
+        0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x18, // channel 1, name at 24
+        0x00, 0x00, 0x00, 0x00, // terminator
+        b'a', 0,
+    ];
+    let page = TxChannelsPage::parse(tx).unwrap();
+    assert!(page.is_older_form());
+    assert_eq!(page.len(), 1);
+    assert_eq!(page.get(0).unwrap().name, Some("a"));
+    assert_eq!(page.get(0).unwrap().format, None);
+    torture(tx, |p| {
+        if let Ok(page) = TxChannelsPage::parse(p) {
+            let _ = page.iter().count();
+        }
+    });
+
+    // 0x2010 with 00 00 at offset 10: the first name pointer ends the records.
+    let names: &[u8] = &[
+        0x27, 0xFF, 0x00, 0x1C, 0x00, 0x01, 0x20, 0x10, 0x00, 0x01, 0x00, 0x00, // header
+        0x00, 0x00, 0x00, 0x01, 0x00, 0x18, // channel 1, name at 24
+        0x00, 0x00, 0x00, 0x02, 0x00, 0x1A, // channel 2, name at 26
+        b'x', 0, b'y', 0,
+    ];
+    let page = TxNamesPage::parse(names).unwrap();
+    assert!(page.iter().eq([(1, "x"), (2, "y")]));
+    torture(names, |p| {
+        if let Ok(page) = TxNamesPage::parse(p) {
+            let _ = page.iter().count();
+        }
+    });
+}
+
+#[test]
+fn page_errors() {
+    let mut buf = [0u8; MAX_PACKET];
+    let mut page =
+        TxChannelsPageWriter::new(&mut buf, &request(opcode::TX_CHANNELS, 5), 2, FORMAT).unwrap();
+    page.push(1, 0, "tx-1").unwrap();
+    page.push(2, 0, "tx-2").unwrap();
+    let n = page.finish(false).unwrap();
+    let good = buf;
+
+    // Count above capacity.
+    buf[11] = 3;
+    assert_eq!(TxChannelsPage::parse(&buf[..n]), Err(Error::BadCount));
+    buf = good;
+    // Capacity above a page.
+    buf[10] = 33;
+    buf[11] = 1;
+    assert_eq!(TxChannelsPage::parse(&buf[..n]), Err(Error::BadCount));
+    buf = good;
+    // A name pointer into the table.
+    buf[19] = 12;
+    assert_eq!(TxChannelsPage::parse(&buf[..n]), Err(Error::BadPointer));
+    buf = good;
+    // Channels out of order.
+    buf[21] = 1;
+    assert_eq!(TxChannelsPage::parse(&buf[..n]), Err(Error::BadSequence));
+    buf = good;
+    // Not terminated: cut the last NUL.
+    buf[3] = (n - 1) as u8;
+    assert_eq!(
+        TxChannelsPage::parse(&buf[..n - 1]),
+        Err(Error::Unterminated)
+    );
+    buf = good;
+    // A request is not a page; nor is another opcode.
+    buf[9] = 0;
+    assert_eq!(TxChannelsPage::parse(&buf[..n]), Err(Error::WrongDirection));
+    buf = good;
+    assert_eq!(RxChannelsPage::parse(&buf[..n]), Err(Error::WrongKind));
+}
