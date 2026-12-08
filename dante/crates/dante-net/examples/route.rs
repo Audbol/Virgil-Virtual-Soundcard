@@ -3,11 +3,17 @@
 //! not part of the library.
 //!
 //!   route TX_IP RX_IP [COUNT] [FIRST]
+//!   route CH@DEV[,CH@DEV...] RX_IP [FIRST]
 //!
 //! Routes receive channels FIRST..FIRST+COUNT-1 of RX_IP to transmit channels
 //! 1..COUNT of TX_IP (by the names TX_IP reports). Default COUNT is every
 //! transmit channel, FIRST 1. COUNT 0 changes nothing and shows every receive
 //! channel of RX_IP. ARC port 4440 on both.
+//!
+//! The second form names the sources itself, for a transmitter that does not
+//! answer ARC: the receiver has to find them over mDNS.
+//!
+//! The status is read ROUTE_WAIT_MS (default 500) after subscribing.
 
 use std::net::{SocketAddr, UdpSocket};
 use std::time::Duration;
@@ -79,7 +85,9 @@ fn main() {
 fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
-        return Err("usage: route TX_IP RX_IP [COUNT] [FIRST]".into());
+        return Err(
+            "usage: route TX_IP RX_IP [COUNT] [FIRST] | route CH@DEV[,...] RX_IP [FIRST]".into(),
+        );
     }
     let addr = |s: &str| -> Result<SocketAddr, String> {
         Ok(SocketAddr::new(
@@ -87,7 +95,6 @@ fn run() -> Result<(), String> {
             arc::PORT,
         ))
     };
-    let tx = addr(&args[0])?;
     let rx = addr(&args[1])?;
     let number = |i: usize, default: u16| -> Result<u16, String> {
         args.get(i).map_or(Ok(default), |s| {
@@ -99,46 +106,39 @@ fn run() -> Result<(), String> {
     let mut out = [0u8; arc::MAX_PACKET];
     let mut reply = [0u8; 2048];
 
-    // The transmit device's name and channel names.
-    let n = arc::encode_header(&mut out, header(arc.next(), opcode::DEVICE_NAME))
-        .map_err(|e| e.to_string())?;
-    let r = arc.call(tx, &out[..n], &mut reply)?;
-    let (_, device) = arc::parse_device_name(&reply[..r]).map_err(|e| e.to_string())?;
-    let device = device.to_owned();
-
-    let mut names: Vec<String> = Vec::new();
-    loop {
-        let first = names.len() as u16 + 1;
-        let n = arc::encode_range_request(
-            &mut out,
-            protocol::ARC,
-            arc.next(),
-            opcode::TX_CHANNELS,
-            &[(first, 0)],
-        )
-        .map_err(|e| e.to_string())?;
-        let r = arc.call(tx, &out[..n], &mut reply)?;
-        let page = arc::TxChannelsPage::parse(&reply[..r]).map_err(|e| format!("0x2000: {e}"))?;
-        for channel in page.iter() {
-            names.push(channel.name.unwrap_or("").to_owned());
+    let (sources, first): (Vec<(String, String)>, u16) = if args[0].contains('@') {
+        let sources = args[0]
+            .split(',')
+            .map(|s| {
+                dante_proto::discovery::split_channel(s)
+                    .map(|(c, d)| (c.to_owned(), d.to_owned()))
+                    .ok_or(format!("bad source {s}"))
+            })
+            .collect::<Result<_, _>>()?;
+        (sources, number(2, 1)?)
+    } else {
+        let tx = addr(&args[0])?;
+        let (device, names) = tx_names(&mut arc, tx, &mut out, &mut reply)?;
+        let count = number(2, names.len() as u16)?;
+        if usize::from(count) > names.len() {
+            return Err(format!("{device} has only {} channels", names.len()));
         }
-        if !page.more() || page.is_empty() {
-            break;
-        }
-    }
-    println!("{device}: {} transmit channels", names.len());
-
-    let count = number(2, names.len() as u16)?;
-    let first = number(3, 1)?;
-    if usize::from(count) > names.len() {
-        return Err(format!("{device} has only {} channels", names.len()));
-    }
+        let sources = names
+            .into_iter()
+            .take(usize::from(count))
+            .map(|n| (n, device.clone()))
+            .collect();
+        (sources, number(3, 1)?)
+    };
+    let count = sources.len() as u16;
 
     // Subscribe, at most SUBSCRIBE_CAPACITY routes per request.
-    let routes: Vec<Route> = (0..count)
-        .map(|i| Route {
-            rx_channel: first + i,
-            source: Some((names[usize::from(i)].as_str(), device.as_str())),
+    let routes: Vec<Route> = sources
+        .iter()
+        .enumerate()
+        .map(|(i, (channel, device))| Route {
+            rx_channel: first + i as u16,
+            source: Some((channel.as_str(), device.as_str())),
         })
         .collect();
     for chunk in routes.chunks(usize::from(arc::SUBSCRIBE_CAPACITY)) {
@@ -152,7 +152,11 @@ fn run() -> Result<(), String> {
     }
 
     // Show what the receiver reports.
-    std::thread::sleep(Duration::from_millis(500));
+    let wait = std::env::var("ROUTE_WAIT_MS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(500);
+    std::thread::sleep(Duration::from_millis(wait));
     let mut seen = 0u16;
     loop {
         let n = arc::encode_range_request(
@@ -183,4 +187,41 @@ fn run() -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// The transmit device's name and channel names, over ARC.
+fn tx_names(
+    arc: &mut Arc,
+    tx: SocketAddr,
+    out: &mut [u8],
+    reply: &mut [u8],
+) -> Result<(String, Vec<String>), String> {
+    let n = arc::encode_header(out, header(arc.next(), opcode::DEVICE_NAME))
+        .map_err(|e| e.to_string())?;
+    let r = arc.call(tx, &out[..n], reply)?;
+    let (_, device) = arc::parse_device_name(&reply[..r]).map_err(|e| e.to_string())?;
+    let device = device.to_owned();
+
+    let mut names: Vec<String> = Vec::new();
+    loop {
+        let first = names.len() as u16 + 1;
+        let n = arc::encode_range_request(
+            out,
+            protocol::ARC,
+            arc.next(),
+            opcode::TX_CHANNELS,
+            &[(first, 0)],
+        )
+        .map_err(|e| e.to_string())?;
+        let r = arc.call(tx, &out[..n], reply)?;
+        let page = arc::TxChannelsPage::parse(&reply[..r]).map_err(|e| format!("0x2000: {e}"))?;
+        for channel in page.iter() {
+            names.push(channel.name.unwrap_or("").to_owned());
+        }
+        if !page.more() || page.is_empty() {
+            break;
+        }
+    }
+    println!("{device}: {} transmit channels", names.len());
+    Ok((device, names))
 }

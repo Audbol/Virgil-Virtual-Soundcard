@@ -12,13 +12,50 @@
 #![cfg_attr(not(test), no_std)]
 #![forbid(unsafe_code)]
 
+extern crate alloc;
+
 pub mod arc;
+pub mod discovery;
+pub mod dns;
 pub mod flow;
+pub mod mdns;
 pub mod media;
 pub mod wire;
 
 #[cfg(test)]
 pub(crate) mod testutil {
+
+    /// The Virgil 0.8.7 mDNS captures (PROVENANCE.md source 6).
+    pub const BROWSE: &[u8] =
+        include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-mdns-browse.pcap");
+    pub const SUBSCRIBE: &[u8] =
+        include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-mdns-4ch.pcap");
+
+    /// UDP payloads to or from port 5353 in a pcap file with Ethernet framing.
+    pub fn mdns_payloads(pcap: &[u8]) -> Vec<&[u8]> {
+        let le32 = |at: usize| u32::from_le_bytes(pcap[at..at + 4].try_into().unwrap());
+        assert_eq!(le32(0), 0xA1B2_C3D4);
+        assert_eq!(le32(20), 1, "Ethernet link type");
+        let mut out = Vec::new();
+        let mut pos = 24;
+        while pos + 16 <= pcap.len() {
+            let len = le32(pos + 8) as usize;
+            let frame = &pcap[pos + 16..pos + 16 + len];
+            pos += 16 + len;
+            if frame[12..14] != [0x08, 0x00] || frame[23] != 17 {
+                continue;
+            }
+            let udp = 14 + usize::from(frame[14] & 0x0F) * 4;
+            let ports = [
+                u16::from_be_bytes([frame[udp], frame[udp + 1]]),
+                u16::from_be_bytes([frame[udp + 2], frame[udp + 3]]),
+            ];
+            if ports.contains(&crate::dns::PORT) {
+                out.push(&frame[udp + 8..]);
+            }
+        }
+        out
+    }
     /// Runs `parse` on damaged copies of a valid packet: every prefix (with
     /// and without the length field fixed up) and every single-byte change
     /// to a few interesting values. The parsers must not panic on any of

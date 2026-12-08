@@ -9,3 +9,4 @@ publish = false
 
 [dependencies]
 dante-proto = { path = "../dante-proto" }
+socket2 = { version = "0.5", features = ["all"] }

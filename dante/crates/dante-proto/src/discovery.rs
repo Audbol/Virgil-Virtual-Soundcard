@@ -1,0 +1,357 @@
+//! Dante's use of DNS-SD: which services a device publishes, with which TXT
+//! keys, and how to read another device's channel records.
+//!
+//! Facts: `docs/protocol-facts.md` section 2, "Dante services". Where released
+//! Virgil [vcap] and netaudio [na] publish different values, we use Virgil's:
+//! they are known to work with Dante Controller and real devices.
+
+use alloc::vec::Vec;
+
+use crate::mdns::Responder;
+use crate::Error;
+
+/// Routing control (ARC); the instance is the device name.
+pub const ARC: [&str; 2] = ["_netaudio-arc", "_udp"];
+/// Control and monitoring; the instance is the device name.
+pub const CMC: [&str; 2] = ["_netaudio-cmc", "_udp"];
+/// Flow control; the instance is the device name.
+pub const DBC: [&str; 2] = ["_netaudio-dbc", "_udp"];
+/// One instance per transmit channel: `<channel>@<device>`.
+pub const CHAN: [&str; 2] = ["_netaudio-chan", "_udp"];
+/// Multicast bundles (TXT keys still unknown).
+pub const BUND: [&str; 2] = ["_netaudio-bund", "_udp"];
+
+/// Splits a channel instance label `<channel>@<device>` at its last `@`
+/// (a channel name may itself contain one).
+pub fn split_channel(label: &str) -> Option<(&str, &str)> {
+    let at = label.rfind('@')?;
+    let (channel, device) = (&label[..at], &label[at + 1..]);
+    if channel.is_empty() || device.is_empty() {
+        None
+    } else {
+        Some((channel, device))
+    }
+}
+
+/// TXT data under construction: length-prefixed strings.
+#[derive(Clone, Debug, Default)]
+pub struct TxtBuilder(Vec<u8>);
+
+impl TxtBuilder {
+    pub fn new() -> Self {
+        TxtBuilder(Vec::new())
+    }
+
+    fn string(&mut self, parts: &[&[u8]]) -> Result<&mut Self, Error> {
+        let len: usize = parts.iter().map(|p| p.len()).sum();
+        self.0.push(u8::try_from(len).map_err(|_| Error::BadValue)?);
+        for part in parts {
+            self.0.extend_from_slice(part);
+        }
+        Ok(self)
+    }
+
+    /// Adds `key=value`.
+    pub fn pair(&mut self, key: &str, value: &str) -> Result<&mut Self, Error> {
+        self.string(&[key.as_bytes(), b"=", value.as_bytes()])
+    }
+
+    /// Adds a boolean key (no `=`).
+    pub fn flag(&mut self, key: &str) -> Result<&mut Self, Error> {
+        self.string(&[key.as_bytes()])
+    }
+
+    /// The finished data.
+    pub fn finish(&self) -> Vec<u8> {
+        self.0.clone()
+    }
+}
+
+/// Frames per packet as a chan TXT gives it: `n`, `default,min` or
+/// `default,min-max`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Fpp {
+    pub default: u16,
+    pub min: Option<u16>,
+    pub max: Option<u16>,
+}
+
+impl Fpp {
+    /// Reads any of the forms seen: `32`, `32,2` (Virgil), `32,16-64`
+    /// (netaudio), and a bare range `16-64`.
+    pub fn parse(text: &str) -> Option<Fpp> {
+        let number = |s: &str| s.trim().parse::<u16>().ok();
+        let range = |s: &str| -> Option<(u16, Option<u16>)> {
+            match s.split_once('-') {
+                Some((low, high)) => Some((number(low)?, Some(number(high)?))),
+                None => Some((number(s)?, None)),
+            }
+        };
+        match text.split_once(',') {
+            Some((default, rest)) => {
+                let (min, max) = range(rest)?;
+                Some(Fpp {
+                    default: number(default)?,
+                    min: Some(min),
+                    max,
+                })
+            }
+            None => match range(text)? {
+                (only, None) => Some(Fpp {
+                    default: only,
+                    min: None,
+                    max: None,
+                }),
+                (low, Some(high)) => Some(Fpp {
+                    default: low,
+                    min: Some(low),
+                    max: Some(high),
+                }),
+            },
+        }
+    }
+}
+
+fn number<T: core::str::FromStr>(text: &str) -> Option<T> {
+    text.trim().parse().ok()
+}
+
+fn hex_u16(text: &str) -> Option<u16> {
+    let text = text.trim();
+    let digits = text
+        .strip_prefix("0x")
+        .or_else(|| text.strip_prefix("0X"))
+        .unwrap_or(text);
+    u16::from_str_radix(digits, 16).ok()
+}
+
+/// What a chan TXT record says about a transmit channel. Every field is
+/// optional: devices differ, and a RedNet leaves out `dbcp1`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ChanInfo {
+    /// 1-based channel number on the device.
+    pub id: Option<u16>,
+    pub nchan: Option<u16>,
+    pub rate: Option<u32>,
+    /// Bits per sample (`enc`, else `en`).
+    pub encoding: Option<u8>,
+    /// `pcm`: bytes per sample and the hex mask after it.
+    pub pcm: Option<(u8, u16)>,
+    pub fpp: Option<Fpp>,
+    pub latency_ns: Option<u32>,
+    pub dbcp1: Option<u16>,
+    pub dbcp: Option<u16>,
+    /// The boolean key `default`: this instance carries the channel's
+    /// default name [vcap].
+    pub default_name: bool,
+}
+
+impl ChanInfo {
+    /// Reads a chan TXT record leniently: a value that does not parse is
+    /// left out, never an error.
+    pub fn parse(txt: &crate::dns::Txt<'_>) -> ChanInfo {
+        let pcm = txt.text("pcm").and_then(|v| {
+            let (bytes, mask) = v.trim().split_once(' ')?;
+            Some((number(bytes)?, hex_u16(mask)?))
+        });
+        ChanInfo {
+            id: txt.text("id").and_then(number),
+            nchan: txt.text("nchan").and_then(number),
+            rate: txt.text("rate").and_then(number),
+            encoding: txt
+                .text("enc")
+                .and_then(number)
+                .or_else(|| txt.text("en").and_then(number)),
+            pcm,
+            fpp: txt.text("fpp").and_then(Fpp::parse),
+            latency_ns: txt.text("latency_ns").and_then(number),
+            dbcp1: txt.text("dbcp1").and_then(hex_u16),
+            dbcp: txt.text("dbcp").and_then(hex_u16),
+            default_name: txt.has("default"),
+        }
+    }
+}
+
+/// A transmit channel to publish.
+#[derive(Clone, Copy, Debug)]
+pub struct TxChannel<'a> {
+    /// The default name, such as `01`.
+    pub default_name: &'a str,
+    /// The current name; published as a second instance when it differs.
+    pub name: &'a str,
+}
+
+/// What a device publishes. [`Device::new`] fills in Virgil's values.
+#[derive(Clone, Debug)]
+pub struct Device<'a> {
+    pub name: &'a str,
+    pub arc_port: u16,
+    pub cmc_port: u16,
+    /// Flow control: the port of the dbc and chan records.
+    pub dbc_port: u16,
+    /// cmc `id`: written as 16 hex digits.
+    pub id: [u8; 8],
+    pub process: u32,
+    pub manufacturer: &'a str,
+    pub model: &'a str,
+    pub rate: u32,
+    /// Bits per sample.
+    pub encoding: u8,
+    /// `pcm`, such as `3 e`.
+    pub pcm: &'a str,
+    /// `fpp`, such as `32,2`.
+    pub fpp: &'a str,
+    pub latency_ns: u32,
+    pub channels: &'a [TxChannel<'a>],
+}
+
+/// Version keys Virgil 0.8.7 publishes [vcap].
+const ARCP_VERS: &str = "2.7.41";
+const ARCP_MIN: &str = "0.2.4";
+const ROUTER_VERS: &str = "4.0.2";
+const CMCP_VERS: &str = "1.2.0";
+const CMCP_MIN: &str = "1.0.0";
+const SERVER_VERS: &str = "4.0.2";
+/// cmc `channels`, as Virgil sends it; its meaning is not known [vcap].
+const CMC_CHANNELS: &str = "0x6000004d";
+/// `dbcp1` (flow-control revision) [na, vcap]; chan `dbcp` as Virgil sends
+/// it [vcap]; dbc `dbcp` as netaudio sends it (Virgil has no dbc) [na].
+const DBCP1: &str = "0x1102";
+const CHAN_DBCP: &str = "0x1004";
+const DBC_DBCP: &str = "0x1102";
+
+impl<'a> Device<'a> {
+    /// A device with the standard ports (4440, 8800, 4455) and the formats
+    /// Virgil publishes: 48 kHz, 24 bits, `pcm=3 e`, `fpp=32,2`, 4 ms.
+    pub fn new(
+        name: &'a str,
+        id: [u8; 8],
+        manufacturer: &'a str,
+        model: &'a str,
+        channels: &'a [TxChannel<'a>],
+    ) -> Self {
+        Device {
+            name,
+            arc_port: crate::arc::PORT,
+            cmc_port: 8800,
+            dbc_port: crate::flow::PORT,
+            id,
+            process: 0,
+            manufacturer,
+            model,
+            rate: 48_000,
+            encoding: 24,
+            pcm: "3 e",
+            fpp: "32,2",
+            latency_ns: 4_000_000,
+            channels,
+        }
+    }
+
+    /// arc TXT.
+    pub fn arc_txt(&self) -> Result<Vec<u8>, Error> {
+        Ok(TxtBuilder::new()
+            .pair("arcp_vers", ARCP_VERS)?
+            .pair("arcp_min", ARCP_MIN)?
+            .pair("router_vers", ROUTER_VERS)?
+            .pair("mf", self.manufacturer)?
+            .pair("model", self.model)?
+            .finish())
+    }
+
+    /// cmc TXT.
+    pub fn cmc_txt(&self) -> Result<Vec<u8>, Error> {
+        let mut id = [0u8; 16];
+        for (i, byte) in self.id.iter().enumerate() {
+            id[2 * i] = b"0123456789abcdef"[usize::from(byte >> 4)];
+            id[2 * i + 1] = b"0123456789abcdef"[usize::from(byte & 15)];
+        }
+        let id = core::str::from_utf8(&id).map_err(|_| Error::BadText)?;
+        let mut process = [0u8; 10];
+        Ok(TxtBuilder::new()
+            .pair("id", id)?
+            .pair("process", decimal(u64::from(self.process), &mut process))?
+            .pair("cmcp_vers", CMCP_VERS)?
+            .pair("cmcp_min", CMCP_MIN)?
+            .pair("server_vers", SERVER_VERS)?
+            .pair("channels", CMC_CHANNELS)?
+            .pair("mf", self.manufacturer)?
+            .pair("model", self.model)?
+            .finish())
+    }
+
+    /// dbc TXT.
+    pub fn dbc_txt(&self) -> Result<Vec<u8>, Error> {
+        Ok(TxtBuilder::new()
+            .pair("dbcp1", DBCP1)?
+            .pair("dbcp", DBC_DBCP)?
+            .finish())
+    }
+
+    /// chan TXT for channel `id` (1-based).
+    pub fn chan_txt(&self, id: u16, default_name: bool) -> Result<Vec<u8>, Error> {
+        let mut digits = [[0u8; 20]; 4];
+        let [a, b, c, d] = &mut digits;
+        let nchan = u16::try_from(self.channels.len()).map_err(|_| Error::BadCount)?;
+        let mut txt = TxtBuilder::new();
+        txt.pair("txtvers", "2")?
+            .pair("dbcp1", DBCP1)?
+            .pair("dbcp", CHAN_DBCP)?
+            .pair("id", decimal(u64::from(id), a))?
+            .pair("rate", decimal(u64::from(self.rate), b))?
+            .pair("pcm", self.pcm)?
+            .pair("enc", decimal(u64::from(self.encoding), c))?
+            .pair("en", decimal(u64::from(self.encoding), c))?
+            .pair("latency_ns", decimal(u64::from(self.latency_ns), d))?
+            .pair("fpp", self.fpp)?
+            .pair("nchan", decimal(u64::from(nchan), a))?;
+        if default_name {
+            txt.flag("default")?;
+        }
+        Ok(txt.finish())
+    }
+
+    /// Adds every record to `responder`: arc, cmc and dbc under the device
+    /// name, and per transmit channel a chan instance under its default name
+    /// and, if different, under its current name.
+    pub fn publish(&self, responder: &mut Responder, now: u64) -> Result<(), Error> {
+        responder.add_service(self.name, &ARC, self.arc_port, &self.arc_txt()?, now)?;
+        responder.add_service(self.name, &CMC, self.cmc_port, &self.cmc_txt()?, now)?;
+        responder.add_service(self.name, &DBC, self.dbc_port, &self.dbc_txt()?, now)?;
+        let mut label = Vec::new();
+        for (index, channel) in self.channels.iter().enumerate() {
+            let id = u16::try_from(index + 1).map_err(|_| Error::BadCount)?;
+            let names = [(channel.default_name, true), (channel.name, false)];
+            for (name, default) in names {
+                if !default && name == channel.default_name {
+                    continue;
+                }
+                label.clear();
+                label.extend_from_slice(name.as_bytes());
+                label.push(b'@');
+                label.extend_from_slice(self.name.as_bytes());
+                let label = core::str::from_utf8(&label).map_err(|_| Error::BadText)?;
+                let txt = self.chan_txt(id, default)?;
+                responder.add_service(label, &CHAN, self.dbc_port, &txt, now)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Writes `value` in decimal into `buf` and returns it as text.
+fn decimal(mut value: u64, buf: &mut [u8]) -> &str {
+    let mut at = buf.len();
+    loop {
+        at -= 1;
+        buf[at] = b'0' + (value % 10) as u8;
+        value /= 10;
+        if value == 0 || at == 0 {
+            break;
+        }
+    }
+    core::str::from_utf8(&buf[at..]).unwrap_or("0")
+}
+
+#[cfg(test)]
+mod tests;

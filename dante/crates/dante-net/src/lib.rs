@@ -4,3 +4,5 @@
 //! Protocol logic belongs in `dante-proto`; this crate only moves bytes.
 
 pub use dante_proto;
+
+pub mod mdns;

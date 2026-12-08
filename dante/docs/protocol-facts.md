@@ -79,6 +79,11 @@ either, the device shows "Sync Status: Disabled" in Dante Controller [log, markw
   double, from 1 s up to 60 min. [std] RFC 6762 §5.2, §10.
 * A message must not exceed 9000 bytes with its IP and UDP headers; staying
   within the link MTU avoids fragments. [std] RFC 6762 §17.
+* mDNS packets, multicast or unicast, are sent with IP TTL 255. [std] RFC 6762
+  §11.
+* A responder answers a question about a record it multicast less than a
+  second ago only when defending a name (a probe); otherwise it waits.
+  [std] RFC 6762 §6.
 * DNS-SD: browsing is a PTR question for `<service>.<proto>.local.`, whose
   answers name instances `<instance>.<service>.<proto>.local.`; each instance
   has an SRV (port, host) and a TXT. An instance label is any UTF-8 text,
