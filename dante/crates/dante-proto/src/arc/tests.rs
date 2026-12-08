@@ -439,3 +439,106 @@ fn empty_tx_page_is_not_older_form() {
     assert_eq!(n, 12);
     assert!(TxChannelsPage::parse(&buf[..n]).unwrap().is_empty());
 }
+
+#[test]
+fn subscribe_matches_netaudio() {
+    // netaudio `build_add_subscriptions(&[(1, "01", "virgil-a")], 0x1234)`:
+    // records at 12, names packed from offset 8 + 44 = 52.
+    let mut expected = [0u8; 64];
+    expected[..12].copy_from_slice(&[
+        0x27, 0xFF, 0x00, 0x40, 0x12, 0x34, 0x30, 0x10, 0x00, 0x00, 0x02, 0x01,
+    ]);
+    expected[12..18].copy_from_slice(&[0x00, 0x01, 0x00, 0x34, 0x00, 0x37]);
+    expected[52..55].copy_from_slice(b"01\0");
+    expected[55..64].copy_from_slice(b"virgil-a\0");
+
+    let route = Route {
+        rx_channel: 1,
+        source: Some(("01", "virgil-a")),
+    };
+    let mut buf = [0u8; 128];
+    let n = encode_subscribe(&mut buf, protocol::ARC, 0x1234, &[route]).unwrap();
+    assert_eq!(&buf[..n], &expected[..]);
+
+    let parsed = SubscribeRequest::parse(&expected).unwrap();
+    assert_eq!(parsed.header, request(opcode::SUBSCRIBE, 0x1234));
+    assert_eq!(parsed.capacity, 2);
+    assert_eq!(parsed.iter().collect::<Vec<_>>(), [route]);
+    torture(&expected, |p| {
+        if let Ok(r) = SubscribeRequest::parse(p) {
+            let _ = r.iter().count();
+        }
+    });
+}
+
+#[test]
+fn subscribe_round_trip_and_errors() {
+    let routes = [
+        Route {
+            rx_channel: 2,
+            source: Some(("02", "virgil-a")),
+        },
+        Route {
+            rx_channel: 300,
+            source: None,
+        },
+    ];
+    let mut buf = [0u8; 128];
+    let n = encode_subscribe(&mut buf, protocol::ARC, 7, &routes).unwrap();
+    let request = SubscribeRequest::parse(&buf[..n]).unwrap();
+    assert_eq!(request.len(), 2);
+    assert_eq!(request.iter().collect::<Vec<_>>(), routes);
+    assert_eq!(request.get(2), None);
+
+    // What the encoder refuses.
+    assert_eq!(
+        encode_subscribe(&mut buf, protocol::ARC, 7, &[]),
+        Err(Error::BadCount)
+    );
+    assert_eq!(
+        encode_subscribe(&mut buf, protocol::ARC, 7, &[routes[1]; 3]),
+        Err(Error::BadCount)
+    );
+    let zero = Route {
+        rx_channel: 0,
+        source: None,
+    };
+    assert_eq!(
+        encode_subscribe(&mut buf, protocol::ARC, 7, &[zero]),
+        Err(Error::BadValue)
+    );
+    let empty = Route {
+        rx_channel: 1,
+        source: Some(("", "virgil-a")),
+    };
+    assert_eq!(
+        encode_subscribe(&mut buf, protocol::ARC, 7, &[empty]),
+        Err(Error::BadValue)
+    );
+    assert_eq!(
+        encode_subscribe(&mut buf[..51], protocol::ARC, 7, &routes),
+        Err(Error::NoSpace)
+    );
+
+    // What the parser refuses.
+    let n = encode_subscribe(&mut buf, protocol::ARC, 7, &routes).unwrap();
+    let mut bad = buf;
+    bad[11] = 3; // more records than slots
+    assert_eq!(SubscribeRequest::parse(&bad[..n]), Err(Error::BadCount));
+    let mut bad = buf;
+    bad[14..16].copy_from_slice(&[0, 0]); // device pointer without a channel pointer
+    assert_eq!(SubscribeRequest::parse(&bad[..n]), Err(Error::BadPointer));
+    let mut bad = buf;
+    bad[14..16].copy_from_slice(&[0, 20]); // a name inside the reserved table
+    assert_eq!(SubscribeRequest::parse(&bad[..n]), Err(Error::BadPointer));
+    let mut bad = buf;
+    bad[8] = 0x01; // a reply, not a request
+    assert_eq!(
+        SubscribeRequest::parse(&bad[..n]),
+        Err(Error::WrongDirection)
+    );
+    let mut short = [0u8; 40];
+    short[..12].copy_from_slice(&buf[..12]);
+    short[2..4].copy_from_slice(&40u16.to_be_bytes());
+    assert_eq!(SubscribeRequest::parse(&short), Err(Error::Truncated));
+}

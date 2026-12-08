@@ -1080,5 +1080,155 @@ impl<'b> TxNamesPageWriter<'b> {
     }
 }
 
+// ---------------------------------------------------------------------------
+// 0x3010 subscribe
+
+/// The capacity byte virgil-dante writes in a subscribe request, and so the
+/// most routes one request carries (see `docs/protocol-facts.md`).
+pub const SUBSCRIBE_CAPACITY: u8 = 2;
+const SUBSCRIBE_RECORD: usize = 6;
+/// Bytes reserved per slot before the names start.
+const SUBSCRIBE_SLOT: usize = 20;
+
+/// One route of a 0x3010 request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Route<'a> {
+    /// Receive channel, 1-based.
+    pub rx_channel: u16,
+    /// The source as (transmit channel name, transmit device name), or `None`
+    /// to clear the receive channel.
+    pub source: Option<(&'a str, &'a str)>,
+}
+
+/// A 0x3010 request.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SubscribeRequest<'a> {
+    /// The header.
+    pub header: Header,
+    /// Record slots reserved in the table.
+    pub capacity: u8,
+    count: u8,
+    packet: &'a [u8],
+}
+
+impl<'a> SubscribeRequest<'a> {
+    /// Parses and validates a 0x3010 request.
+    pub fn parse(datagram: &'a [u8]) -> Result<Self, Error> {
+        let (header, packet) = Header::parse(datagram)?;
+        if header.opcode != opcode::SUBSCRIBE {
+            return Err(Error::WrongKind);
+        }
+        if !header.is_request() {
+            return Err(Error::WrongDirection);
+        }
+        let capacity = *packet.get(10).ok_or(Error::Truncated)?;
+        let count = *packet.get(11).ok_or(Error::Truncated)?;
+        if count > capacity {
+            return Err(Error::BadCount);
+        }
+        if packet.len() < Self::heap(capacity) {
+            return Err(Error::Truncated);
+        }
+        let request = SubscribeRequest {
+            header,
+            capacity,
+            count,
+            packet,
+        };
+        for i in 0..usize::from(count) {
+            request.route(i)?;
+        }
+        Ok(request)
+    }
+
+    fn heap(capacity: u8) -> usize {
+        TABLE_START + SUBSCRIBE_SLOT * usize::from(capacity)
+    }
+
+    fn route(&self, i: usize) -> Result<Route<'a>, Error> {
+        let row = TABLE_START + SUBSCRIBE_RECORD * i;
+        let field = |at| u16_at(self.packet, row + at).ok_or(Error::Truncated);
+        let rx_channel = field(0)?;
+        let heap = Self::heap(self.capacity);
+        let source = match (field(2)?, field(4)?) {
+            (0, 0) => None,
+            (0, _) | (_, 0) => return Err(Error::BadPointer),
+            (channel, device) => {
+                let channel = required_text(self.packet, channel, heap)?;
+                let device = required_text(self.packet, device, heap)?;
+                if channel.is_empty() || device.is_empty() {
+                    return Err(Error::BadValue);
+                }
+                Some((channel, device))
+            }
+        };
+        Ok(Route { rx_channel, source })
+    }
+
+    /// Number of routes.
+    pub fn len(&self) -> usize {
+        usize::from(self.count)
+    }
+
+    /// Whether the request has no routes.
+    pub fn is_empty(&self) -> bool {
+        self.count == 0
+    }
+
+    /// The route at `index`.
+    pub fn get(&self, index: usize) -> Option<Route<'a>> {
+        if index < self.len() {
+            self.route(index).ok()
+        } else {
+            None
+        }
+    }
+
+    /// The routes in order.
+    pub fn iter(&self) -> impl Iterator<Item = Route<'a>> + '_ {
+        (0..self.len()).filter_map(|i| self.get(i))
+    }
+}
+
+/// Builds a 0x3010 request of one or two routes ([`SUBSCRIBE_CAPACITY`]).
+/// Names are packed after the reserved table, as netaudio's client does.
+pub fn encode_subscribe(
+    buf: &mut [u8],
+    protocol: u16,
+    sequence: u16,
+    routes: &[Route<'_>],
+) -> Result<usize, Error> {
+    if routes.is_empty() || routes.len() > usize::from(SUBSCRIBE_CAPACITY) {
+        return Err(Error::BadCount);
+    }
+    let header = Header {
+        protocol,
+        sequence,
+        opcode: opcode::SUBSCRIBE,
+        status: status::REQUEST,
+    };
+    let mut w = header.start(buf, SubscribeRequest::heap(SUBSCRIBE_CAPACITY))?;
+    w.put_u8(10, SUBSCRIBE_CAPACITY)?;
+    // `routes.len() <= 2` was checked above.
+    w.put_u8(11, routes.len() as u8)?;
+    for (i, route) in routes.iter().enumerate() {
+        if route.rx_channel == 0 {
+            return Err(Error::BadValue);
+        }
+        let row = TABLE_START + SUBSCRIBE_RECORD * i;
+        w.put_u16(row, route.rx_channel)?;
+        if let Some((channel, device)) = route.source {
+            if channel.is_empty() || device.is_empty() {
+                return Err(Error::BadValue);
+            }
+            let channel = w.string(channel.as_bytes(), 1)?;
+            let device = w.string(device.as_bytes(), 1)?;
+            w.put_u16(row + 2, channel)?;
+            w.put_u16(row + 4, device)?;
+        }
+    }
+    w.finish()
+}
+
 #[cfg(test)]
 mod tests;

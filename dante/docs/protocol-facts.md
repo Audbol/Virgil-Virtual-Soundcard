@@ -253,6 +253,40 @@ and the names start 4 bytes after that terminator. In 0x2010 the first name
 pointer marks the end of the records. **NEEDS CAPTURE**: which devices send this
 form.
 
+### 0x3010 subscribe
+
+Routes receive channels to transmit channels by name. netaudio describes the
+request twice: its client, which sends it with protocol 0x27FF to devices that
+do not speak a "modern" protocol id [na] `core/commands/subscriptions.rs`
+(`build_add_subscriptions`), `core/protocol.rs` (`arc_protocol_for_identifier`),
+and its responder [na] `core/native_audio/endpoint_control/mod.rs` (`route`,
+`apply_routes`, `ROUTE_*`):
+
+| Offset | Size | Field |
+|---|---|---|
+| 10 | 1 | the client writes 2; the responder reads it as the capacity, c |
+| 11 | 1 | count of records, n (the client sends 1 to 16) |
+| 12 | 6 × n | records: rx channel (u16), tx channel name pointer, tx device name pointer |
+| heap | | NUL-terminated names |
+
+* Where the names start: the client puts them at `8 + max(4 + 6n, 44)`, which is
+  offset 52 for n ≤ 6; the responder reads names only from `12 + 20 × c` on and
+  refuses n > c. Both agree when c = 2 and n ≤ 2: names from offset 52.
+  virgil-dante sends c = 2 and at most 2 records per request. **NEEDS CAPTURE**:
+  a 0x3010 from Dante Controller, to settle c and the heap start for larger n.
+* The client writes the rx channel as `00` and a byte (1 to 255) and packs the
+  names back to back with no alignment.
+* Both pointers 0 clears the receive channel; one of them 0 is an error; empty
+  names are refused [na] `route`.
+* The reply is the 10-byte header alone. Its result is 0x0001, or 0x8101 when a
+  record names a receive channel the device does not have (the other records are
+  still applied); 0x0022 when the request is shorter than 12 bytes [na]
+  `apply_routes`, `route`.
+* After a route is set, the 0x3000 page shows the tx channel and device names in
+  the rx record and the subscription status [na] `apply_routes`.
+* Devices with protocol 0x2809, 0x280C or 0x280F get a paged form instead [na]
+  `build_subscription_page_2729`, `spec/subscription_plan.rs`. Not used yet.
+
 Subscription status codes and their meanings are in [na] `packages/netaudio-core/src/subscription_status.rs`.
 For example, 0x0101 = dynamic, connected. Use that table verbatim; it is public domain.
 
