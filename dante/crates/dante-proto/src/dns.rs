@@ -810,10 +810,15 @@ impl<'a> MessageWriter<'a> {
     }
 
     /// Finds an earlier name in the message equal to `suffix`, byte for byte
-    /// (compression must not change the case of what we send).
-    fn find(&self, suffix: &[u8]) -> Option<u16> {
+    /// (compression must not change the case of what we send). Only names
+    /// that start before `before` count: the name being written is not
+    /// finished, and a pointer into it would loop.
+    fn find(&self, suffix: &[u8], before: usize) -> Option<u16> {
         let written = &self.buf[..self.len];
         self.table[..self.entries].iter().copied().find(|&at| {
+            if usize::from(at) >= before {
+                return false;
+            }
             let mut ours = Labels {
                 msg: written,
                 pos: usize::from(at),
@@ -832,6 +837,7 @@ impl<'a> MessageWriter<'a> {
 
     fn put_name(&mut self, wire: &[u8], compress: bool) -> Result<(), Error> {
         check_wire_name(wire)?;
+        let start = self.len;
         let mut i = 0;
         loop {
             let len = usize::from(wire[i]);
@@ -839,7 +845,7 @@ impl<'a> MessageWriter<'a> {
                 return self.put(&[0]);
             }
             if compress {
-                if let Some(at) = self.find(&wire[i..]) {
+                if let Some(at) = self.find(&wire[i..], start) {
                     return self.put_u16(0xC000 | at);
                 }
             }

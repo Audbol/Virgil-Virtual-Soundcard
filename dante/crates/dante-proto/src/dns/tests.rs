@@ -408,3 +408,21 @@ fn virgil_captures_parse_and_round_trip() {
     assert!(responses >= 5, "{responses} responses");
     assert!(chan_txt >= 2, "{chan_txt} chan TXT records");
 }
+
+#[test]
+fn a_name_repeating_itself_is_not_compressed_into_itself() {
+    // Found by fuzzing: "x.y.x.y" once compressed its second "x.y" into a
+    // pointer to its own unfinished first one, which loops.
+    let name = wire(&["x", "y", "x", "y"]);
+    let mut buf = [0u8; 128];
+    let mut w = MessageWriter::new(&mut buf, 0, 0).unwrap();
+    w.question(&name, TYPE_PTR, CLASS_IN).unwrap();
+    w.question(&name, TYPE_SRV, CLASS_IN).unwrap();
+    let len = w.len();
+    let msg = Message::parse(&buf[..len]).unwrap();
+    for q in msg.questions() {
+        assert!(q.name.eq_wire(&name));
+    }
+    // The second question is one pointer to the first.
+    assert_eq!(len, HEADER_LEN + (name.len() + 4) + (2 + 4));
+}
