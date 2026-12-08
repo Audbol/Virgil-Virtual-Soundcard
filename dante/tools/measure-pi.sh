@@ -19,7 +19,8 @@ LABEL=${3:-$NAME-$(date +%Y%m%d-%H%M%S)}
 OUT="measure-$LABEL"
 mkdir -p "$OUT"
 
-PID=$(pgrep -o -x "$NAME" || true)
+# PID=<pid> picks one of several processes with the same name (the netns bench).
+PID=${PID:-$(pgrep -o -x "$NAME" || true)}
 if [ -z "$PID" ]; then
   echo "No process called '$NAME' is running. Start it first (or pass its name)." >&2
   exit 1

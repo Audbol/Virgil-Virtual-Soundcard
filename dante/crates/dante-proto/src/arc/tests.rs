@@ -422,3 +422,20 @@ fn page_errors() {
     buf = good;
     assert_eq!(RxChannelsPage::parse(&buf[..n]), Err(Error::WrongKind));
 }
+
+#[test]
+fn empty_tx_page_is_not_older_form() {
+    // At 96 kHz a descriptor at offset 12 would start with 00 01 and read as
+    // channel 1 of the older form; an empty page therefore has none.
+    let mut buf = [0u8; 64];
+    let format = Format {
+        sample_rate: 96_000,
+        bits: 24,
+    };
+    let n = TxChannelsPageWriter::new(&mut buf, &request(opcode::TX_CHANNELS, 1), 0, format)
+        .unwrap()
+        .finish(false)
+        .unwrap();
+    assert_eq!(n, 12);
+    assert!(TxChannelsPage::parse(&buf[..n]).unwrap().is_empty());
+}

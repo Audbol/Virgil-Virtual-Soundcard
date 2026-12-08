@@ -639,7 +639,13 @@ impl<'b> TxChannelsPageWriter<'b> {
         };
         let mut w = header.start(buf, TABLE_START + TX_RECORD * usize::from(capacity))?;
         w.put_u8(10, capacity)?;
-        let descriptor = write_descriptor(&mut w, format)?;
+        // An empty page carries no descriptor: one at offset 12 would read as
+        // the first record of the older page form.
+        let descriptor = if capacity == 0 {
+            0
+        } else {
+            write_descriptor(&mut w, format)?
+        };
         Ok(TxChannelsPageWriter {
             w,
             capacity,

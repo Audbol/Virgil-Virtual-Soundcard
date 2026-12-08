@@ -1,0 +1,83 @@
+[package]
+name = "dante-proto-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+dante-proto = { path = "../crates/dante-proto" }
+
+# Not part of the main workspace: it needs nightly and cargo-fuzz.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "arc_header"
+path = "fuzz_targets/arc_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_channel_counts"
+path = "fuzz_targets/arc_channel_counts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_device_name"
+path = "fuzz_targets/arc_device_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_tx_channels"
+path = "fuzz_targets/arc_tx_channels.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_rx_channels"
+path = "fuzz_targets/arc_rx_channels.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_tx_names"
+path = "fuzz_targets/arc_tx_names.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flow_allocate"
+path = "fuzz_targets/flow_allocate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flow_stop_remap"
+path = "fuzz_targets/flow_stop_remap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media"
+path = "fuzz_targets/media.rs"
+test = false
+doc = false
+bench = false

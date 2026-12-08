@@ -51,3 +51,9 @@ One line per file: path, author, sources used.
 | Cargo.toml, crates/*/Cargo.toml, crates/*/src/lib.rs | setup | none (empty stubs) |
 | CLAUDE.md, docs/plan.md, docs/KICKOFF.md | setup | none |
 | include/virgil_dante.h | copied from Virgil `include/virgil/dante_bridge.h` (Audbol's own C interface; contains no Inferno code), relicensed MIT OR Apache-2.0 by Audbol | Virgil |
+| crates/dante-proto/src/{lib,wire,arc,flow,media}.rs and their tests | M0/M1 session (fresh; never read Inferno, or Virgil's `third_party/` or `bridge/`) | layouts from `docs/protocol-facts.md` (netaudio 3e802dca). No code copied; the writer's reserve-and-align heap follows the idea of netaudio's `endpoint_control::Writer` |
+| crates/dante-proto/benches/convert.rs, fuzz/** | M0/M1 session | none |
+| tools/netns-pair.sh, .github/workflows/ci.yml, .gitattributes | M0/M1 session | none (iproute2, tcpdump, GitHub Actions docs) |
+| tools/virgil-peer.sh | M0/M1 session | `START-HERE.txt` and `virgil.conf.example` from the Virgil 0.8.7 Linux release asset |
+| tools/measure-pi.sh (PID override) | M0/M1 session | none |
+| docs/progress.md | M0/M1 session | none |
