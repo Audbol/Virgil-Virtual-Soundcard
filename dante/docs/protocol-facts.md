@@ -180,7 +180,9 @@ The request body after the 10-byte header [na] `core/commands/mod.rs`
 
 * A page holds at most 16 rx records or 32 tx records [na] `parser.rs`
   (`RX_CHANNELS_PER_PAGE`, `TX_CHANNELS_PER_PAGE`). netaudio's responder makes
-  the capacity `min(channel count, 16 or 32)`.
+  the capacity `min(channel count, 16 or 32)`. virgil-dante writes pages with
+  these limits but parses an rx page of any capacity whose table fits in the
+  packet (an implementation choice: a device may reserve more slots).
 * Records are in channel order, starting at the requested first channel [na]
   `parser.rs` (`expected_channel_number`).
 * The result is 0x8112 when more channels were selected than the page holds, or

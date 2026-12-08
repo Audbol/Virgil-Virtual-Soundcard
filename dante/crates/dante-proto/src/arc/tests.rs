@@ -542,3 +542,34 @@ fn subscribe_round_trip_and_errors() {
     short[2..4].copy_from_slice(&40u16.to_be_bytes());
     assert_eq!(SubscribeRequest::parse(&short), Err(Error::Truncated));
 }
+
+#[test]
+fn rx_page_with_more_slots_than_our_writer_uses() {
+    // Capacity 32, two records filled, more pages: other devices may reserve
+    // more slots than RX_PER_PAGE and fill fewer than they reserve.
+    let heap = 12 + 32 * 20;
+    let mut packet = vec![0u8; heap + 4];
+    packet[..12].copy_from_slice(&[
+        0x27, 0xFF, 0x00, 0x00, 0x00, 0x01, 0x30, 0x00, 0x81, 0x12, 32, 2,
+    ]);
+    let len = packet.len() as u16;
+    packet[2..4].copy_from_slice(&len.to_be_bytes());
+    for (i, name) in b"ab".iter().copied().enumerate() {
+        let row = 12 + 20 * i;
+        packet[row + 1] = i as u8 + 1;
+        let at = (heap + 2 * i) as u16;
+        packet[row + 10..row + 12].copy_from_slice(&at.to_be_bytes());
+        packet[heap + 2 * i] = name;
+    }
+    let page = RxChannelsPage::parse(&packet).unwrap();
+    assert_eq!(page.capacity, 32);
+    assert!(page.more());
+    assert!(page.iter().map(|c| c.name).eq(["a", "b"]));
+    // The table must still fit in the packet.
+    let mut short = packet[..heap - 1].to_vec();
+    short[2..4].copy_from_slice(&(heap as u16 - 1).to_be_bytes());
+    assert_eq!(
+        RxChannelsPage::parse(&short).map(|_| ()),
+        Err(Error::Truncated)
+    );
+}

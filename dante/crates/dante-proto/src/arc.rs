@@ -734,7 +734,9 @@ impl<'a> RxChannelsPage<'a> {
         let (header, packet) = response_of(datagram, opcode::RX_CHANNELS)?;
         let capacity = *packet.get(10).ok_or(Error::Truncated)?;
         let count = *packet.get(11).ok_or(Error::Truncated)?;
-        if capacity > RX_PER_PAGE || count > capacity {
+        // Any capacity whose table fits is accepted: [`RX_PER_PAGE`] is the
+        // most our writer puts in a page, not a limit on other devices.
+        if count > capacity {
             return Err(Error::BadCount);
         }
         if packet.len() < TABLE_START + RX_RECORD * usize::from(capacity) {
