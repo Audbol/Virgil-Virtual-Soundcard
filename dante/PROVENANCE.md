@@ -56,4 +56,8 @@ One line per file: path, author, sources used.
 | tools/netns-pair.sh, .github/workflows/ci.yml, .gitattributes | M0/M1 session | none (iproute2, tcpdump, GitHub Actions docs) |
 | tools/virgil-peer.sh | M0/M1 session | `START-HERE.txt` and `virgil.conf.example` from the Virgil 0.8.7 Linux release asset |
 | tools/measure-pi.sh (PID override) | M0/M1 session | none |
+| arc.rs subscribe (0x3010) and its tests, fuzz/fuzz_targets/arc_subscribe.rs | M0/M1 session | layout from `docs/protocol-facts.md` (netaudio `build_add_subscriptions`, `endpoint_control::route`); no code copied |
+| crates/dante-net/examples/route.rs, tools/baseline.sh | M0/M1 session | none (dante-proto, the bench scripts) |
+| tools/measure-pi.sh (IFACE, schedstat, thread names, best-effort system description) | M0/M1 session | none (Linux /proc) |
+| arc.rs: rx pages wider than 16 records accepted | M0/M1 session | an interop failure against released Virgil 0.8.7 on the bench; no layout fact taken from it (see docs/progress.md) |
 | docs/progress.md | M0/M1 session | none |

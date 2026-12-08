@@ -77,31 +77,103 @@ So one 64-channel packet costs about 1.5 µs to convert each way.
   (8 bytes per slot, records at a 6-byte stride). No real device's answer with
   names has been seen yet.
 
-## M0: test bench (partly done, 2026-12-08)
+## M0: test bench (done, 2026-12-08)
 
-Done:
+The bench runs in WSL2 on this PC: Ubuntu 24.04, kernel
+6.18.58.1-microsoft-standard-WSL2 (250 Hz tick), on an Intel i5-9600K (6
+cores) under Windows 11. The plan expected an x86 cloud VM; this is a Hyper-V
+VM instead.
+
+### What works
 
 - **CI** (`.github/workflows/ci.yml`): `cargo fmt --check`, `clippy -D
   warnings` and `cargo test` on ubuntu-latest. Pushes that change only docs are
   skipped, and a new push cancels a running one.
 - **`tools/netns-pair.sh`**: namespaces `vd-a` (10.77.0.1) and `vd-b`
   (10.77.0.2) on bridge `vd-br`, with multicast routed and not snooped, and
-  `capture FILE` for tcpdump on the bridge.
+  `capture FILE` for tcpdump on the bridge. Multicast works: `vd-b` follows
+  `vd-a`'s PTP leader about 4 s after it starts.
 - **`tools/virgil-peer.sh`**: downloads the Virgil Linux release (0.8.7 by
   default), checks it against the release's SHA256SUMS, and runs `virgild` in a
   namespace with a generated config (PTP leader on one side, its own
   shared-memory name and folder per side).
-- **`tools/measure-pi.sh`** accepts `PID=` to pick one of the two `virgild`
-  processes.
+- **The route tool** (`crates/dante-net/examples/route.rs`) and
+  `arc::encode_subscribe`, the ARC 0x3010 request (its facts are in
+  `protocol-facts.md`). The tool reads the transmitting device's name (0x1002)
+  and channel names (0x2000, paged), subscribes the receive channels two per
+  request, and reads 0x3000 back. Released Virgil accepted every request, and
+  every channel reached status 0x0009 (dynamic, connected) in both directions.
+  This was the first test of dante-proto against a real peer: our parsers read
+  Virgil's 0x1002, 0x2000 and 0x3000 answers, paged, up to 64 channels.
+- **`tools/baseline.sh`**: the baseline below, in one command.
+- **`tools/measure-pi.sh`** now also works inside a namespace (`IFACE=`) and
+  on threads with spaces in their names, and reports the run time from
+  `schedstat` next to utime + stime.
+- **Five script bugs found on the bench, fixed.** `measure-pi.sh` stopped when
+  there was no default route, and when ethtool reported no link speed; its
+  thread table shifted columns when a thread name had a space. In
+  `netns-pair.sh`, the socket buffer limits were set inside the namespaces,
+  where the kernel refuses them. In `baseline.sh`, a bare `wait` also waited
+  for the two peers.
 
-Not done:
+Also added in this round: `SubscribeRequest::parse`, 3 unit tests (32 in all)
+and the fuzz target `arc_subscribe` (25.6 M runs in 10 min, no panic).
+`arc_rx_channels` ran another 10 min after the rx-page change: 12.8 M runs,
+no panic.
 
-- **Neither script has run.** This session ran on Windows 11 with no WSL,
-  Docker or Linux machine, and `ip netns` needs Linux. Both pass `bash -n`.
-- **No baseline CPU numbers** (Virgil ↔ Virgil at 8/32/64 channels). Besides
-  Linux, the baseline needs something to subscribe vd-b's receive channels to
-  vd-a's transmit channels (ARC 0x3010). That is part of the M3 test client;
-  netaudio's CLI could do it sooner.
+### Baseline: Virgil 0.8.7 ↔ Virgil 0.8.7
+
+`sudo tools/baseline.sh 60 8 32 64`. Each side sends N channels to the other
+and receives N from it: 48 kHz, 24-bit, 4 ms latency, `vd-a` the PTP leader.
+The flows settle for 10 s, then both processes are measured at once for 60 s.
+
+| Channels each way | Packets/s each way | virgil-a CPU | virgil-b CPU | UDP buffer errors | Dropouts in 60 s (a / b) |
+|---|---|---|---|---|---|
+| 8 | 1,517 | 11.4 % | 12.1 % | 0 | 0 / 1 |
+| 32 | 6,036 | 16.4 % | 16.9 % | 0 | 1 / 0 |
+| 64 | 12,040 | 25.8 % | 26.2 % | 0 | 15 / 19 |
+
+CPU is % of one core, from `schedstat` run time; utime + stime agree to within
+0.2 points.
+
+Where the time goes at 64 channels (virgil-a; virgil-b is within 0.5 points):
+
+| Thread | Scheduling | CPU | Wakeups/s |
+|---|---|---|---|
+| flows TX | FIFO 81 | 13.2 % | 1,498 |
+| flows RX | FIFO 80 | 7.3 % | 1,740 |
+| virgild, the 1 ms tick | FIFO 80 | 3.7 % | 1,000 |
+| virgil-dante (control) | normal | 1.4 % | 32 |
+| the other four | | 0.1 % | |
+
+At 8 channels: flows TX 6.2 %, flows RX 2.3 %, the tick 2.7 %.
+
+Notes:
+
+- Virgil puts 8 channels in a flow at 32 frames per packet (its log shows the
+  flow requests), so each direction carries 1,500 × N / 8 packets a second.
+- The cost grows with the channel count on this bench: about 12 % at 8
+  channels, 26 % at 64. Most of the growth is in flows TX.
+- **The dropouts come from the VM, not from Virgil's load.** Virgil logs
+  "tx lag … dropout" when its transmit thread falls behind. cyclictest, run
+  alongside each measurement, saw worst-case scheduling delays of 22–24 ms at
+  64 channels (0.4–0.5 ms at 8). So M4's "10 minutes with no drops" cannot be
+  judged on this VM; CPU can.
+- "system busy" from `/proc/stat` reads far too low here (1.4 % of 6 cores at
+  64 channels, when the two processes alone use 8.7 %): it is sampled at the
+  tick and misses Virgil's short periodic work. Use the per-process numbers.
+- The raw results are in `results/baseline-20261208-172125/` of the WSL clone
+  (`results/` is not committed).
+
+### Found on the bench
+
+- **Virgil's wider rx pages.** For 32 or more receive channels, Virgil answers
+  0x3000 with a page of capacity 32 that holds 7 records and says "more pages"
+  (0x8112), 804 bytes. netaudio's parser allows at most 16 per rx page, and so
+  did ours, so the baseline stopped at 32 channels. Our parser now accepts any
+  capacity whose table fits in the packet; the writer keeps 16. This was seen
+  in a capture of released Virgil, which PROVENANCE.md does not list as a
+  source, so it is not written into `protocol-facts.md` as a fact.
 
 ## How to run the checks
 
@@ -112,6 +184,17 @@ cargo test
 cargo bench -p dante-proto --bench convert
 cargo run -p dante-proto --example fuzz_seeds -- fuzz/corpus
 cargo +nightly fuzz run arc_tx_channels -- -max_total_time=600
+```
+
+The bench, as root on Linux (WSL2 works):
+
+```
+tools/baseline.sh 60 8 32 64                       # the whole baseline
+tools/netns-pair.sh up                             # or step by step
+tools/virgil-peer.sh run a 64 64 leader &
+tools/virgil-peer.sh run b 64 64 &
+ip netns exec vd-a target/release/examples/route 10.77.0.1 10.77.0.2   # a -> b
+ip netns exec vd-a target/release/examples/route 10.77.0.2 10.77.0.1 0 # show b -> a
 ```
 
 On Windows, `cargo fuzz` needs the MSVC AddressSanitizer runtime on `PATH`
