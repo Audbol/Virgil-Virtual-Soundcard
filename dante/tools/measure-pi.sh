@@ -70,6 +70,12 @@ snap() { # $1 = tag
   for t in /proc/$PID/task/*; do
     echo "$(basename "$t") $(tr ' ' '_' <"$t/comm") $(sed 's/.*) //' "$t/stat" | awk '{print $12, $13}') $(grep -E '^(voluntary|nonvoluntary)_ctxt' "$t/status" | awk '{print $2}' | tr '\n' ' ')"
   done > "$OUT/threads.$1"
+  # Exact run time per thread in ns (schedstat), where the kernel has it. The
+  # stat fields above are sampled at the timer tick, which over- or
+  # under-counts a thread that wakes in step with the tick.
+  for t in /proc/$PID/task/*; do
+    [ -r "$t/schedstat" ] && echo "$(basename "$t") $(cut -d' ' -f1 "$t/schedstat")"
+  done > "$OUT/schedstat.$1" 2>/dev/null || true
   if [ -n "$IFACE" ]; then
     ip -s link show "$IFACE" > "$OUT/link.$1"
   fi
@@ -114,13 +120,22 @@ v0, n0 = ctx("start"); v1, n1 = ctx("end")
 u0, u1 = udp("start"), udp("end")
 t0, i0 = sys_busy("start"); t1, i1 = sys_busy("end")
 print(f"elapsed            {elapsed:.1f} s")
-print(f"process CPU        {cpu:.1f} % of one core")
+print(f"process CPU        {cpu:.1f} % of one core (tick-sampled)")
+def schedstat(tag):
+    try:
+        return {p[0]: int(p[1]) for p in (l.split() for l in rd("schedstat." + tag).splitlines()) if len(p) == 2}
+    except (OSError, ValueError):
+        return {}
+ss0, ss1 = schedstat("start"), schedstat("end")
+if ss1:
+    exact = sum(v - ss0.get(tid, 0) for tid, v in ss1.items()) / 1e9 / elapsed * 100
+    print(f"process CPU exact  {exact:.1f} % of one core (schedstat run time)")
 print(f"system busy        {100 * (1 - (i1 - i0) / (t1 - t0)):.1f} % of all {ncpu} cores")
 print(f"ctx switches/s     voluntary {(v1 - v0) / elapsed:.0f}, involuntary {(n1 - n0) / elapsed:.0f}")
 for k in ("InDatagrams", "OutDatagrams", "RcvbufErrors", "SndbufErrors", "InErrors"):
     if k in u0:
         print(f"UDP {k:14} {(u1[k] - u0[k]) / elapsed:.0f}/s  (total {u1[k] - u0[k]})")
-print("\nper thread (CPU % of one core, ctx switches/s):")
+print("\nper thread (CPU % of one core: tick-sampled, exact; ctx switches/s):")
 def threads(tag):
     r = {}
     for l in rd("threads." + tag).splitlines():
@@ -133,7 +148,8 @@ a, b = threads("start"), threads("end")
 for tid in b:
     if tid in a:
         name, c1, s1 = b[tid]; _, c0, s0 = a[tid]
-        print(f"  {tid:>7} {name:16} {(c1 - c0) / hz / elapsed * 100:6.1f} %  {(s1 - s0) / elapsed:8.0f}/s")
+        ex = (ss1[tid] - ss0.get(tid, 0)) / 1e9 / elapsed * 100 if tid in ss1 else float("nan")
+        print(f"  {tid:>7} {name:16} {(c1 - c0) / hz / elapsed * 100:6.1f} % {ex:6.1f} %  {(s1 - s0) / elapsed:8.0f}/s")
 if os.path.exists(os.path.join(out, "cyclictest.txt")):
     for l in rd("cyclictest.txt").splitlines():
         if l.startswith("# Max Latencies") or l.startswith("# Avg Latencies"):
