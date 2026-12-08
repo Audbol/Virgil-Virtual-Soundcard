@@ -165,7 +165,26 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 * Conmon heartbeat on 224.0.0.233:8708 carries clock status that Dante Controller
   shows as "Sync Status" [na] `packages/netaudio-core/src/heartbeat_clock.rs`.
 
-## 7. Performance facts measured in Virgil
+## 7. What Dante Controller needs to show a device
+
+**TO DO**: fill this section in from netaudio before milestone M3. It covers:
+
+- the cmc/conmon identity fields Dante Controller checks before it shows a
+  device's details;
+- device info and version queries;
+- channel renames and latency changes.
+
+Places to look:
+
+- `packages/netaudio-endpoint/src/simulated.rs`
+- `packages/netaudio-core/src/native_audio/endpoint_control/`
+- `packages/netaudio-core/src/conmon_identity.rs`
+- `packages/netaudio-core/src/device_identity.rs`
+
+**NEEDS CAPTURE**: Dante Controller renaming a channel, and changing latency, on a
+real device.
+
+## 8. Performance facts measured in Virgil
 
 These come from Virgil's own C++ engine plus the current library, on an x86 VM [log]:
 

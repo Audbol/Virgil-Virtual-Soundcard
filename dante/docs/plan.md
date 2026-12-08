@@ -1,0 +1,180 @@
+# Plan
+
+The end goal is a drop-in replacement for the Dante side of Virgil. It must:
+
+- implement `include/virgil_dante.h`, so that Virgil links against this library
+  instead of its Inferno-based bridge;
+- interoperate with real Dante gear (Dante Controller, Focusrite RedNet, Audinate
+  AVIO and Tio, Dante Virtual Soundcard) at least as well as Virgil 0.8.x does
+  today;
+- be faster in every respect.
+
+## Targets
+
+| Measure | Virgil 0.8.x today | Target |
+|---|---|---|
+| CPU, 64 ch each way, x86 VM (netns pair) | sender 16 %, receiver 14 % of one core | ≤ 8 % / ≤ 7 % |
+| CPU, 64 ch each way, Raspberry Pi 4 | measure with `tools/measure-pi.sh` | half of today |
+| Minimum transmit latency | 3.5 ms (1 ms tick), 2.5 ms (0.5 ms tick) | 2 ms on x86, 3 ms on the Pi |
+| Channels per direction | 64, unicast only | 128+, unicast and multicast |
+| Wake-ups per tick (both directions together) | several | 1 |
+
+Today's CPU cost barely grows with channel count: 8 ch already costs 11 % / 8 %.
+It is mostly per-packet syscalls and wake-ups, so the main levers are:
+
+1. **One audio thread, one wake-up per tick**, using `clock_nanosleep`
+   (`TIMER_ABSTIME`) on the media clock. That thread sends and receives everything.
+2. **Batched syscalls.** Use `recvmmsg` to drain all received packets, and
+   `sendmmsg` to send one packet per flow per tick in a single call. Use `UDP_GRO`
+   or `UDP_SEGMENT` where they apply.
+3. **One receive socket for all inbound flows.** The receiver chooses the port in
+   the flow request, so every flow can point at the same port. Demultiplex by
+   source address.
+4. **Zero allocation and no locks on the audio path.** Use preallocated packet
+   buffers and lock-free rings shared with the caller (the ABI already hands over
+   `tx_ring` and `rx_ring`).
+5. **Fast sample conversion.** Convert between i32 and big-endian 24-bit in tight
+   loops that the compiler can vectorise. Benchmark them with criterion.
+
+Control traffic (mDNS, ARC, flow setup, conmon, PTP) runs on a separate,
+ordinary thread and is never on the audio path.
+
+## Milestones
+
+Each milestone ends with its acceptance tests passing and a short entry in
+`docs/progress.md`: what was done, numbers measured, and anything that needs
+hardware testing by the user.
+
+### M0: Test bench
+
+- `tools/netns-pair.sh`: two network namespaces on a bridge. Each namespace runs
+  one endpoint, and the script captures with `tcpdump`. The cloud container
+  allows `ip netns` as root.
+- A black-box reference peer:
+  1. Download the latest Linux portable release of Virgil from
+     https://github.com/Audbol/Virgil-Virtual-Soundcard/releases (the release
+     asset, not the source).
+  2. Run it inside a namespace. Its `START-HERE.txt` explains how.
+- Record the baseline CPU numbers on this bench: Virgil ↔ Virgil at 8/32/64
+  channels.
+- CI: `cargo fmt`, `clippy` and `test` on Linux only. Keep it short: the repo is
+  private and Actions minutes are limited.
+
+### M1: dante-proto codecs
+
+Build encode and decode for:
+
+- the ARC header and opcodes 0x1000, 0x1002, 0x2000, 0x2010 and 0x3000,
+  including paging;
+- the flow-control header and 0x0100/0x0101/0x0102, including the block pointer;
+- media packets, including `KEEPALIVE\0`.
+
+Acceptance:
+
+- Round-trip unit tests pass.
+- A `cargo fuzz` target per parser runs 10 minutes each with no panic.
+- Byte-for-byte tests against the RedNet capture in `captures/`, if present.
+- The criterion benchmark for sample conversion reports at least 1 GB/s on the
+  x86 VM.
+
+### M2: Discovery
+
+Write a small mDNS responder and browser of our own. It goes in `dante-proto` as
+a sans-IO state machine, with sockets in `dante-net`. It must:
+
+- publish arc, cmc, dbc and chan records, plus bund records later;
+- answer A queries for our own host name;
+- make the SRV target the lower-case device host;
+- parse TXT records leniently (`fpp` as a single number or a range, `dbcp1`
+  optional);
+- browse for other devices.
+
+Acceptance:
+
+- Virgil in the other namespace lists our device and channels.
+- We list Virgil's device and channels.
+
+### M3: Answering a controller
+
+Answer the ARC requests Dante Controller makes: names, counts, tx/rx channel
+pages, subscribe (0x3010), clear (0x3014), set device and channel names, and
+anything else it needs to show the device. Find out how in netaudio:
+
+- `packages/netaudio-endpoint/src/simulated.rs`
+- `packages/netaudio-core/src/native_audio/endpoint_control/`
+- `packages/netaudio-core/src/device_controls/`
+
+That includes the cmc and conmon identity fields that Dante Controller checks
+before it shows a device's details. Write each fact into `protocol-facts.md`
+first.
+
+Acceptance:
+
+- A test client in `tools/`, built from the facts, can read our device's names
+  and pages and subscribe a channel. Released Virgil can do the same.
+- Hardware check by the user: Dante Controller shows the device, its channels and
+  the clock status.
+
+### M4: Audio, unicast
+
+Build the flow request in both directions and the media path, with one audio
+thread and batched I/O.
+
+Acceptance:
+
+- Audio flows both ways between virgil-dante and released Virgil, and between two
+  virgil-dante endpoints. This is checked with a sine test that compares samples
+  on arrival: no gaps and the correct latency.
+- 64 ch each way runs for 10 minutes with no drops.
+- On the netns bench, CPU is at or below the targets above.
+- The receiver keeps sending keepalives while it drops late packets.
+
+### M5: PTP
+
+Build a PTPv1 follower first (servo, then publish the clock through the
+`vg_dante_set_clock` model), and later a leader. Virgil today runs its own
+follower in C++ (`src/common/ptp.cpp`, which is allowed). Decide whether the
+library takes over the clock or keeps using Virgil's servo.
+
+Acceptance:
+
+- In netns, the follower locks to Virgil as leader within 10 s.
+- Offset jitter is below 50 µs.
+
+### M6: C ABI and the Virgil swap
+
+- A `virgil-dante-capi` crate (staticlib and cdylib) implements every function in
+  `include/virgil_dante.h`, including stats, rename callbacks, `alt_port` and
+  `network_scan`.
+- In a sparse checkout of Virgil (`src/`, `include/`, `tools/`, `tests/` only),
+  build Virgil against it and run its `tests/loopback_test`.
+- Hand the user a test build to try against the RedNet and AVIO.
+
+### M7: Multicast, 128+ channels
+
+Build transmit multicast flows (0x2200 family, bund records) and multicast
+reception. This needs captures first; ask the user for them.
+
+Acceptance:
+
+- 128 ch each way on the netns bench, at or below the 64 ch CPU of today.
+
+### M8: Raspberry Pi 4 and Windows/macOS
+
+- The user runs `tools/measure-pi.sh` with Virgil and with virgil-dante, for the
+  before/after numbers.
+- Write the Windows socket path (plain sockets first; RIO later if it helps) and
+  the macOS path.
+
+## Things only the user can do
+
+- Test with real hardware (RedNet, AVIO, Tio, Dante Controller). They have it;
+  this container does not.
+- Captures:
+  - a multicast flow;
+  - Dante Controller renaming a channel and changing latency;
+  - an AVIO as PTP leader;
+  - a full flow setup between Dante Controller, an AVIO and a RedNet.
+
+  Ask for them when a milestone needs them, and say exactly what to record.
+- Measurements on the Pi 4.

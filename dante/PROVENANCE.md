@@ -15,16 +15,18 @@ keep a clean record anyway, so that nobody has to take our word for it.
    them by name if they are too large or private.
 3. **Logs** from Virgil running against real devices (virgil.log, diagnostic
    reports).
-4. **Virgil's own C++ code** (`src/`, `include/`, `tools/` in
-   Virgil-Virtual-Soundcard). Audbol wrote it and it is not Inferno-derived.
-   This does **not** include anything under `third_party/inferno/`, including
-   the Rust bridge that links to it.
+4. **Virgil's own C++ code** (`src/`, `include/`, `tools/`, `tests/`, `docs/`
+   in Virgil-Virtual-Soundcard). It was written for Audbol and is not
+   Inferno-derived. In that repo it is GPL-3.0, because it ships with Inferno;
+   Audbol is the copyright holder and may relicense it here. Read it through a
+   sparse checkout of those folders only. **`third_party/` and `bridge/` are
+   off limits**: the bridge is Rust code built around Inferno's API.
 5. Public standards: IEEE 1588 (PTP), RFC 6762/6763 (mDNS/DNS-SD), and
    AES67 where it applies.
 
 ## Forbidden sources
 
-* Anything in `third_party/inferno/` of the Virgil repo, or the upstream Inferno
+* Anything in `third_party/` or `bridge/` of the Virgil repo, or the upstream Inferno
   repositories (teodly/inferno and forks). Do not open them while working here.
 * Decompiled or disassembled Audinate software.
 
@@ -33,8 +35,8 @@ keep a clean record anyway, so that nobody has to take our word for it.
 Code here should be written by people or sessions that have **not** studied
 Inferno's source. The person who set up this repository (including the AI
 session that maintained Virgil's Inferno fork) wrote only this skeleton,
-`docs/protocol-facts.md` (facts only, each with a non-Inferno source) and
-`tools/measure-pi.sh`. Implementation starts in fresh sessions.
+`docs/protocol-facts.md` (facts only, each with a non-Inferno source),
+`tools/measure-pi.sh`, the plan and the session rules. Implementation starts in fresh sessions.
 
 ## Origin log
 
@@ -47,3 +49,5 @@ One line per file: path, author, sources used.
 | docs/protocol-facts.md | setup | netaudio, Virgil logs, RedNet/Tio captures |
 | tools/measure-pi.sh | setup | none (Linux /proc and standard tools) |
 | Cargo.toml, crates/*/Cargo.toml, crates/*/src/lib.rs | setup | none (empty stubs) |
+| CLAUDE.md, docs/plan.md, docs/KICKOFF.md | setup | none |
+| include/virgil_dante.h | copied from Virgil `include/virgil/dante_bridge.h` (Audbol's own C interface; contains no Inferno code), relicensed MIT OR Apache-2.0 by Audbol | Virgil |
