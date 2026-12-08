@@ -88,3 +88,17 @@ path = "fuzz_targets/media.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "dns_message"
+path = "fuzz_targets/dns_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mdns_handle"
+path = "fuzz_targets/mdns_handle.rs"
+test = false
+doc = false
+bench = false

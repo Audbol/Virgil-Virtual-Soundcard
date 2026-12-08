@@ -39,6 +39,9 @@ const LEGACY_TTL: u32 = 10;
 const RATE_LIMIT: u64 = 1000;
 const MAX_BROWSE_INTERVAL: u64 = 3_600_000;
 const LOOKUP_TRIES: u8 = 4;
+/// How long the browser waits before asking for records an answer pointed
+/// to but did not carry: the rest of a burst of answers may bring them.
+const LOOKUP_DELAY: u64 = 100;
 const CLASS_ANY: u16 = 255;
 
 // ---------------------------------------------------------------------------
@@ -439,6 +442,7 @@ struct Pending {
 }
 
 /// Publishes a host's address and its DNS-SD services.
+#[derive(Clone)]
 pub struct Responder {
     host: Vec<u8>,
     entries: Vec<Entry>,
@@ -722,22 +726,32 @@ impl Responder {
         }
     }
 
-    /// One group per unique name, so an instance's SRV and TXT travel
-    /// together; shared records (the many pointers of one service) each get
-    /// a group of their own.
+    /// One group per instance (its SRV and TXT, and the pointer to it if
+    /// that is being sent too), so an instance's records travel together;
+    /// any other record gets a group of its own.
     fn groups_by_name(&self, indices: &[usize]) -> Vec<Group> {
-        let mut groups: Vec<(Vec<u8>, Group)> = Vec::new();
+        let unique_name = |name: &[u8]| {
+            indices
+                .iter()
+                .any(|&j| self.entries[j].unique && wire_eq(&self.entries[j].name, name))
+        };
+        let mut groups: Vec<(Option<Vec<u8>>, Group)> = Vec::new();
         for &i in indices {
             let entry = &self.entries[i];
-            let name = &entry.name;
-            let joined = entry.unique;
-            match groups
-                .iter_mut()
-                .find(|(n, g)| joined && self.entries[g.answers[0]].unique && wire_eq(n, name))
-            {
+            let key = match &entry.data {
+                _ if entry.unique => Some(&entry.name),
+                Data::Ptr(target) if unique_name(target) => Some(target),
+                _ => None,
+            };
+            let found = key.and_then(|key| {
+                groups
+                    .iter_mut()
+                    .find(|(k, _)| k.as_ref().is_some_and(|k| wire_eq(k, key)))
+            });
+            match found {
                 Some((_, group)) => group.answers.push(i),
                 None => groups.push((
-                    name.clone(),
+                    key.cloned(),
                     Group {
                         answers: alloc::vec![i],
                         ..Group::default()
@@ -1074,6 +1088,7 @@ impl Instance {
 }
 
 /// Browses for DNS-SD services and resolves their instances.
+#[derive(Clone)]
 pub struct Browser {
     browses: Vec<Browse>,
     lookups: Vec<Lookup>,
@@ -1223,11 +1238,11 @@ impl Browser {
             match data {
                 Data::Ptr(instance) => {
                     if self.browses.iter().any(|b| wire_eq(&b.service, &name)) {
-                        self.want(&instance, TYPE_SRV, now);
-                        self.want(&instance, TYPE_TXT, now);
+                        self.want(&instance, TYPE_SRV, now + LOOKUP_DELAY);
+                        self.want(&instance, TYPE_TXT, now + LOOKUP_DELAY);
                     }
                 }
-                Data::Srv { target, .. } => self.want(&target, TYPE_A, now),
+                Data::Srv { target, .. } => self.want(&target, TYPE_A, now + LOOKUP_DELAY),
                 _ => {}
             }
         }

@@ -4,9 +4,83 @@
 //!   cargo run -p dante-proto --example fuzz_seeds -- fuzz/corpus
 
 use dante_proto::arc::{self, opcode, Format, Header, RxRecord};
+use dante_proto::discovery::{self, Device, TxChannel};
 use dante_proto::flow::{self, Allocate, Endpoint, RemapRequest, StopRequest};
+use dante_proto::mdns::{Browser, Responder};
 use dante_proto::media::{self, MediaHeader};
 use std::{env, fs, path::Path};
+
+/// UDP payloads to or from port 5353 in an Ethernet pcap.
+fn mdns_payloads(pcap: &[u8]) -> Vec<&[u8]> {
+    let le32 = |at: usize| u32::from_le_bytes(pcap[at..at + 4].try_into().unwrap());
+    let mut out = Vec::new();
+    let mut pos = 24;
+    while pos + 16 <= pcap.len() {
+        let len = le32(pos + 8) as usize;
+        let frame = &pcap[pos + 16..pos + 16 + len];
+        pos += 16 + len;
+        if frame[12..14] != [0x08, 0x00] || frame[23] != 17 {
+            continue;
+        }
+        let udp = 14 + usize::from(frame[14] & 0x0F) * 4;
+        let ports = [
+            u16::from_be_bytes([frame[udp], frame[udp + 1]]),
+            u16::from_be_bytes([frame[udp + 2], frame[udp + 3]]),
+        ];
+        if ports.contains(&5353) {
+            out.push(&frame[udp + 8..]);
+        }
+    }
+    out
+}
+
+/// mDNS seeds: Virgil's packets from the captures, and what our responder
+/// and browser send for a small device.
+fn dns_seeds(root: &Path) {
+    let mut packets: Vec<Vec<u8>> = Vec::new();
+    for pcap in [
+        &include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-mdns-browse.pcap")[..],
+        include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-mdns-4ch.pcap"),
+    ] {
+        packets.extend(mdns_payloads(pcap).into_iter().map(<[u8]>::to_vec));
+    }
+    let channels = [
+        TxChannel {
+            default_name: "01",
+            name: "TX 1",
+        },
+        TxChannel {
+            default_name: "02",
+            name: "02",
+        },
+    ];
+    let device = Device::new("seed", [1; 8], "virgil-dante", "seed", &channels);
+    let mut responder = Responder::new("seed", [10, 77, 0, 1], 1).unwrap();
+    device.publish(&mut responder, 0).unwrap();
+    responder.start(0);
+    let mut browser = Browser::new(2);
+    browser.browse(&discovery::CHAN, 0).unwrap();
+    let mut now = 0;
+    while now < 3000 {
+        responder.poll(now);
+        browser.poll(now);
+        while let Some(t) = responder.pop_transmit() {
+            packets.push(t.packet);
+        }
+        while let Some(t) = browser.pop_transmit() {
+            packets.push(t.packet);
+        }
+        now += 50;
+    }
+    for (i, packet) in packets.iter().enumerate() {
+        save(root, "dns_message", &format!("m{i:02}"), packet);
+        for control in [0u8, 1] {
+            let mut seeded = vec![control];
+            seeded.extend_from_slice(packet);
+            save(root, "mdns_handle", &format!("m{i:02}_{control}"), &seeded);
+        }
+    }
+}
 
 fn save(root: &Path, target: &str, name: &str, bytes: &[u8]) {
     let dir = root.join(target);
@@ -172,6 +246,8 @@ fn main() {
     media::encode24(&samples, &mut packet[media::HEADER_LEN..]);
     save(root, "media", "pcm24", &packet);
     save(root, "media", "keepalive", media::KEEPALIVE);
+
+    dns_seeds(root);
 
     println!("seeds written to {}", root.display());
 }

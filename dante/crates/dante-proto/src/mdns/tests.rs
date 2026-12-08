@@ -354,6 +354,7 @@ fn large_sets_are_split() {
     r.start(0);
     let mut records = 0;
     let mut messages = 0;
+    let mut split_instances = 0;
     while let Some(at) = r.next_timeout() {
         r.poll(at);
         for t in drain(&mut r) {
@@ -362,11 +363,24 @@ fn large_sets_are_split() {
             if msg.is_response() {
                 records += msg.answers().count();
                 messages += 1;
+                // Every pointer's SRV and TXT are in the same message.
+                for ptr in msg.answers().filter(|a| a.rtype == TYPE_PTR) {
+                    let RData::Ptr(target) = ptr.data else {
+                        continue;
+                    };
+                    if target.first().is_some_and(|l| l.ends_with(b"@big")) {
+                        let with = msg.answers().filter(|a| a.name.eq_name(&target)).count();
+                        if with != 2 {
+                            split_instances += 1;
+                        }
+                    }
+                }
             }
         }
     }
     // Two announcements of A, the listing, and 64 times PTR, SRV, TXT.
     assert_eq!(records, 2 * (2 + 64 * 3));
+    assert_eq!(split_instances, 0, "an instance's records share a message");
     assert!(messages > 2, "{messages}");
 }
 
@@ -583,16 +597,21 @@ fn known_answer_lists_are_trimmed_to_fit() {
     let mut b = Browser::new(6);
     b.browse(&CHAN, 0).unwrap();
     let mut now = 0;
+    let mut asked = 0;
     while now < 4000 {
         r.poll(now);
         while let Some(t) = r.pop_transmit() {
             b.handle(now, &t.packet);
         }
         b.poll(now);
-        while b.pop_transmit().is_some() {}
+        while let Some(t) = b.pop_transmit() {
+            let msg = Message::parse(&t.packet).unwrap();
+            asked += msg.questions().filter(|q| q.qtype != TYPE_PTR).count();
+        }
         now += 10;
     }
     assert_eq!(b.instances(&CHAN).len(), 64);
+    assert_eq!(asked, 0, "the announcements carried every SRV and TXT");
     // The next browse question carries as many known answers as fit, with
     // the TTL they have left.
     let at = b.next_timeout().unwrap();
