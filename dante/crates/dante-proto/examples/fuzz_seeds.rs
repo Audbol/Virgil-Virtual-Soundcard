@@ -39,7 +39,11 @@ fn main() {
     for (name, op, ranges) in [
         ("rx_page", opcode::RX_CHANNELS, &[(17u16, 0u16)][..]),
         ("tx_names", opcode::TX_NAMES, &[(1, 64)][..]),
-        ("several", opcode::TX_CHANNELS, &[(1, 4), (0, 9), (33, 0)][..]),
+        (
+            "several",
+            opcode::TX_CHANNELS,
+            &[(1, 4), (0, 9), (33, 0)][..],
+        ),
     ] {
         let n = arc::encode_range_request(&mut buf, arc::protocol::ARC, 2, op, ranges).unwrap();
         save(root, "arc_header", name, &buf[..n]);
@@ -127,8 +131,8 @@ fn main() {
     .unwrap();
     save(root, "flow_allocate", "allocate", &buf[..n]);
     let (header, _) = Header::parse(&buf[..n]).unwrap();
-    let n = flow::encode_allocate_reply(&mut buf, &header, flow::status::SUCCESS, 1, 7, &[1])
-        .unwrap();
+    let n =
+        flow::encode_allocate_reply(&mut buf, &header, flow::status::SUCCESS, 1, 7, &[1]).unwrap();
     save(root, "flow_allocate", "reply", &buf[..n]);
     let n = flow::encode_status(&mut buf, &header, flow::status::RESOURCE_UNAVAILABLE).unwrap();
     save(root, "flow_allocate", "refused", &buf[..n]);

@@ -22,8 +22,8 @@ fuzz_target!(|data: &[u8]| {
         }
         let h = request.header;
         let mut buf = vec![0u8; 12 + 4 * ranges.len()];
-        let n = arc::encode_range_request(&mut buf, h.protocol, h.sequence, h.opcode, &ranges)
-            .unwrap();
+        let n =
+            arc::encode_range_request(&mut buf, h.protocol, h.sequence, h.opcode, &ranges).unwrap();
         let again = RangeRequest::parse(&buf[..n]).unwrap();
         assert_eq!(again.header, h);
         assert!(again.ranges().eq(ranges.iter().copied()));

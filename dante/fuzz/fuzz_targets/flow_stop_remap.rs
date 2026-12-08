@@ -11,10 +11,18 @@ fuzz_target!(|data: &[u8]| {
     // The parsers accept any revision (the caller answers "unsupported
     // revision"); the encoders always write 0x1102. Compare from offset 2.
     if let Ok(stop) = StopRequest::parse(data) {
-        let n = StopRequest::encode(&mut buf, stop.header.sequence, stop.flow_id, stop.generation)
-            .unwrap();
+        let n = StopRequest::encode(
+            &mut buf,
+            stop.header.sequence,
+            stop.flow_id,
+            stop.generation,
+        )
+        .unwrap();
         let again = StopRequest::parse(&buf[..n]).unwrap();
-        assert_eq!((again.flow_id, again.generation), (stop.flow_id, stop.generation));
+        assert_eq!(
+            (again.flow_id, again.generation),
+            (stop.flow_id, stop.generation)
+        );
         assert_eq!(&buf[2..n], &data[2..]);
     }
     if let Ok(remap) = RemapRequest::parse(data) {

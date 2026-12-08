@@ -41,11 +41,16 @@ source.
 ## Layout
 
 ```
-crates/dante-proto   sans-IO packet formats and state machines (no_std-friendly)
-crates/dante-net     sockets, batching, real-time thread, PTP clock glue
-docs/                protocol facts, interop log
-tools/measure-pi.sh  CPU / latency measurement on a Raspberry Pi 4
+crates/dante-proto     sans-IO packet formats and state machines (no_std-friendly)
+crates/dante-net       sockets, batching, real-time thread, PTP clock glue
+fuzz/                  cargo-fuzz targets, one per parser (nightly)
+docs/                  plan, progress, protocol facts, interop log
+tools/measure-pi.sh    CPU / latency measurement on a Raspberry Pi 4 (or any Linux)
+tools/netns-pair.sh    two network namespaces on a bridge, for the bench
+tools/virgil-peer.sh   released Virgil as the reference peer in a namespace
 ```
+
+Progress per milestone is in [docs/progress.md](docs/progress.md).
 
 ## License
 

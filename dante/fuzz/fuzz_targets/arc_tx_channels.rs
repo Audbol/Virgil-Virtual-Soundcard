@@ -34,12 +34,14 @@ fuzz_target!(|data: &[u8]| {
         page.capacity
     };
     let mut buf = vec![0u8; usize::from(u16::MAX)];
-    let Ok(mut writer) = TxChannelsPageWriter::new(&mut buf, &page.header, capacity, format)
-    else {
+    let Ok(mut writer) = TxChannelsPageWriter::new(&mut buf, &page.header, capacity, format) else {
         return;
     };
     for c in &channels {
-        if writer.push(c.number, c.flags, c.name.unwrap_or("")).is_err() {
+        if writer
+            .push(c.number, c.flags, c.name.unwrap_or(""))
+            .is_err()
+        {
             return; // Shared strings in the input can make the rebuild bigger.
         }
     }

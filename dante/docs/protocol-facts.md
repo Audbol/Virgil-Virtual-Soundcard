@@ -298,8 +298,10 @@ and n slots:
   0.8.5].
 * Endpoint descriptor, 8 bytes, 4-byte aligned in netaudio [na]
   `endpoint_control/mod.rs` (`Writer::endpoint`), `source.rs`: byte 0 = 8 (its
-  length), byte 1 = 2 (the address family, IPv4), then the UDP port (u16) and the
-  IPv4 address. This is where the transmitter sends the media.
+  length), byte 1 = 2, then the UDP port (u16) and the IPv4 address. This is
+  where the transmitter sends the media. netaudio writes and requires 2 in byte 1
+  without naming it; we take it to be the address family (2 = IPv4, as in
+  `AF_INET`). **NEEDS CAPTURE** to confirm.
 * netaudio's responder refuses an endpoint whose port is 0 or whose address is
   unspecified, multicast or broadcast (0x0321) [na] `source.rs`.
 
