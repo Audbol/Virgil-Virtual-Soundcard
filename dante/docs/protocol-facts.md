@@ -13,6 +13,9 @@ These are the facts a clean implementation needs. Each one names its source:
 
 All multi-byte fields are big-endian unless noted.
 
+Sections 3 to 5 were checked against netaudio commit `3e802dca` (2026-12-03). In
+them, `core/` is short for `packages/netaudio-core/src/`.
+
 ## 1. Ports and groups
 
 | What | Value | Source |
@@ -68,14 +71,36 @@ The header is 10 bytes [na] `packages/netaudio-core/src/protocol.rs` (`RESPONSE_
 | 6 | 2 | opcode |
 | 8 | 2 | request: 0; response: result code |
 
-Result codes [na]:
+Framing:
+
+* The declared length must equal the datagram length [na] `core/protocol.rs`
+  (`response_envelope`). netaudio's responder reads only the first `length` bytes
+  of a longer datagram and rejects a shorter one [na]
+  `core/native_audio/endpoint_control/mod.rs` (`Endpoint::answer`).
+* A request has 0 in the result field. Requests without parameters (0x1000,
+  0x1002) are just the 10-byte header [na] `core/commands/device.rs`
+  (`build_common_device_query` with payload `00 00`). netaudio's responder answers
+  them only when the request is exactly 10 bytes [na] `endpoint_control/mod.rs`.
+* A response echoes the request's protocol id, sequence and opcode [na]
+  `endpoint_control/mod.rs` (`Writer::response`).
+* netaudio caps every control response at 1400 bytes, the same budget as flow
+  control [na] `endpoint_control/mod.rs` (`Writer` uses `MAXIMUM_CONTROL_BYTES`).
+
+Result codes [na] `core/protocol.rs`, `core/native_audio/endpoint_control/mod.rs`:
 
 | Value | Meaning |
 |---|---|
 | 0x0001 | success |
-| 0x8112 | more pages follow |
-| 0x0022 | error |
-| 0x0030 | frontend unavailable |
+| 0x8112 | success, more pages follow |
+| 0x8101 | success with a warning: a route named an unknown receiver |
+| 0x0010 | unsupported protocol revision |
+| 0x0022 | request too short (`protocol.rs` calls it "error") |
+| 0x0023 | request too long |
+| 0x0030 | frontend unavailable (netaudio's answer to an opcode it does not know) |
+
+A result with bit 0x8000 set means success with a qualifier [na]
+`core/native_audio/source_control.rs` (`allocation_reply` accepts `result &
+0x8000`); netaudio's responder masks the status part with 0x0FFF.
 
 Requests with protocol 0x2809/0x280C/0x280F must be answered with the same id
 [na] (`common_arc_protocol_opcodes`).
@@ -84,35 +109,149 @@ Requests with protocol 0x2809/0x280C/0x280F must be answered with the same id
 
 | Opcode | Meaning | Source |
 |---|---|---|
-| 0x1000 | channel counts. tx count at body offset 12, rx at 14 | [na] `packages/netaudio-core/src/parser.rs` |
+| 0x1000 | channel counts (layout below) | [na] `core/parser.rs`, `endpoint_control/mod.rs` |
 | 0x1001 | set device name | [na] `protocol.rs` |
 | 0x1002 | device name | [na] `native_audio/endpoint_control/mod.rs` |
 | 0x1102 | property directory | [na] same |
-| 0x2000 | tx channel info (8-byte records: number@0, group@4, name ptr@6) | [na] `parser.rs` |
-| 0x2010 | tx friendly names (6-byte records: number@2, name ptr@4) | [na] `parser.rs` |
+| 0x2000 | tx channels, paged (layout below) | [na] `core/parser.rs`, `core/parser/audio.rs` |
+| 0x2010 | tx friendly names, paged (layout below) | [na] `core/parser.rs` |
 | 0x2200 | transmit (multicast) flow operations. **NEEDS CAPTURE**: 0x2201/0x2202 bodies | [na] `endpoint_control/mod.rs` |
-| 0x3000 | rx channels, paged | [na] `parser.rs` |
+| 0x3000 | rx channels, paged (layout below) | [na] `core/parser.rs` |
 | 0x3010 | subscribe (route) | [na] `endpoint_control/mod.rs`; [cap] Tio |
 | 0x3014 | clear receiver | [na] same |
 
-Paging [na] `parser.rs`:
+### 0x1000 channel counts
 
-* The body starts with a 2-byte header. Pages hold 16 rx or 32 tx channels.
-* Request payload: `00 00 00 01 <start_hi> <start_lo> 00 00`.
-* Strings are referenced by **u16 pointers from the start of the body**, and are
-  NUL-terminated.
-
-The rx record is 20 bytes:
+The response offsets are **from the start of the packet**, not the body [na]
+`core/parser.rs` (`parse_channel_count` reads the whole response). netaudio's
+responder sends 56 bytes [na] `endpoint_control/mod.rs` (`capabilities`).
 
 | Offset | Field |
 |---|---|
-| 0 | channel number |
+| 10 | capability word. Bit 0x1000 = the device uses the newer ("segmented") transmit-flow requests |
+| 12 | tx channel count |
+| 14 | rx channel count |
+| 18 | channel slots per transmit flow |
+| 20 | channel slots per receive flow |
+| 22 | transmit flows (read only when protocol id ≥ 0x2600) |
+| 24 | receive flows (same) |
+| 30 | network interface count (protocol id ≥ 0x2600; netaudio sends 1) |
+
+### 0x1002 device name
+
+The response carries the name at offset 10, NUL-terminated. netaudio's parser
+rejects bytes after the NUL [na] `core/responses/device.rs`
+(`parse_device_name`), and its responder sends exactly `11 + name length` bytes
+[na] `endpoint_control/mod.rs`.
+
+### Range requests (0x2000, 0x2010, 0x3000)
+
+The request body after the 10-byte header [na] `core/commands/mod.rs`
+(`channel_query_payload`, `channel_range_query_payload`),
+`endpoint_control/mod.rs` (`bounded_ranges`):
+
+| Offset | Size | Field |
+|---|---|---|
+| 10 | 1 | capacity: 0 in a request |
+| 11 | 1 | number of ranges, n |
+| 12 | 4 × n | ranges: first channel (u16), last channel (u16) |
+
+* netaudio's clients send one range: `(start, 0)` for 0x2000 and 0x3000, and
+  `(1, tx count)` for 0x2010.
+* A last channel of 0, or one beyond the device's count, means "up to the last
+  channel". A first channel of 0 selects only the last channel [na]
+  `bounded_ranges`.
+* The request length must be exactly `12 + 4 × n` (0x0022 if shorter, 0x0023 if
+  longer) [na] `bounded_ranges`.
+* netaudio's responder requires byte 10 to be 0 in a 0x2010 request [na]
+  `transmit_friendly_names`.
+
+### Pages (responses to 0x2000, 0x2010, 0x3000)
+
+[na] `core/parser.rs`, `core/parser/audio.rs`, `endpoint_control/mod.rs`
+(`channels`):
+
+| Offset | Size | Field |
+|---|---|---|
+| 10 | 1 | capacity: the number of record slots reserved in the table |
+| 11 | 1 | count: the number of records filled in |
+| 12 | capacity × record size | the record table; unused slots are zero |
+| after the table | | "heap": format descriptors and NUL-terminated strings |
+
+* A page holds at most 16 rx records or 32 tx records [na] `parser.rs`
+  (`RX_CHANNELS_PER_PAGE`, `TX_CHANNELS_PER_PAGE`). netaudio's responder makes
+  the capacity `min(channel count, 16 or 32)`.
+* Records are in channel order, starting at the requested first channel [na]
+  `parser.rs` (`expected_channel_number`).
+* The result is 0x8112 when more channels were selected than the page holds, or
+  when the heap ran out of room; otherwise 0x0001 [na] `channels`.
+* **Pointers are byte offsets from the start of the packet**, not from the body
+  [na] `core/bytes.rs` (`string_at_pointer` is applied to the whole response) and
+  `endpoint_control/mod.rs` (`Writer::text` returns the packet offset). A pointer
+  of 0 means "absent". Pointers must not point into the record table [na]
+  `parser.rs` (`minimum_pointer`).
+* netaudio's writer puts strings on 2-byte boundaries and format descriptors on
+  4-byte boundaries [na] `Writer::text`, `format_descriptor`.
+
+tx record, 8 bytes [na] `core/parser/audio.rs` (`ROW_*`):
+
+| Offset | Field |
+|---|---|
+| 0 | channel number (1-based) |
+| 2 | flags |
+| 4 | format descriptor pointer |
+| 6 | channel name pointer |
+
+rx record, 20 bytes [na] `core/parser.rs` (`RX_RECORD_*`), `endpoint_control/mod.rs`:
+
+| Offset | Field |
+|---|---|
+| 0 | channel number (1-based) |
 | 2 | flags (0x0008 can subscribe to self; 0x0400 rename prohibited) |
-| 6 | tx channel name ptr |
-| 8 | tx device name ptr |
-| 10 | rx channel name ptr |
-| 12 | rx status |
+| 4 | format descriptor pointer |
+| 6 | subscribed tx channel name pointer (0 = not subscribed) |
+| 8 | subscribed tx device name pointer (0 = not subscribed) |
+| 10 | rx channel name pointer |
+| 12 | rx status: byte 12 = available interfaces, byte 13 = asserted interfaces |
 | 14 | subscription status |
+| 16 | 4 bytes, written as zero by netaudio |
+
+tx friendly-name record, 6 bytes [na] `core/parser.rs` (`TX_FRIENDLY_RECORD_*`):
+
+| Offset | Field |
+|---|---|
+| 0 | not used by netaudio; written as zero |
+| 2 | channel number |
+| 4 | friendly name pointer |
+
+* netaudio's responder answers 0x2010 with no names: capacity `min(tx count,
+  32)`, count 0, and `capacity × 8` zero bytes [na] `transmit_friendly_names`.
+  Its parser accepts that, and with count > 0 takes the records at a 6-byte
+  stride and the names anywhere after them [na] `parse_tx_friendly_page`.
+  **NEEDS CAPTURE**: a 0x2010 response with names from a real device.
+
+Format descriptor, 4-byte aligned [na] `core/parser/audio.rs` (`availability`),
+`endpoint_control/mod.rs` (`format_descriptor`):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | sample rate |
+| 4 | 1 | encoding capacity, c |
+| 5 | 1 | encoding count (≤ c) |
+| 6 | 2 × c | encodings: bits per sample (16, 24, 32) |
+| 6 + 2c | 8 | extension, present when c > 0: 2 bytes prefix, preferred encoding (u16), a scalar (u16), an encoding bitmap (u16) |
+
+* With c = 0 the descriptor is 8 bytes; otherwise `6 + 2c + 8`.
+* netaudio's responder writes a 16-byte descriptor: rate, c = 1, count = 1,
+  encoding = sample bits, and the preferred encoding = sample bits; the rest is
+  zero. All records of a page point at the same descriptor.
+
+Older form [na] `core/parser.rs` (`parse_tx_info_page`, `parse_tx_friendly_page`):
+some devices answer 0x2000 and 0x2010 with `00 00` at offset 10. Then the records
+follow without a table size. A 0x2000 record with channel number 0 ends the list,
+and the names start 4 bytes after that terminator. In 0x2010 the first name
+pointer marks the end of the records. **NEEDS CAPTURE**: which devices send this
+form.
 
 Subscription status codes and their meanings are in [na] `packages/netaudio-core/src/subscription_status.rs`.
 For example, 0x0101 = dynamic, connected. Use that table verbatim; it is public domain.
@@ -128,6 +267,87 @@ are at most 1400 bytes. The declared length must equal the datagram length
 | 0x0100 | allocate (request a flow from a transmitter) |
 | 0x0101 | stop |
 | 0x0102 | remap / update ([na] `endpoint_control/source.rs`) |
+
+### 0x0100 allocate request
+
+Sent by the receiver to the transmitter. Layout from netaudio's builder and
+responder [na] `core/native_audio/source_control.rs` (`allocate`),
+`core/native_audio/endpoint_control/source.rs` (`allocate`). With i interfaces
+and n slots:
+
+| Offset | Size | Field |
+|---|---|---|
+| 10 | 2 | pointer to the receiver's host name |
+| 12 | 4 | sample rate |
+| 16 | 4 | bits per sample (netaudio's responder reads the low word, offset 18) |
+| 20 | 2 | interface count, i (netaudio uses 1) |
+| 22 | 2 | slot count, n |
+| 24 | 2 × i | pointers to endpoint descriptors, one per interface |
+| 24 + 2i | 2 × n | slots: the tx channel number for each slot of the flow, 0 = empty |
+| 24 + 2i + 2n | 2 | **block pointer**: pointer to the flow-parameter block |
+
+* The fixed part ends at `26 + 2(i + n)`. Every pointer points past it [na]
+  `checked_region`.
+* Flow-parameter block, at least 20 bytes, 2-byte aligned in netaudio [na]
+  `source_control.rs`, `source.rs`: byte 0 = its length in 2-byte words (netaudio
+  writes 10); byte 2 = a word netaudio writes as 2; byte 4 = frames per packet;
+  byte 6 = pointer to the receiver's flow name.
+* netaudio's builder puts the block right after the block pointer, then the host
+  name and the flow name, then the endpoint descriptor on an 8-byte boundary.
+  Pointers, not positions, are what a parser must follow [cap, log: RedNet, Virgil
+  0.8.5].
+* Endpoint descriptor, 8 bytes, 4-byte aligned in netaudio [na]
+  `endpoint_control/mod.rs` (`Writer::endpoint`), `source.rs`: byte 0 = 8 (its
+  length), byte 1 = 2 (the address family, IPv4), then the UDP port (u16) and the
+  IPv4 address. This is where the transmitter sends the media.
+* netaudio's responder refuses an endpoint whose port is 0 or whose address is
+  unspecified, multicast or broadcast (0x0321) [na] `source.rs`.
+
+### Allocate reply
+
+[na] `source.rs` (`allocation_committed`), `source_control.rs` (`allocation_reply`).
+Failures are header-only (10 bytes). On success:
+
+| Offset | Size | Field |
+|---|---|---|
+| 10 | 2 | flow id, chosen by the transmitter (1 ..= its transmit flow count) |
+| 12 | 4 | generation: nonzero, changes when the flow is replaced |
+| 16 | 2 | interface count, k |
+| 18 | 2 × k | one outcome per interface (netaudio writes 1) |
+| 18 + 2k | 2 | pointer to an extension, 0 if none |
+
+netaudio's reply is 24 bytes for one interface. The flow id and generation
+together (bytes 10 to 15) are the handle used by stop and remap.
+
+### 0x0101 stop and 0x0102 remap
+
+[na] `source.rs` (`admit`, `remap_committed`, `stop_committed`),
+`source_control.rs` (`stop`, `stop_reply`):
+
+| Offset | Size | Field |
+|---|---|---|
+| 10 | 2 | flow id |
+| 12 | 4 | generation |
+| 16 | 2 | remap only: slot count n, which must match the flow's |
+| 18 | 2 × n | remap only: the new tx channel for each slot |
+
+* A stop request is exactly 16 bytes; its reply is header-only.
+* A remap request is exactly `18 + 2n` bytes. Its reply is 22 bytes: flow id at
+  10, generation at 12.
+
+Flow-control result codes [na] `source.rs`:
+
+| Value | Meaning |
+|---|---|
+| 0x0001 | success |
+| 0x0100 | unsupported revision |
+| 0x0102 | unknown flow |
+| 0x0103 | stale generation |
+| 0x0301 | no slot names a channel |
+| 0x0312 | slot count does not match the flow |
+| 0x0321 | invalid destination |
+| 0x03F0 | resource unavailable (no free flow, wrong rate or bits, too many slots, frames per packet out of range) |
+| 0x8301 | success with a warning: a slot named an unknown channel (that slot becomes empty) |
 
 From the field:
 
@@ -146,8 +366,15 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 |---|---|---|
 | 0 | 1 | discriminator = 2 |
 | 1 | 4 | seconds (PTP time) |
-| 5 | 4 | sub-second, in samples or subsample units. **NEEDS CAPTURE** to pin the unit at 44.1/96 kHz |
+| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`). **NEEDS CAPTURE** to confirm at 44.1/96 kHz |
 | 9 | ... | interleaved PCM, big-endian, 16/24/32-bit, frames × channels |
+
+* The packet is 9 bytes of header plus whole frames; a frame is one sample per
+  slot of the flow. netaudio rejects an empty payload, a partial frame and
+  datagrams over 65,507 bytes [na] `native_audio/mod.rs` (`Packet::decode`).
+* 24-bit samples are the low three bytes of the big-endian two's-complement
+  value; the receiver sign-extends from bit 23 [na] `native_audio/mod.rs`
+  (`encode`, `Packet::samples`).
 
 * **Reverse keepalive**: the receiver sends `KEEPALIVE\0` (10 bytes) back to the
   sender. An empty datagram is also accepted [na] `native_audio/mod.rs`.
