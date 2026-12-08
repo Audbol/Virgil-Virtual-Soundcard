@@ -65,8 +65,10 @@ snap() { # $1 = tag
   cat /proc/net/snmp > "$OUT/snmp.$1"
   cat "/proc/$PID/stat" > "$OUT/pstat.$1"
   cat "/proc/$PID/status" > "$OUT/pstatus.$1"
+  # Thread names may hold spaces: write them with '_', and read utime and
+  # stime after the ")" that ends the name in the stat line.
   for t in /proc/$PID/task/*; do
-    echo "$(basename "$t") $(cat "$t/comm") $(awk '{print $14, $15}' "$t/stat") $(grep -E '^(voluntary|nonvoluntary)_ctxt' "$t/status" | awk '{print $2}' | tr '\n' ' ')"
+    echo "$(basename "$t") $(tr ' ' '_' <"$t/comm") $(sed 's/.*) //' "$t/stat" | awk '{print $12, $13}') $(grep -E '^(voluntary|nonvoluntary)_ctxt' "$t/status" | awk '{print $2}' | tr '\n' ' ')"
   done > "$OUT/threads.$1"
   if [ -n "$IFACE" ]; then
     ip -s link show "$IFACE" > "$OUT/link.$1"
@@ -124,7 +126,8 @@ def threads(tag):
     for l in rd("threads." + tag).splitlines():
         p = l.split()
         if len(p) >= 6:
-            r[p[0]] = (p[1], int(p[2]) + int(p[3]), int(p[4]) + int(p[5]))
+            n = [int(x) for x in p[-4:]]
+            r[p[0]] = ("_".join(p[1:-4]), n[0] + n[1], n[2] + n[3])
     return r
 a, b = threads("start"), threads("end")
 for tid in b:
