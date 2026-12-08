@@ -23,6 +23,10 @@ keep a clean record anyway, so that nobody has to take our word for it.
    off limits**: the bridge is Rust code built around Inferno's API.
 5. Public standards: IEEE 1588 (PTP), RFC 6762/6763 (mDNS/DNS-SD), and
    AES67 where it applies.
+6. **Packet captures of released Virgil** running as a black box on the netns
+   bench (`tools/virgil-peer.sh`: the Linux release asset, never its source).
+   Store them under `captures/virgil-<version>/`. Allowed by Audbol on
+   2026-12-08.
 
 ## Forbidden sources
 
@@ -59,5 +63,6 @@ One line per file: path, author, sources used.
 | arc.rs subscribe (0x3010) and its tests, fuzz/fuzz_targets/arc_subscribe.rs | M0/M1 session | layout from `docs/protocol-facts.md` (netaudio `build_add_subscriptions`, `endpoint_control::route`); no code copied |
 | crates/dante-net/examples/route.rs, tools/baseline.sh | M0/M1 session | none (dante-proto, the bench scripts) |
 | tools/measure-pi.sh (IFACE, schedstat, thread names, best-effort system description) | M0/M1 session | none (Linux /proc) |
-| arc.rs: rx pages wider than 16 records accepted | M0/M1 session | an interop failure against released Virgil 0.8.7 on the bench; no layout fact taken from it (see docs/progress.md) |
+| arc.rs: rx pages wider than 16 records accepted | M0/M1 session | an interop failure against released Virgil 0.8.7 on the bench, later written up as [vcap] facts |
+| captures/virgil-0.8.7/*.pcap | M0/M1 session | tcpdump on the bench bridge (source 6) |
 | docs/progress.md | M0/M1 session | none |

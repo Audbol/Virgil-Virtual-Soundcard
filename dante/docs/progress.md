@@ -168,12 +168,15 @@ Notes:
 ### Found on the bench
 
 - **Virgil's wider rx pages.** For 32 or more receive channels, Virgil answers
-  0x3000 with a page of capacity 32 that holds 7 records and says "more pages"
-  (0x8112), 804 bytes. netaudio's parser allows at most 16 per rx page, and so
-  did ours, so the baseline stopped at 32 channels. Our parser now accepts any
-  capacity whose table fits in the packet; the writer keeps 16. This was seen
-  in a capture of released Virgil, which PROVENANCE.md does not list as a
-  source, so it is not written into `protocol-facts.md` as a fact.
+  0x3000 with pages of capacity 32 that hold 7 records each. netaudio's parser
+  allows at most 16 per rx page, and so did ours, so the baseline stopped at 32
+  channels. Our parser now accepts any capacity whose table fits in the packet;
+  the writer keeps 16. Audbol then allowed captures of released Virgil as a
+  source (PROVENANCE.md, source 6), so the layout is now in
+  `protocol-facts.md`, tagged [vcap], with the captures in
+  `captures/virgil-0.8.7/` (ARC and flow control at 8 and 64 channels).
+- **For M4:** Virgil answers a flow allocate (0x0100) with 16 bytes, where
+  netaudio's reply is 24. Noted in `protocol-facts.md`.
 
 ## How to run the checks
 

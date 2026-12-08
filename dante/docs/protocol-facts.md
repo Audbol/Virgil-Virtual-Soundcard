@@ -8,6 +8,7 @@ These are the facts a clean implementation needs. Each one names its source:
 | **[cap]** | a packet capture from a real device. |
 | **[log]** | a Virgil log or diagnostic report from a real setup. |
 | **[std]** | a public standard. |
+| **[vcap]** | a packet capture of released Virgil on the netns bench (PROVENANCE.md source 6). The file is in `captures/`. |
 
 **NEEDS CAPTURE** marks a fact we still have to confirm on the wire.
 
@@ -183,6 +184,13 @@ The request body after the 10-byte header [na] `core/commands/mod.rs`
   the capacity `min(channel count, 16 or 32)`. virgil-dante writes pages with
   these limits but parses an rx page of any capacity whose table fits in the
   packet (an implementation choice: a device may reserve more slots).
+* Released Virgil 0.8.7 makes the rx capacity `min(rx channel count, 32)` and
+  fills at most 7 records a page; every page is 812 bytes or less. With 64 rx
+  channels it answers 10 pages (first channels 1, 8, 15, ... 64): nine of
+  capacity 32 with 7 records and 0x8112, then one with 1 record and 0x0001.
+  With 8 rx channels: one page, capacity 8, 8 records, 0x0001 [vcap]
+  `captures/virgil-0.8.7/virgil-0.8.7-control-{8,64}ch.pcap`. So an rx page
+  may hold fewer records than its capacity, and more than 16 slots.
 * Records are in channel order, starting at the requested first channel [na]
   `parser.rs` (`expected_channel_number`).
 * The result is 0x8112 when more channels were selected than the page holds, or
@@ -288,6 +296,9 @@ and its responder [na] `core/native_audio/endpoint_control/mod.rs` (`route`,
   the rx record and the subscription status [na] `apply_routes`.
 * Devices with protocol 0x2809, 0x280C or 0x280F get a paged form instead [na]
   `build_subscription_page_2729`, `spec/subscription_plan.rs`. Not used yet.
+* Released Virgil 0.8.7 accepts requests with c = 2 and n = 2 (protocol
+  0x27FF) and answers each with the 10-byte header and result 0x0001 [vcap]
+  `virgil-0.8.7-control-64ch.pcap`.
 
 Subscription status codes and their meanings are in [na] `packages/netaudio-core/src/subscription_status.rs`.
 For example, 0x0101 = dynamic, connected. Use that table verbatim; it is public domain.
