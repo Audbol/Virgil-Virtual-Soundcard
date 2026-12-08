@@ -62,6 +62,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "arc_subscribe"
+path = "fuzz_targets/arc_subscribe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "flow_allocate"
 path = "fuzz_targets/flow_allocate.rs"
 test = false

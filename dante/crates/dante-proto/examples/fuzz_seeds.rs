@@ -115,6 +115,20 @@ fn main() {
     ];
     save(root, "arc_tx_names", "older_form", older);
 
+    // 0x3010 requests: a route and a clear.
+    let routes = [
+        arc::Route {
+            rx_channel: 1,
+            source: Some(("01", "virgil-a")),
+        },
+        arc::Route {
+            rx_channel: 2,
+            source: None,
+        },
+    ];
+    let n = arc::encode_subscribe(&mut buf, arc::protocol::ARC, 1, &routes).unwrap();
+    save(root, "arc_subscribe", "two_routes", &buf[..n]);
+
     // Flow control.
     let endpoints = [Endpoint::ipv4([10, 77, 0, 2], 14_000)];
     let n = Allocate {
