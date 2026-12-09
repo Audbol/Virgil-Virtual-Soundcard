@@ -108,6 +108,22 @@ whatever the packet size. Bench, as above:
 | What Virgil received (ALSA, 10 s) | every sample right | every sample right |
 | Our late / gaps (45 s) | 0 / 0 | 0 / 0 |
 
+### The clock answer (Dante Controller's Clock Status)
+
+Dante Controller showed our Sync red because we did not answer the clock
+query 0x0021. The device now answers it 100 ms later with a 0x0020 clock
+message, in released Virgil's form (144 bytes, record version 0x072A), with
+the fields an AVIO following the same leader sends: clock and servo state
+3 and 3 (disciplined, synchronized) and stratum 159 once locked (2 and 2,
+stratum 255, while locking; 2 and 6 without a leader, as netaudio's
+endpoint), the frequency offset in ppb, our uuid, and the leader's and its
+grandmaster's uuids, 6 bytes each (`docs/protocol-facts.md` section 7).
+The heartbeat's 0x8001 record carries the same frequency offset (it was
+always 0). Bench, released Virgil 0.8.7 leading, a script in `vd-b` asking
+once a second: 2 and 2 for the first 2 s, then 3 and 3, stratum 159,
+master and grandmaster Virgil's uuid, -1850 to +434 ppb (both on one
+host).
+
 ### Fuzzing
 
 `fuzz/fuzz_targets/ptp.rs`: the parser, and a follower fed any messages at
@@ -122,10 +138,8 @@ any times: 5,149,986 runs in 301 s on Windows, no crash.
   make some received packets late. Released Virgil on a Pi shows 10.4 ms
   against 2 ms there, all red. Sending once a packet's first frame is due
   (about 0.5 ms sooner) would move our values down; not done.
-- **Clock status for Dante Controller**: the 0x0021 clock query is still
-  unanswered and the heartbeat says nothing of PTP, so Clock Status stays
-  red. Needs the 0x0020 record layout (the AVIOs' and Virgil's answers are
-  in `captures/owner-shop/elite1-2026-12-09-run2.pcapng`).
+- **Clock status at the shop**: whether Dante Controller's Clock Status
+  shows our Sync green with the clock answer (kit 9).
 - Kernel receive timestamps (`SO_TIMESTAMPNS` on Linux, `SIO_TIMESTAMPING`
   on Windows), a PTP leader of our own, and `vg_dante_set_clock_master`.
 
