@@ -1,0 +1,717 @@
+//! The audio thread: one thread, one wake-up per tick on the media clock.
+//! Each tick it sends every transmit flow's due packets, one batch per
+//! flow, and drains every receive flow's socket, moving samples between
+//! the network and two rings shared with the caller. Each flow has a
+//! socket of its own both ways: receivers tell flows apart by their source
+//! port (`docs/protocol-facts.md` section 5).
+//!
+//! The rings are indexed by media frame (`frame & (frames - 1)`), as in
+//! `include/virgil_dante.h`: frame `f` of the transmit ring goes out at
+//! media time `f + send delay`; a packet stamped `f` is written to frame `f`
+//! of the receive ring, unless it arrives after the receive latency.
+//!
+//! The thread allocates nothing and takes no locks in a tick: flows change
+//! by handing it a new [`Plan`] through a channel, and the old one goes
+//! back to the control thread to be freed. Keepalives are the control thread's job, so
+//! they keep going whatever happens here.
+
+use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, Sender};
+use std::sync::Arc;
+use std::thread::JoinHandle;
+
+use dante_proto::media::{self, Encoding, MediaHeader};
+
+use crate::sys::{self, Inbox, Outbox, DATAGRAM};
+
+const NS: i64 = 1_000_000_000;
+
+/// Interleaved 32-bit samples indexed by media frame, shared between the
+/// audio thread and the caller without locks.
+pub struct Ring {
+    channels: usize,
+    mask: u64,
+    samples: Box<[AtomicI32]>,
+}
+
+impl Ring {
+    /// A silent ring of `frames` (rounded up to a power of two) frames.
+    pub fn new(channels: usize, frames: usize) -> Self {
+        let frames = frames.max(1).next_power_of_two();
+        Ring {
+            channels,
+            mask: frames as u64 - 1,
+            samples: (0..channels * frames).map(|_| AtomicI32::new(0)).collect(),
+        }
+    }
+
+    /// Channels per frame.
+    pub fn channels(&self) -> usize {
+        self.channels
+    }
+
+    /// Frames in the ring.
+    pub fn frames(&self) -> u64 {
+        self.mask + 1
+    }
+
+    fn at(&self, frame: u64, channel: usize) -> &AtomicI32 {
+        &self.samples[(frame & self.mask) as usize * self.channels + channel]
+    }
+
+    /// The sample of `channel` (0-based) at media frame `frame`.
+    pub fn get(&self, frame: u64, channel: usize) -> i32 {
+        self.at(frame, channel).load(Ordering::Relaxed)
+    }
+
+    /// Sets the sample of `channel` (0-based) at media frame `frame`.
+    pub fn set(&self, frame: u64, channel: usize, sample: i32) {
+        self.at(frame, channel).store(sample, Ordering::Relaxed);
+    }
+
+    fn clear(&self, from: u64, to: u64) {
+        for frame in from..to {
+            for channel in 0..self.channels {
+                self.set(frame, channel, 0);
+            }
+        }
+    }
+}
+
+/// A flow this device sends.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TxFlow {
+    /// The flow's id and generation: a new pair is a new flow.
+    pub key: (u16, u32),
+    /// Index of the socket it is sent from, in the transmit pool.
+    pub socket: usize,
+    /// Where the packets go.
+    pub destination: SocketAddrV4,
+    /// The transmit channel (1-based) in each slot; 0 is silence.
+    pub slots: Vec<u16>,
+    /// Frames per packet.
+    pub frames_per_packet: u16,
+}
+
+/// A flow this device receives, on one of the receive sockets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RxFlow {
+    /// Index of its socket in the pool.
+    pub socket: usize,
+    /// The transmitter; packets from elsewhere are ignored.
+    pub source: Ipv4Addr,
+    /// The receive channel (1-based) for each slot; 0 drops the slot.
+    pub channels: Vec<u16>,
+    /// Frames per packet asked for; packets of another size are someone
+    /// else's (a stale flow still arriving on this port) and are dropped.
+    pub frames_per_packet: u16,
+}
+
+/// What the audio thread sends and receives.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// Flows sent.
+    pub tx: Vec<TxFlow>,
+    /// Flows received.
+    pub rx: Vec<RxFlow>,
+    /// What receivers of our flows allow, ns; a wake-up later than this
+    /// drops the audio it was late for.
+    pub tx_latency_ns: i64,
+    /// Our receive latency, ns: later packets are dropped.
+    pub rx_latency_ns: i64,
+}
+
+/// How the audio thread runs.
+#[derive(Clone)]
+pub struct Config {
+    /// Sample rate, Hz.
+    pub sample_rate: u32,
+    /// Sample width on the wire.
+    pub encoding: Encoding,
+    /// Media time, ns (the PTP clock; [`sys::tai_ns`] on the bench).
+    pub clock: fn() -> i64,
+    /// Wake-up period, ns.
+    pub tick_ns: i64,
+    /// Frame `f` is sent at media time `f` + this (may be negative).
+    pub send_delay_ns: i64,
+    /// Samples to send.
+    pub tx: Arc<Ring>,
+    /// Samples received.
+    pub rx: Arc<Ring>,
+    /// `SCHED_FIFO` priority to ask for, if any.
+    pub realtime: Option<i32>,
+}
+
+/// Counters, as `VgDanteRxStats` and `VgDanteTxStats` have them, updated
+/// once per tick.
+#[derive(Default)]
+pub struct Stats {
+    /// Media packets received and used.
+    pub rx_packets: AtomicU64,
+    /// Packets that came after the receive latency.
+    pub late_packets: AtomicU64,
+    /// Holes in a stream.
+    pub gaps: AtomicU64,
+    /// Frames that never came, per channel.
+    pub missing_samples: AtomicU64,
+    /// Oldest packet on arrival, frames (since [`Stats::take_max_age`]).
+    pub max_age_samples: AtomicU64,
+    /// Short, malformed or stray datagrams on the receive sockets.
+    pub recv_errors: AtomicU64,
+    /// Media packets sent.
+    pub tx_packets: AtomicU64,
+    /// Wake-ups later than the transmit latency.
+    pub late_wakeups: AtomicU64,
+    /// Frames skipped by those.
+    pub dropped_samples: AtomicU64,
+    /// Media clock jumps a running flow saw.
+    pub clock_jumps: AtomicU64,
+    /// Packets that could not be sent.
+    pub send_errors: AtomicU64,
+    /// Worst wake-up lag, frames (since [`Stats::take_max_wakeup_lag`]).
+    pub max_wakeup_lag_samples: AtomicU64,
+    /// Wake-ups later than 0.5, 1, 2 and 4 ms.
+    pub lag_over: [AtomicU64; 4],
+    /// Wake-ups with a transmit flow running.
+    pub running_wakeups: AtomicU64,
+    /// Wake-ups.
+    pub wakeups: AtomicU64,
+}
+
+impl Stats {
+    /// The worst packet age since the last call, frames.
+    pub fn take_max_age(&self) -> u64 {
+        self.max_age_samples.swap(0, Ordering::Relaxed)
+    }
+
+    /// The worst wake-up lag since the last call, frames.
+    pub fn take_max_wakeup_lag(&self) -> u64 {
+        self.max_wakeup_lag_samples.swap(0, Ordering::Relaxed)
+    }
+
+    /// A counter's value.
+    pub fn get(counter: &AtomicU64) -> u64 {
+        counter.load(Ordering::Relaxed)
+    }
+}
+
+/// Packs a source for [`Shared::sources`]: address and port, 0 = none.
+pub fn pack(address: SocketAddrV4) -> u64 {
+    u64::from(u32::from(*address.ip())) << 16 | u64::from(address.port())
+}
+
+/// Unpacks [`pack`].
+pub fn unpack(packed: u64) -> Option<SocketAddrV4> {
+    (packed != 0).then(|| {
+        SocketAddrV4::new(
+            Ipv4Addr::from((packed >> 16) as u32),
+            (packed & 0xFFFF) as u16,
+        )
+    })
+}
+
+/// What the audio thread shares with the control thread.
+pub struct Shared {
+    /// Counters.
+    pub stats: Stats,
+    /// For each receive socket, where its media last came from (see
+    /// [`pack`]), so the control thread can send keepalives there.
+    pub sources: Box<[AtomicU64]>,
+    stop: AtomicBool,
+}
+
+/// The running audio thread.
+pub struct Audio {
+    shared: Arc<Shared>,
+    plans: Sender<Box<Plan>>,
+    retired: Receiver<Box<Plan>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+impl Audio {
+    /// Starts the thread. It sends from `tx_sockets` and receives on
+    /// `rx_sockets` (one per flow each); both stay usable elsewhere through
+    /// clones, for keepalives.
+    pub fn start(
+        config: Config,
+        tx_sockets: Vec<UdpSocket>,
+        rx_sockets: Vec<UdpSocket>,
+    ) -> std::io::Result<Self> {
+        for socket in &rx_sockets {
+            socket.set_nonblocking(true)?;
+        }
+        let shared = Arc::new(Shared {
+            stats: Stats::default(),
+            sources: rx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
+            stop: AtomicBool::new(false),
+        });
+        let (plans, plan_rx) = std::sync::mpsc::channel();
+        let (retire, retired) = std::sync::mpsc::channel();
+        let state = State::new(
+            config,
+            shared.clone(),
+            tx_sockets,
+            rx_sockets,
+            plan_rx,
+            retire,
+        );
+        let thread = std::thread::Builder::new()
+            .name("dante-audio".into())
+            .spawn(move || state.run())?;
+        Ok(Audio {
+            shared,
+            plans,
+            retired,
+            thread: Some(thread),
+        })
+    }
+
+    /// Counters and sources.
+    pub fn shared(&self) -> &Shared {
+        &self.shared
+    }
+
+    /// Hands the thread a new set of flows; frees plans it gave back.
+    pub fn set_plan(&self, plan: Plan) {
+        while self.retired.try_recv().is_ok() {}
+        let _ = self.plans.send(Box::new(plan));
+    }
+
+    /// Whether the thread is still running.
+    pub fn is_running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    /// Stops the thread.
+    pub fn stop(&mut self) {
+        self.shared.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for Audio {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+/// Where a sending flow is.
+#[derive(Clone, Copy, Default)]
+struct TxState {
+    key: (u16, u32),
+    next: Option<u64>,
+}
+
+/// Where a receiving flow is.
+#[derive(Clone, Copy, Default)]
+struct RxState {
+    expected: Option<u64>,
+}
+
+/// Most flows each way the thread keeps state for.
+const MAX_FLOWS: usize = 64;
+/// Most packets one flow sends in one tick.
+const MAX_BURST: usize = 16;
+
+struct State {
+    config: Config,
+    shared: Arc<Shared>,
+    tx_sockets: Vec<UdpSocket>,
+    /// Where each transmit socket is connected, if it is.
+    tx_peers: Vec<Option<SocketAddrV4>>,
+    rx_sockets: Vec<UdpSocket>,
+    plans: Receiver<Box<Plan>>,
+    retire: Sender<Box<Plan>>,
+    plan: Box<Plan>,
+    tx_state: Vec<TxState>,
+    rx_state: Vec<RxState>,
+    outbox: Outbox,
+    inbox: Inbox,
+    scratch: Vec<i32>,
+    cleared: u64,
+    local: Local,
+}
+
+/// Counters kept on the thread and published once per tick.
+#[derive(Default)]
+struct Local {
+    rx_packets: u64,
+    late_packets: u64,
+    gaps: u64,
+    missing: u64,
+    max_age: u64,
+    recv_errors: u64,
+    tx_packets: u64,
+    late_wakeups: u64,
+    dropped: u64,
+    clock_jumps: u64,
+    send_errors: u64,
+    max_lag: u64,
+    lag_over: [u64; 4],
+    running: u64,
+    wakeups: u64,
+}
+
+/// Media time `ns` in frames at `rate`.
+pub fn frame_of(ns: i64, rate: u32) -> u64 {
+    let ns = ns.max(0) as u64;
+    let rate = u64::from(rate);
+    ns / NS as u64 * rate + ns % NS as u64 * rate / NS as u64
+}
+
+impl State {
+    fn new(
+        config: Config,
+        shared: Arc<Shared>,
+        tx_sockets: Vec<UdpSocket>,
+        rx_sockets: Vec<UdpSocket>,
+        plans: Receiver<Box<Plan>>,
+        retire: Sender<Box<Plan>>,
+    ) -> Self {
+        let channels = config.tx.channels().max(config.rx.channels()).max(1);
+        State {
+            config,
+            shared,
+            tx_peers: vec![None; tx_sockets.len()],
+            tx_sockets,
+            rx_sockets,
+            plans,
+            retire,
+            plan: Box::default(),
+            tx_state: Vec::with_capacity(MAX_FLOWS),
+            rx_state: Vec::with_capacity(MAX_FLOWS),
+            outbox: Outbox::new(MAX_BURST),
+            inbox: Inbox::new(64),
+            scratch: vec![0; DATAGRAM.max(channels * 64)],
+            cleared: 0,
+            local: Local::default(),
+        }
+    }
+
+    fn run(mut self) {
+        if let Some(priority) = self.config.realtime {
+            let _ = sys::make_realtime(priority);
+        }
+        let tick = self.config.tick_ns.max(100_000);
+        let mut deadline = (self.config.clock)() / tick * tick + tick;
+        while !self.shared.stop.load(Ordering::Relaxed) {
+            // Sleep on the monotonic clock until the media clock reaches
+            // the deadline.
+            let (media, mono) = ((self.config.clock)(), sys::mono_ns());
+            sys::sleep_until_mono(mono + (deadline - media));
+            let now = (self.config.clock)();
+            self.note_wakeup(now - deadline);
+            self.take_plan();
+            self.receive(now);
+            self.send(now);
+            self.publish();
+            deadline += tick;
+            if now - deadline > NS || deadline - now > NS {
+                // The clock jumped: start again from now.
+                deadline = now / tick * tick + tick;
+            } else if deadline <= now {
+                // Woke more than a tick late: skip the missed ticks.
+                deadline = now / tick * tick + tick;
+            }
+        }
+    }
+
+    fn note_wakeup(&mut self, lag_ns: i64) {
+        let l = &mut self.local;
+        l.wakeups += 1;
+        let lag = frame_of(lag_ns, self.config.sample_rate);
+        l.max_lag = l.max_lag.max(lag);
+        for (i, limit) in [500_000, 1_000_000, 2_000_000, 4_000_000]
+            .iter()
+            .enumerate()
+        {
+            if lag_ns > *limit {
+                l.lag_over[i] += 1;
+            }
+        }
+        if !self.plan.tx.is_empty() {
+            l.running += 1;
+        }
+    }
+
+    /// Takes the newest plan, keeping the state of flows it still has.
+    fn take_plan(&mut self) {
+        let mut newest = None;
+        while let Ok(plan) = self.plans.try_recv() {
+            if let Some(old) = newest.replace(plan) {
+                let _ = self.retire.send(old);
+            }
+        }
+        let Some(plan) = newest else {
+            return;
+        };
+        let mut tx = [TxState::default(); MAX_FLOWS];
+        for (i, flow) in plan.tx.iter().take(MAX_FLOWS).enumerate() {
+            tx[i] = self
+                .tx_state
+                .iter()
+                .find(|s| s.key == flow.key)
+                .copied()
+                .unwrap_or(TxState {
+                    key: flow.key,
+                    next: None,
+                });
+        }
+        self.tx_state.clear();
+        self.tx_state
+            .extend_from_slice(&tx[..plan.tx.len().min(MAX_FLOWS)]);
+        let mut rx = [RxState::default(); MAX_FLOWS];
+        for (i, flow) in plan.rx.iter().take(MAX_FLOWS).enumerate() {
+            let kept = self
+                .plan
+                .rx
+                .iter()
+                .zip(&self.rx_state)
+                .find(|(old, _)| *old == flow)
+                .map(|(_, s)| *s);
+            rx[i] = kept.unwrap_or_default();
+            if kept.is_none() {
+                if let Some(source) = self.shared.sources.get(flow.socket) {
+                    source.store(0, Ordering::Relaxed);
+                }
+            }
+        }
+        self.rx_state.clear();
+        self.rx_state
+            .extend_from_slice(&rx[..plan.rx.len().min(MAX_FLOWS)]);
+        let old = std::mem::replace(&mut self.plan, plan);
+        let _ = self.retire.send(old);
+        self.connect();
+    }
+
+    /// Connects each transmit flow's socket to the flow's destination, on
+    /// Linux, where a connected socket saves a route lookup per datagram
+    /// (64 channels one way on the WSL bench: sender 8.0–8.1 % CPU
+    /// unconnected, 7.7 % connected). Keepalives still arrive: they come
+    /// from the destination.
+    fn connect(&mut self) {
+        if !cfg!(target_os = "linux") {
+            return;
+        }
+        for flow in self.plan.tx.iter().take(MAX_FLOWS) {
+            let (Some(socket), Some(peer)) = (
+                self.tx_sockets.get(flow.socket),
+                self.tx_peers.get_mut(flow.socket),
+            ) else {
+                continue;
+            };
+            if *peer != Some(flow.destination) {
+                *peer = socket
+                    .connect(flow.destination)
+                    .ok()
+                    .map(|()| flow.destination);
+            }
+        }
+    }
+
+    fn receive(&mut self, now: i64) {
+        let rate = self.config.sample_rate;
+        let now_frame = frame_of(now, rate);
+        let latency = frame_of(self.plan.rx_latency_ns, rate);
+        let ring = self.config.rx.clone();
+        // Silence the frames half a ring ahead, so a frame no packet
+        // filled plays as silence rather than old audio.
+        let ahead = now_frame + ring.frames() / 2;
+        if self.cleared == 0 || ahead < self.cleared || ahead - self.cleared > ring.frames() {
+            self.cleared = ahead;
+        }
+        ring.clear(self.cleared, ahead);
+        self.cleared = ahead;
+
+        let bytes = self.config.encoding.bytes();
+        for f in 0..self.plan.rx.len().min(MAX_FLOWS) {
+            let flow = &self.plan.rx[f];
+            let Some(socket) = self.rx_sockets.get(flow.socket) else {
+                continue;
+            };
+            loop {
+                let n = self.inbox.receive(socket);
+                for i in 0..n {
+                    let (datagram, from) = self.inbox.get(i);
+                    if *from.ip() != flow.source {
+                        self.local.recv_errors += 1;
+                        continue;
+                    }
+                    let Ok((header, payload)) = media::parse(datagram) else {
+                        self.local.recv_errors += 1;
+                        continue;
+                    };
+                    let slots = flow.channels.len();
+                    let (Ok(frames), Some(first)) = (
+                        media::frames(payload, self.config.encoding, slots),
+                        header.frame(rate),
+                    ) else {
+                        self.local.recv_errors += 1;
+                        continue;
+                    };
+                    if frames != usize::from(flow.frames_per_packet) {
+                        self.local.recv_errors += 1;
+                        continue;
+                    }
+                    let packed = pack(from);
+                    if let Some(source) = self.shared.sources.get(flow.socket) {
+                        if source.load(Ordering::Relaxed) != packed {
+                            source.store(packed, Ordering::Relaxed);
+                        }
+                    }
+                    let state = &mut self.rx_state[f];
+                    let age = now_frame.saturating_sub(first);
+                    self.local.max_age = self.local.max_age.max(age);
+                    if age > latency {
+                        self.local.late_packets += 1;
+                        continue;
+                    }
+                    match state.expected {
+                        Some(expected) if first > expected => {
+                            self.local.gaps += 1;
+                            self.local.missing += first - expected;
+                        }
+                        _ => {}
+                    }
+                    let end = first + frames as u64;
+                    state.expected = Some(state.expected.map_or(end, |e| e.max(end)));
+                    let samples = frames * slots;
+                    let Some(scratch) = self.scratch.get_mut(..samples) else {
+                        self.local.recv_errors += 1;
+                        continue;
+                    };
+                    media::decode_samples(
+                        self.config.encoding,
+                        &payload[..samples * bytes],
+                        scratch,
+                    );
+                    for (k, frame) in scratch.chunks_exact(slots).enumerate() {
+                        for (s, &channel) in flow.channels.iter().enumerate() {
+                            if channel != 0 && usize::from(channel) <= ring.channels() {
+                                ring.set(first + k as u64, usize::from(channel) - 1, frame[s]);
+                            }
+                        }
+                    }
+                    self.local.rx_packets += 1;
+                }
+                if n < 64 {
+                    break;
+                }
+            }
+        }
+    }
+
+    fn send(&mut self, now: i64) {
+        let rate = self.config.sample_rate;
+        // Every frame up to `due` may go out.
+        let due = frame_of(now - self.config.send_delay_ns, rate);
+        let max_lag = frame_of(self.plan.tx_latency_ns, rate).max(1);
+        let ring = self.config.tx.clone();
+        let encoding = self.config.encoding;
+        for f in 0..self.plan.tx.len().min(MAX_FLOWS) {
+            let flow = &self.plan.tx[f];
+            let fpp = u64::from(flow.frames_per_packet.max(1));
+            let state = &mut self.tx_state[f];
+            let next = match state.next {
+                Some(next) if next > due + rate as u64 || due > next + rate as u64 => {
+                    self.local.clock_jumps += 1;
+                    due / fpp * fpp
+                }
+                Some(next) if due > next + max_lag => {
+                    // Woke too late for these frames to be of use.
+                    self.local.late_wakeups += 1;
+                    let skip = (due - next) / fpp * fpp;
+                    self.local.dropped += skip;
+                    next + skip
+                }
+                Some(next) => next,
+                None => due / fpp * fpp,
+            };
+            let mut next = next;
+            let slots = flow.slots.len();
+            let samples = fpp as usize * slots;
+            let Some(socket) = self.tx_sockets.get(flow.socket) else {
+                continue;
+            };
+            if slots == 0
+                || samples > self.scratch.len()
+                || media::HEADER_LEN + samples * encoding.bytes() > DATAGRAM
+            {
+                continue;
+            }
+            let mut burst = 0;
+            while next + fpp <= due && burst < MAX_BURST {
+                let Some(buf) = self.outbox.slot() else {
+                    break;
+                };
+                let Some(header) = MediaHeader::from_frame(next, rate) else {
+                    break;
+                };
+                let Ok(at) = header.write(buf) else {
+                    break;
+                };
+                let scratch = &mut self.scratch[..samples];
+                for (k, frame) in scratch.chunks_exact_mut(slots).enumerate() {
+                    for (s, &channel) in flow.slots.iter().enumerate() {
+                        frame[s] = if channel != 0 && usize::from(channel) <= ring.channels() {
+                            ring.get(next + k as u64, usize::from(channel) - 1)
+                        } else {
+                            0
+                        };
+                    }
+                }
+                let n = media::encode_samples(encoding, scratch, &mut buf[at..]);
+                self.outbox
+                    .push(at + n * encoding.bytes(), flow.destination);
+                next += fpp;
+                burst += 1;
+            }
+            self.tx_state[f].next = Some(next);
+            let queued = self.outbox.len() as u64;
+            let sent = if self.tx_peers.get(flow.socket) == Some(&Some(flow.destination)) {
+                self.outbox.send_connected(socket)
+            } else {
+                self.outbox.send(socket)
+            } as u64;
+            self.local.tx_packets += sent;
+            self.local.send_errors += queued - sent;
+        }
+    }
+
+    fn publish(&mut self) {
+        let s = &self.shared.stats;
+        let l = &mut self.local;
+        let add = |counter: &AtomicU64, value: &mut u64| {
+            if *value != 0 {
+                counter.fetch_add(*value, Ordering::Relaxed);
+                *value = 0;
+            }
+        };
+        add(&s.rx_packets, &mut l.rx_packets);
+        add(&s.late_packets, &mut l.late_packets);
+        add(&s.gaps, &mut l.gaps);
+        add(&s.missing_samples, &mut l.missing);
+        add(&s.recv_errors, &mut l.recv_errors);
+        add(&s.tx_packets, &mut l.tx_packets);
+        add(&s.late_wakeups, &mut l.late_wakeups);
+        add(&s.dropped_samples, &mut l.dropped);
+        add(&s.clock_jumps, &mut l.clock_jumps);
+        add(&s.send_errors, &mut l.send_errors);
+        add(&s.running_wakeups, &mut l.running);
+        add(&s.wakeups, &mut l.wakeups);
+        for i in 0..4 {
+            add(&s.lag_over[i], &mut l.lag_over[i]);
+        }
+        s.max_age_samples.fetch_max(l.max_age, Ordering::Relaxed);
+        s.max_wakeup_lag_samples
+            .fetch_max(l.max_lag, Ordering::Relaxed);
+        l.max_age = 0;
+        l.max_lag = 0;
+    }
+}
+
+#[cfg(test)]
+mod tests;

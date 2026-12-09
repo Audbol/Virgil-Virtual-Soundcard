@@ -82,9 +82,22 @@ either, the device shows "Sync Status: Disabled" in Dante Controller [log, markw
 * mDNS packets, multicast or unicast, are sent with IP TTL 255. [std] RFC 6762
   §11.
 * A responder must not multicast a record again less than a second after it
-  last did, except to defend a name against a probe. [std] RFC 6762 §6.
-  virgil-dante leaves such records out of the answer: the querier has just
-  seen them.
+  last did, except to defend a name against a probe. The RFC expects a
+  querier that missed the earlier answer to ask again. An answer may go by
+  unicast only to a QU question, a legacy query or a query sent straight to
+  the responder. [std] RFC 6762 §6.
+* **Released Virgil 0.8.7 asks for every subscribed channel twice**, the
+  second round about half a second after the first (right after its flow
+  requests), and does not use the answers to the first round. Left without
+  an answer, it gave up on those channels about 3.5 s later: "removing no
+  longer needed flow" for most of the flows it had just asked for, stopped
+  them, and asked again about 10 s later, playing silence meanwhile. It did
+  not ask again in between [vcap] `virgil-0.8.7-m4-mdns-twice-64ch.pcap`
+  (our device as the transmitter of 64 channels, before the change below;
+  mDNS and flow control only). Two Virgils do not show this: Virgil answers
+  every question. So virgil-dante holds such an answer until the second has
+  passed instead of leaving it out; with that, six runs in a row came up
+  with all 64 channels [bench, 2026-12-09].
 * DNS-SD: browsing is a PTR question for `<service>.<proto>.local.`, whose
   answers name instances `<instance>.<service>.<proto>.local.`; each instance
   has an SRV (port, host) and a TXT. An instance label is any UTF-8 text,
@@ -576,6 +589,10 @@ Subscription status codes and their meanings are in [na] `packages/netaudio-core
 For example, 0x0101 = dynamic, connected. Use that table verbatim; it is public domain.
 Released Virgil 0.8.7 shows 0x0008 (netaudio: `IN_PROGRESS`) on an rx channel
 routed to its own tx channel [vcap] `virgil-0.8.7-m3-control-4ch.pcap`.
+Receiving from another Virgil, its rx records show subscription status 0x0009
+(netaudio: `DYNAMIC`, subscribed unicast) with bytes 12 and 13 both 1; while
+the flow is set up they show 0x0008 with both bytes 0 [vcap]
+`virgil-0.8.7-m4-media-2ch.pcap`, `virgil-0.8.7-control-64ch.pcap`.
 
 ## 4. Flow control (UDP 4455)
 
@@ -625,6 +642,16 @@ and n slots:
   `AF_INET`). **NEEDS CAPTURE** to confirm.
 * netaudio's responder refuses an endpoint whose port is 0 or whose address is
   unspecified, multicast or broadcast (0x0321) [na] `source.rs`.
+* netaudio's responder answers 0x03F0 when it already has its maximum of
+  transmit flows (8 by default), when the interface count is not 1, when the
+  slot count is outside 1 to its flow-slot capacity, when the rate or the
+  bits (the low word, offset 18) differ from its own, and when frames per
+  packet are outside `ceil(rate × 62.5 µs)` (3 at 48 kHz) to
+  `min(48, (1472 − 9) / (flow slots × bytes per sample))`; 0x0301 when every
+  slot is 0 [na] `source.rs` (`allocate`), `endpoint_control/profile.rs`
+  (`minimum_frames_per_packet`, `maximum_frames_per_packet`,
+  `default_flow_capacity`, `maximum_media_payload_bytes` 1472),
+  `endpoint_control/mod.rs` (`MAXIMUM_TRANSMIT_FRAMES_PER_PACKET` = 48).
 
 ### Allocate reply
 
@@ -665,8 +692,10 @@ our `route` tool:
   name pointer`, then its own device name (`virgil-b`), the flow name
   (`1_0`, `2_0`, ...) and the endpoint `08 02 <port> <its address>` on an
   8-byte boundary. Each flow gets its own media port.
-* For flow 1 of 64 channels it sent a 0x0102 with the same slots 0.49 s after
-  the allocate.
+* Slots it has no subscription for yet are 0: our route tool subscribes two
+  channels per request, and Virgil's first request for 64 channels had slots
+  1, 2 and six zeros. 0.49 s later it sent a 0x0102 for that flow with slots
+  1 to 8, then the other seven requests, each full.
 * It sends a 2-byte keepalive, `13 37`, from its media port to the source
   port of the media, every 250 ms, the first 250 ms after the allocate
   [vcap] `virgil-0.8.7-m4-media-2ch.pcap`.
@@ -732,6 +761,8 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
   sender. An empty datagram is also accepted [na] `native_audio/mod.rs`.
 * netaudio's transmitter expects a keepalive within 2 s, with a 5 s grace period
   at start [na] `packages/netaudio-endpoint/src/virtual_endpoint/transmit.rs`.
+  It counts only keepalives whose source address and port are the flow's
+  destination [na] (same file, `keepalive`).
 * A receiver must **keep sending keepalives even while it drops late
   packets**. Otherwise the sender tears the flow down and you get an outage loop
   [log: Virgil 0.8.6].
@@ -740,9 +771,20 @@ What released Virgil 0.8.7 sends on the bench, PTP leader, 48 kHz, 24-bit,
 latency 4 ms, tick 1 ms [vcap] `virgil-0.8.7-m4-media-2ch.pcap` (5995 packets
 in 4 s; the file keeps the first 200):
 
-* Media starts 0.3 ms after its allocate reply, from one source port, 32
-  frames per packet (as asked), 1500 packets a second. Each packet's media
-  time is the previous one's plus 32 frames, with no gap.
+* Media starts 0.3 ms after its allocate reply, 32 frames per packet (as
+  asked), 1500 packets a second. Each packet's media time is the previous
+  one's plus 32 frames, with no gap.
+* **Each flow comes from its own source port.** With two flows (16
+  channels) to one receiver, Virgil sent them from two ports (35856 and
+  45940) to the two media ports the receiver asked for; the receiver's
+  keepalives went from each media port to that flow's source port [vcap]
+  `virgil-0.8.7-m4-media-16ch.pcap`. netaudio's transmitter does the same:
+  each flow takes a socket of its own from a pool and sends from it [na]
+  `packages/netaudio-endpoint/src/virtual_endpoint/source.rs` (`MediaPool`,
+  `port_index`).
+* As a receiver, released Virgil also accepted eight flows (64 channels)
+  sent from one source port, in three runs out of three [bench,
+  2026-12-09].
 * The seconds field is the capture time plus 37 s: PTP time is TAI. The
   bench's kernel has a TAI offset of 37 s (`CLOCK_TAI` − `CLOCK_REALTIME` in
   the bench VM, 2026-12-09), so there `CLOCK_TAI` is Virgil's media clock.

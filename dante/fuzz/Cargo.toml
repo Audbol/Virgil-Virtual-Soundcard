@@ -123,3 +123,17 @@ path = "fuzz_targets/conmon.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "flow_transmit"
+path = "fuzz_targets/flow_transmit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flow_receive"
+path = "fuzz_targets/flow_receive.rs"
+test = false
+doc = false
+bench = false

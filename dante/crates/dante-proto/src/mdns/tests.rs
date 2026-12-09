@@ -191,11 +191,25 @@ fn answers_a_resolve_at_once() {
     let answers = answers_of(&sent[0].packet);
     assert_eq!(answers.len(), 2);
     assert_eq!(additional_types(&sent[0].packet), [TYPE_A]);
-    // Asked again within a second: already on the wire, so not repeated.
+    // Asked again within a second, as released Virgil does: answered once
+    // the second since the first answer has passed, not left out.
     r.handle(5500, &q, PEER);
     assert!(drain(&mut r).is_empty());
-    r.handle(6000, &q, PEER);
+    assert_eq!(r.next_timeout(), Some(6000));
+    r.poll(5999);
+    assert!(drain(&mut r).is_empty());
+    r.poll(6000);
+    let sent = drain(&mut r);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(answers_of(&sent[0].packet).len(), 2);
+    assert_eq!(r.next_timeout(), None);
+    // Asked twice while held: answered once.
+    r.handle(6100, &q, PEER);
+    r.handle(6200, &q, PEER);
+    assert!(drain(&mut r).is_empty());
+    r.poll(7000);
     assert_eq!(drain(&mut r).len(), 1);
+    assert_eq!(r.next_timeout(), None);
     // Case does not matter; a question for a type we lack gets nothing.
     let upper = local_name(&["01@DEV", "_NETAUDIO-CHAN", "_UDP"]).unwrap();
     r.handle(9000, &query(&[(&upper, TYPE_SRV, false)], &[]), PEER);

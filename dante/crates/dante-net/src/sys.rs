@@ -1,0 +1,451 @@
+//! The few system calls the audio thread needs, with portable fallbacks:
+//! clocks, an absolute sleep, and batched UDP send and receive (`sendmmsg`
+//! and `recvmmsg` on Linux, one datagram per call elsewhere).
+//!
+//! The batches own their buffers, allocated once; sending and receiving
+//! allocate nothing.
+
+use std::io;
+use std::net::{SocketAddrV4, UdpSocket};
+
+/// Bytes kept for each datagram: a media packet is at most 1481 bytes
+/// (`docs/protocol-facts.md` section 4, 1472 + 9).
+pub const DATAGRAM: usize = 1536;
+
+/// Media time, ns: `CLOCK_TAI` on Linux (what released Virgil uses on the
+/// bench), else the system clock plus 37 s.
+pub fn tai_ns() -> i64 {
+    #[cfg(target_os = "linux")]
+    {
+        clock_ns(libc::CLOCK_TAI)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        // TAI minus UTC, seconds (`docs/protocol-facts.md` section 5:
+        // media time is TAI).
+        const TAI_OFFSET: i64 = 37;
+        let since = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default();
+        since.as_nanos() as i64 + TAI_OFFSET * 1_000_000_000
+    }
+}
+
+/// A monotonic clock, ns from an arbitrary start.
+pub fn mono_ns() -> i64 {
+    #[cfg(target_os = "linux")]
+    {
+        clock_ns(libc::CLOCK_MONOTONIC)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        use std::sync::OnceLock;
+        static START: OnceLock<std::time::Instant> = OnceLock::new();
+        START
+            .get_or_init(std::time::Instant::now)
+            .elapsed()
+            .as_nanos() as i64
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn clock_ns(clock: libc::clockid_t) -> i64 {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec.
+    unsafe { libc::clock_gettime(clock, &mut ts) };
+    ts.tv_sec * 1_000_000_000 + ts.tv_nsec
+}
+
+/// Sleeps until [`mono_ns`] reaches `deadline`.
+pub fn sleep_until_mono(deadline: i64) {
+    #[cfg(target_os = "linux")]
+    {
+        let ts = libc::timespec {
+            tv_sec: deadline.div_euclid(1_000_000_000),
+            tv_nsec: deadline.rem_euclid(1_000_000_000),
+        };
+        // SAFETY: `ts` is a valid timespec; the remainder pointer may be
+        // null with TIMER_ABSTIME. EINTR just ends the sleep early.
+        unsafe {
+            libc::clock_nanosleep(
+                libc::CLOCK_MONOTONIC,
+                libc::TIMER_ABSTIME,
+                &ts,
+                std::ptr::null_mut(),
+            )
+        };
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let left = deadline - mono_ns();
+        if left > 0 {
+            std::thread::sleep(std::time::Duration::from_nanos(left as u64));
+        }
+    }
+}
+
+/// Asks for real-time scheduling (`SCHED_FIFO` at `priority`) for the
+/// calling thread. Linux only, and only with the right privileges.
+pub fn make_realtime(priority: i32) -> io::Result<()> {
+    #[cfg(target_os = "linux")]
+    {
+        let param = libc::sched_param {
+            sched_priority: priority,
+        };
+        // SAFETY: `param` is valid; pid 0 is the calling thread.
+        let r = unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) };
+        if r != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = priority;
+        Err(io::ErrorKind::Unsupported.into())
+    }
+}
+
+/// Datagrams waiting to be sent, in one buffer allocated up front.
+pub struct Outbox {
+    data: Box<[u8]>,
+    lens: Vec<usize>,
+    to: Vec<SocketAddrV4>,
+    #[cfg(target_os = "linux")]
+    raw: Raw,
+}
+
+/// The `mmsghdr`, `iovec` and `sockaddr_in` arrays of a batch, filled in
+/// just before each call so that nothing points into moved memory.
+#[cfg(target_os = "linux")]
+struct Raw {
+    headers: Vec<libc::mmsghdr>,
+    iovecs: Vec<libc::iovec>,
+    names: Vec<libc::sockaddr_in>,
+}
+
+// SAFETY: the pointers in a `Raw` only ever point into buffers of the
+// `Outbox` or `Inbox` that owns it, and are rewritten before every call;
+// moving the whole batch to another thread moves those buffers with it.
+#[cfg(target_os = "linux")]
+unsafe impl Send for Raw {}
+
+#[cfg(target_os = "linux")]
+impl Raw {
+    fn new(capacity: usize) -> Self {
+        // SAFETY: these are plain C structs for which all zeros is valid.
+        let zero_header: libc::mmsghdr = unsafe { std::mem::zeroed() };
+        let zero_name: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+        Raw {
+            headers: vec![zero_header; capacity],
+            iovecs: vec![
+                libc::iovec {
+                    iov_base: std::ptr::null_mut(),
+                    iov_len: 0,
+                };
+                capacity
+            ],
+            names: vec![zero_name; capacity],
+        }
+    }
+
+    /// Points header `i` at `buf` and name `i`.
+    /// Points header `i` at `buf`, with an address unless `named` is false
+    /// (a send on a connected socket).
+    fn set(&mut self, i: usize, buf: *mut u8, len: usize, named: bool) {
+        self.iovecs[i] = libc::iovec {
+            iov_base: buf.cast(),
+            iov_len: len,
+        };
+        let header = &mut self.headers[i];
+        if named {
+            header.msg_hdr.msg_name = (&mut self.names[i] as *mut libc::sockaddr_in).cast();
+            header.msg_hdr.msg_namelen = std::mem::size_of::<libc::sockaddr_in>() as u32;
+        } else {
+            header.msg_hdr.msg_name = std::ptr::null_mut();
+            header.msg_hdr.msg_namelen = 0;
+        }
+        header.msg_hdr.msg_iov = &mut self.iovecs[i];
+        header.msg_hdr.msg_iovlen = 1;
+        header.msg_hdr.msg_control = std::ptr::null_mut();
+        header.msg_hdr.msg_controllen = 0;
+        header.msg_hdr.msg_flags = 0;
+        header.msg_len = 0;
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn sockaddr(to: SocketAddrV4) -> libc::sockaddr_in {
+    // SAFETY: all zeros is a valid sockaddr_in.
+    let mut name: libc::sockaddr_in = unsafe { std::mem::zeroed() };
+    name.sin_family = libc::AF_INET as libc::sa_family_t;
+    name.sin_port = to.port().to_be();
+    name.sin_addr.s_addr = u32::from(*to.ip()).to_be();
+    name
+}
+
+#[cfg(target_os = "linux")]
+fn fd(socket: &UdpSocket) -> i32 {
+    use std::os::fd::AsRawFd;
+    socket.as_raw_fd()
+}
+
+impl Outbox {
+    /// Room for `capacity` datagrams.
+    pub fn new(capacity: usize) -> Self {
+        Outbox {
+            data: vec![0u8; capacity * DATAGRAM].into_boxed_slice(),
+            lens: Vec::with_capacity(capacity),
+            to: Vec::with_capacity(capacity),
+            #[cfg(target_os = "linux")]
+            raw: Raw::new(capacity),
+        }
+    }
+
+    /// Datagrams queued.
+    pub fn len(&self) -> usize {
+        self.lens.len()
+    }
+
+    /// Whether nothing is queued.
+    pub fn is_empty(&self) -> bool {
+        self.lens.is_empty()
+    }
+
+    /// The buffer for the next datagram, if there is room.
+    pub fn slot(&mut self) -> Option<&mut [u8]> {
+        let i = self.lens.len();
+        if i * DATAGRAM >= self.data.len() {
+            return None;
+        }
+        Some(&mut self.data[i * DATAGRAM..(i + 1) * DATAGRAM])
+    }
+
+    /// Queues the first `len` bytes of the buffer [`Outbox::slot`] gave.
+    pub fn push(&mut self, len: usize, to: SocketAddrV4) {
+        if (self.lens.len() + 1) * DATAGRAM <= self.data.len() {
+            self.lens.push(len.min(DATAGRAM));
+            self.to.push(to);
+        }
+    }
+
+    /// Sends everything queued without blocking and empties the queue.
+    /// Returns how many datagrams went out; the rest are dropped.
+    pub fn send(&mut self, socket: &UdpSocket) -> usize {
+        let count = self.lens.len();
+        let sent = self.send_all(socket, count, true);
+        self.lens.clear();
+        self.to.clear();
+        sent
+    }
+
+    /// [`Outbox::send`] on a socket connected to where everything queued
+    /// goes: no address per datagram, so the kernel looks the route up once
+    /// at `connect` rather than for every datagram.
+    pub fn send_connected(&mut self, socket: &UdpSocket) -> usize {
+        let count = self.lens.len();
+        let sent = self.send_all(socket, count, false);
+        self.lens.clear();
+        self.to.clear();
+        sent
+    }
+
+    #[cfg(target_os = "linux")]
+    fn send_all(&mut self, socket: &UdpSocket, count: usize, named: bool) -> usize {
+        for i in 0..count {
+            self.raw.names[i] = sockaddr(self.to[i]);
+            let buf = self.data[i * DATAGRAM..].as_mut_ptr();
+            self.raw.set(i, buf, self.lens[i], named);
+        }
+        let mut done = 0;
+        while done < count {
+            // SAFETY: headers[done..count] point at live iovecs, names and
+            // buffers owned by `self`, which outlives the call.
+            let r = unsafe {
+                libc::sendmmsg(
+                    fd(socket),
+                    self.raw.headers[done..].as_mut_ptr(),
+                    (count - done) as u32,
+                    libc::MSG_DONTWAIT,
+                )
+            };
+            if r <= 0 {
+                // Skip the datagram that failed (an unreachable peer, a
+                // full buffer) and go on with the rest.
+                done += 1;
+                continue;
+            }
+            done += r as usize;
+        }
+        // Count what the kernel took.
+        self.raw.headers[..count]
+            .iter()
+            .filter(|h| h.msg_len > 0)
+            .count()
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn send_all(&mut self, socket: &UdpSocket, count: usize, named: bool) -> usize {
+        (0..count)
+            .filter(|&i| {
+                let datagram = &self.data[i * DATAGRAM..i * DATAGRAM + self.lens[i]];
+                if named {
+                    socket.send_to(datagram, self.to[i]).is_ok()
+                } else {
+                    socket.send(datagram).is_ok()
+                }
+            })
+            .count()
+    }
+}
+
+/// Datagrams received in one batch, in one buffer allocated up front.
+pub struct Inbox {
+    data: Box<[u8]>,
+    lens: Vec<usize>,
+    from: Vec<SocketAddrV4>,
+    #[cfg(target_os = "linux")]
+    raw: Raw,
+}
+
+impl Inbox {
+    /// Room for `capacity` datagrams.
+    pub fn new(capacity: usize) -> Self {
+        Inbox {
+            data: vec![0u8; capacity * DATAGRAM].into_boxed_slice(),
+            lens: Vec::with_capacity(capacity),
+            from: Vec::with_capacity(capacity),
+            #[cfg(target_os = "linux")]
+            raw: Raw::new(capacity),
+        }
+    }
+
+    fn capacity(&self) -> usize {
+        self.data.len() / DATAGRAM
+    }
+
+    /// Datagrams from the last [`Inbox::receive`].
+    pub fn len(&self) -> usize {
+        self.lens.len()
+    }
+
+    /// Whether the last [`Inbox::receive`] got nothing.
+    pub fn is_empty(&self) -> bool {
+        self.lens.is_empty()
+    }
+
+    /// Datagram `i` and its sender.
+    pub fn get(&self, i: usize) -> (&[u8], SocketAddrV4) {
+        (
+            &self.data[i * DATAGRAM..i * DATAGRAM + self.lens[i]],
+            self.from[i],
+        )
+    }
+
+    /// Takes what is waiting on `socket` without blocking, up to the
+    /// capacity. Returns how many datagrams came; errors (an ICMP error
+    /// reported on the socket) count as none.
+    pub fn receive(&mut self, socket: &UdpSocket) -> usize {
+        self.lens.clear();
+        self.from.clear();
+        self.receive_all(socket);
+        self.lens.len()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn receive_all(&mut self, socket: &UdpSocket) {
+        let capacity = self.capacity();
+        for i in 0..capacity {
+            let buf = self.data[i * DATAGRAM..].as_mut_ptr();
+            self.raw.set(i, buf, DATAGRAM, true);
+        }
+        // SAFETY: every header points at a live iovec, name and buffer of
+        // DATAGRAM bytes owned by `self`; the timeout may be null.
+        let r = unsafe {
+            libc::recvmmsg(
+                fd(socket),
+                self.raw.headers.as_mut_ptr(),
+                capacity as u32,
+                libc::MSG_DONTWAIT,
+                std::ptr::null_mut(),
+            )
+        };
+        for i in 0..r.max(0) as usize {
+            let name = &self.raw.names[i];
+            let address = std::net::Ipv4Addr::from(u32::from_be(name.sin_addr.s_addr));
+            self.lens.push(self.raw.headers[i].msg_len as usize);
+            self.from
+                .push(SocketAddrV4::new(address, u16::from_be(name.sin_port)));
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
+    fn receive_all(&mut self, socket: &UdpSocket) {
+        let capacity = self.capacity();
+        for i in 0..capacity {
+            let buf = &mut self.data[i * DATAGRAM..(i + 1) * DATAGRAM];
+            match socket.recv_from(buf) {
+                Ok((n, std::net::SocketAddr::V4(from))) => {
+                    self.lens.push(n);
+                    self.from.push(from);
+                }
+                Ok(_) => {}
+                Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                // Windows reports an ICMP error for an earlier send here.
+                Err(_) => {}
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::net::Ipv4Addr;
+
+    #[test]
+    fn batches_go_out_and_come_back() {
+        let a = UdpSocket::bind("127.0.0.1:0").unwrap();
+        let b = UdpSocket::bind("127.0.0.1:0").unwrap();
+        b.set_nonblocking(true).unwrap();
+        let std::net::SocketAddr::V4(to) = b.local_addr().unwrap() else {
+            panic!("IPv4");
+        };
+        let mut out = Outbox::new(4);
+        for i in 0..5u8 {
+            if let Some(buf) = out.slot() {
+                buf[..3].copy_from_slice(&[i, i, i]);
+                out.push(3, to);
+            }
+        }
+        assert_eq!(out.len(), 4);
+        assert_eq!(out.send(&a), 4);
+        assert!(out.is_empty());
+        let mut inbox = Inbox::new(8);
+        let mut got = Vec::new();
+        let end = mono_ns() + 1_000_000_000;
+        while got.len() < 4 && mono_ns() < end {
+            inbox.receive(&b);
+            for i in 0..inbox.len() {
+                let (datagram, from) = inbox.get(i);
+                assert_eq!(from.ip(), &Ipv4Addr::LOCALHOST);
+                got.push(datagram.to_vec());
+            }
+        }
+        assert_eq!(got, (0..4u8).map(|i| vec![i; 3]).collect::<Vec<_>>());
+        assert_eq!(inbox.receive(&b), 0);
+    }
+
+    #[test]
+    fn clocks_move() {
+        let (t, m) = (tai_ns(), mono_ns());
+        sleep_until_mono(m + 2_000_000);
+        assert!(mono_ns() >= m + 2_000_000);
+        assert!(tai_ns() > t);
+        // TAI is past 2024 and ahead of UTC.
+        assert!(t > 1_700_000_000 * 1_000_000_000);
+    }
+}

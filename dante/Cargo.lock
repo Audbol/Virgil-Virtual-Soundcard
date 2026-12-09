@@ -148,6 +148,7 @@ name = "dante-net"
 version = "0.0.0"
 dependencies = [
  "dante-proto",
+ "libc",
  "network-interface",
  "socket2",
 ]

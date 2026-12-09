@@ -1,0 +1,283 @@
+//! sine: a device that sends a sine on every transmit channel and checks
+//! what it receives against the same sines, sample by sample. A bench tool
+//! for M4, not part of the library.
+//!
+//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] IFACE_IP NAME TX RX SECS
+//!
+//! Transmit channel k (1-based) carries a sine of period 47 + k samples,
+//! as a function of the media frame, so any receiver can tell what each
+//! frame should hold. Route receive channels with the `route` example (or
+//! Dante Controller); a receive channel routed to channel `NN` of any
+//! device is checked against sine NN once its flow runs: from another
+//! `sine` device every frame must match at phase 0 (the samples arrived on
+//! the frames they were sent from). From elsewhere (released Virgil playing
+//! the same sines from an ALSA program) the checker first finds the phase,
+//! then counts every frame that breaks it; a channel whose phase is never
+//! found (near-silence) is counted as other.
+//!
+//! Prints one line a second and a summary: packets, late packets, gaps,
+//! the oldest packet on arrival, wake-up lag, keepalives, and the frames
+//! checked, off by one 24-bit step (released Virgil dithers what it
+//! sends), wrong and silent. `--no-sine` sends silence and `--no-check`
+//! skips the comparison, to measure the library's own CPU use.
+
+use std::net::Ipv4Addr;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use dante_net::audio::{frame_of, Ring, Stats};
+use dante_net::device::{Config, Device};
+use dante_net::sys;
+use dante_proto::receive::subscription;
+
+const RATE: u32 = 48_000;
+/// How far ahead of the media clock the generator writes.
+const LEAD_NS: i64 = 20_000_000;
+
+/// One period of transmit channel `k`'s sine (1-based), 24-bit in the top
+/// bits of an i32 so it survives the wire unchanged.
+fn table(k: usize) -> Vec<i32> {
+    let period = 47 + k;
+    (0..period)
+        .map(|i| {
+            let x = (i as f64 / period as f64 * std::f64::consts::TAU).sin();
+            ((x * 0.5 * 8_388_607.0).round() as i32) << 8
+        })
+        .collect()
+}
+
+fn generate(ring: Arc<Ring>, delay_ns: i64, stop: Arc<AtomicBool>) {
+    let tables: Vec<Vec<i32>> = (1..=ring.channels()).map(table).collect();
+    let mut written = frame_of(sys::tai_ns() - delay_ns, RATE);
+    while !stop.load(Ordering::Relaxed) {
+        let until = frame_of(sys::tai_ns() - delay_ns + LEAD_NS, RATE);
+        if until > written + ring.frames() / 2 {
+            written = until - ring.frames() / 4;
+        }
+        for (c, t) in tables.iter().enumerate() {
+            let mut phase = (written % t.len() as u64) as usize;
+            for f in written..until {
+                ring.set(f, c, t[phase]);
+                phase += 1;
+                if phase == t.len() {
+                    phase = 0;
+                }
+            }
+        }
+        written = until.max(written);
+        std::thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// What one receive channel is locked to.
+#[derive(Clone, Copy)]
+enum Lock {
+    /// Not receiving.
+    Off,
+    /// Receiving from frame `.0` on; phase not found yet.
+    Searching(u64),
+    /// Expected sample of frame f is `table[(f + phase) % period]`.
+    Phase(u64),
+}
+
+#[derive(Default)]
+struct Check {
+    frames: u64,
+    /// Off by one 24-bit step: released Virgil dithers what it sends.
+    near: u64,
+    wrong: u64,
+    silent: u64,
+    other: u64,
+}
+
+fn main() {
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let mut flag = |name: &str| {
+        let i = args.iter().position(|a| a == name)?;
+        args.remove(i);
+        Some(())
+    };
+    let sine = flag("--no-sine").is_none();
+    let check = flag("--no-check").is_none();
+    let mut value = |name: &str| -> Option<i64> {
+        let i = args.iter().position(|a| a == name)?;
+        args.remove(i);
+        Some(args.remove(i).parse().expect("a number"))
+    };
+    let tick_us = value("--tick").unwrap_or(1000);
+    let delay_us = value("--delay").unwrap_or(0);
+    if args.len() != 5 {
+        eprintln!(
+            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] IFACE_IP NAME TX RX SECS"
+        );
+        std::process::exit(2);
+    }
+    let interface: Ipv4Addr = args[0].parse().expect("an IPv4 address");
+    let (tx, rx): (u16, u16) = (args[2].parse().unwrap(), args[3].parse().unwrap());
+    let secs: u64 = args[4].parse().unwrap();
+
+    let mut config = Config::new(interface, &args[1], tx, rx);
+    config.audio.tick_ns = tick_us * 1000;
+    config.audio.send_delay_ns = delay_us * 1000;
+    let mut device = Device::start(config).unwrap_or_else(|e| {
+        eprintln!("sine: {e}");
+        std::process::exit(1);
+    });
+    let stop = Arc::new(AtomicBool::new(false));
+    let generator = sine.then(|| {
+        let (ring, stop) = (device.tx_ring().clone(), stop.clone());
+        std::thread::spawn(move || generate(ring, delay_us * 1000, stop))
+    });
+
+    let tables: Vec<Vec<i32>> = (1..=64).map(table).collect();
+    let rx_ring = device.rx_ring().clone();
+    // Per receive channel: whether and how it is locked to its sine.
+    let mut locks = vec![Lock::Off; usize::from(rx)];
+    let mut checked = 0u64;
+    let mut phases: Vec<Option<u64>> = vec![None; usize::from(rx)];
+    let mut total = Check::default();
+    let start = Instant::now();
+    let mut next_report = 1;
+    let latency_ns = i64::from(device.control.rx_latency_ns);
+    let stats_line = |d: &Device, c: &Check, t: u64| {
+        let s = d.audio_stats();
+        let ms = |frames: u64| frames as f64 * 1000.0 / f64::from(RATE);
+        format!(
+            "{t:>4} s  tx {} rx {} late {} gaps {} missing {} recv_err {} send_err {}  age {:.2} ms  lag {:.2} ms (>1 ms {}, >2 ms {})  ka out {} in {}  check {} near {} wrong {} silent {} other {}",
+            Stats::get(&s.tx_packets),
+            Stats::get(&s.rx_packets),
+            Stats::get(&s.late_packets),
+            Stats::get(&s.gaps),
+            Stats::get(&s.missing_samples),
+            Stats::get(&s.recv_errors),
+            Stats::get(&s.send_errors),
+            ms(s.take_max_age()),
+            ms(s.take_max_wakeup_lag()),
+            Stats::get(&s.lag_over[1]),
+            Stats::get(&s.lag_over[2]),
+            d.stats.keepalives_sent,
+            d.stats.keepalives_heard,
+            c.frames,
+            c.near,
+            c.wrong,
+            c.silent,
+            c.other,
+        )
+    };
+    while start.elapsed() < Duration::from_secs(secs) {
+        if device.run_for(Duration::from_millis(10), None).is_err() || !device.audio_running() {
+            eprintln!("sine: device stopped");
+            break;
+        }
+        let now = frame_of(sys::tai_ns() - latency_ns - 2_000_000, RATE);
+        if checked == 0 {
+            checked = now;
+        }
+        for (n, slot) in device.control.rx().iter().enumerate() {
+            let receiving = slot.status == subscription::DYNAMIC;
+            locks[n] = match (receiving, locks[n]) {
+                // Once its flow runs, plus a moment to settle.
+                (true, Lock::Off) => Lock::Searching(now + u64::from(RATE) / 10),
+                (true, lock) => lock,
+                (false, _) => Lock::Off,
+            };
+        }
+        if check && now > checked {
+            for (n, slot) in device.control.rx().iter().enumerate() {
+                let k = slot
+                    .source
+                    .as_ref()
+                    .and_then(|(c, _)| c.parse::<usize>().ok())
+                    .filter(|k| (1..=64).contains(k));
+                let first = match (locks[n], k) {
+                    (Lock::Off, _) => continue,
+                    (Lock::Searching(first), _) if first >= now => continue,
+                    (Lock::Searching(first), Some(k)) => {
+                        let t = &tables[k - 1];
+                        let period = t.len() as u64;
+                        let at = checked.max(first);
+                        // Within one 24-bit step, for a dithering sender.
+                        let fits = |p: u64| {
+                            (at..at + 16).all(|f| {
+                                let want = t[((f + p) % period) as usize];
+                                (i64::from(rx_ring.get(f, n)) - i64::from(want)).abs() <= 256
+                            })
+                        };
+                        match (0..period).find(|&p| fits(p)) {
+                            Some(p) => {
+                                locks[n] = Lock::Phase(p);
+                                phases[n] = Some(p);
+                                at
+                            }
+                            None => {
+                                total.other += now - at;
+                                continue;
+                            }
+                        }
+                    }
+                    (Lock::Searching(first), None) => {
+                        total.other += now - checked.max(first);
+                        continue;
+                    }
+                    (Lock::Phase(_), _) => checked,
+                };
+                let (Lock::Phase(p), Some(k)) = (locks[n], k) else {
+                    continue;
+                };
+                let t = &tables[k - 1];
+                for f in first..now {
+                    let got = rx_ring.get(f, n);
+                    total.frames += 1;
+                    let want = t[((f + p) % t.len() as u64) as usize];
+                    if got != want {
+                        if got == 0 {
+                            total.silent += 1;
+                        } else if (i64::from(got) - i64::from(want)).abs() <= 256 {
+                            total.near += 1;
+                        } else {
+                            total.wrong += 1;
+                        }
+                    }
+                }
+            }
+        }
+        checked = checked.max(now);
+        let t = start.elapsed().as_secs();
+        if t >= next_report {
+            next_report = t + 1;
+            println!("{}", stats_line(&device, &total, t));
+        }
+    }
+    stop.store(true, Ordering::Relaxed);
+    if let Some(g) = generator {
+        let _ = g.join();
+    }
+    println!(
+        "end   {}",
+        stats_line(&device, &total, start.elapsed().as_secs())
+    );
+    let s = &device.stats;
+    println!(
+        "flows: {} out, {} in; requests in {} answered {}, out {} replies {}",
+        device.tx_flows().len(),
+        device.rx_flows().len(),
+        s.flow_requests_in,
+        s.flow_answers,
+        s.flow_requests_out,
+        s.flow_replies
+    );
+    for (n, slot) in device.control.rx().iter().enumerate() {
+        if let Some((c, d)) = &slot.source {
+            if n < 4 || slot.status != subscription::DYNAMIC {
+                let phase = phases[n].map_or("none".into(), |p| p.to_string());
+                println!(
+                    "  rx {:>2} <- {c}@{d}: status {:#06x}, phase {phase}",
+                    n + 1,
+                    slot.status
+                );
+            }
+        }
+    }
+    device.shutdown();
+}

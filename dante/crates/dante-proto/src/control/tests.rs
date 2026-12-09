@@ -229,6 +229,18 @@ fn subscribe_and_clear() {
     c.set_rx_status(1, 0x0002);
     assert_eq!(c.pop_event(), None);
     assert_eq!(rx_page(&mut c, 1)[0].3, 0x0002);
+    // Receiving: one interface available and in use, like Virgil [vcap].
+    let interfaces = |c: &mut Control| {
+        let answer = ask(c, &range(opcode::RX_CHANNELS, 1, 0)).unwrap();
+        let page = RxChannelsPage::parse(&answer).unwrap();
+        let r = page.iter().next().unwrap();
+        (r.available_interfaces, r.asserted_interfaces)
+    };
+    assert_eq!(interfaces(&mut c), (0, 0));
+    c.set_rx_status(1, RECEIVING);
+    assert_eq!(c.pop_event(), Some(Event::RxStatus(1)));
+    assert_eq!(interfaces(&mut c), (1, 1));
+    assert_eq!(rx_page(&mut c, 1)[0].3, 0x0009);
 
     let n = encode_clear(&mut buf, protocol::ARC, 2, 1).unwrap();
     assert_eq!(status_of(&ask(&mut c, &buf[..n]).unwrap()), status::SUCCESS);

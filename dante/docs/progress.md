@@ -3,6 +3,114 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M4: audio, unicast (bench done, 2026-12-09)
+
+### What works
+
+| Module | What it does |
+|---|---|
+| `dante_proto::transmit` | The transmitter's side of flow control (UDP 4455). It answers 0x0100 allocate, 0x0101 stop and 0x0102 remap within netaudio's limits: 8 flows by default, one interface, matching rate and bits, and frames per packet from ceil(rate × 62.5 µs) up to 48 or what fits in 1472 bytes. A slot naming an unknown channel becomes empty. Keepalives keep a flow alive (2 s, then 5 s grace), counted only from the flow's destination. |
+| `dante_proto::receive` | The receiver's side. It turns routes into flows of up to 8 channels per transmitting device, using what mDNS found. It asks 3 times, 1 s apart, then every 15 s. It waits 250 ms for routes to settle, keeps flows that did not change and stops the rest; an ask that was given up gets a stop when its answer comes. Each flow gets its own media port, taken in turn from a pool. It reports subscription status (0x0009 while receiving), which the rx pages show. |
+| `dante_net::audio` | One audio thread with one wake-up per tick (1 ms) on the media clock (`CLOCK_TAI` on Linux), at SCHED_FIFO 60. Each tick it sends every transmit flow's due packets, one `sendmmsg` per flow from that flow's own socket (connected on Linux), and drains every receive flow's socket with `recvmmsg`. Samples move through two rings indexed by media frame, as in `include/virgil_dante.h`. A packet that comes later than the receive latency is dropped. The ring is cleared half a ring ahead of now. Plans come in over a channel and old ones go back to be freed, so the thread neither allocates nor locks. |
+| `dante_net::device` | Flow control on 4455 both ways, a socket per flow each way, keepalives every 250 ms (`13 37`, as Virgil sends), and subscription status in the rx pages. |
+| `sine` example | A device that sends a sine on every transmit channel and checks every received sample against it. |
+| `tools/audio-bench.sh`, `tools/alsa_sine.py` | The acceptance runs: two `sine` devices, or one and released Virgil, with Virgil's side played and recorded through its ALSA device. |
+
+### Acceptance
+
+The runs use `tools/audio-bench.sh` on WSL2 Ubuntu 24.04 (the netns pair
+vd-a 10.77.0.1 and vd-b 10.77.0.2), at 48 kHz, 24 bits, 32 frames per
+packet, 8 channels per flow, receive latency 4 ms and a 1 ms tick.
+
+| Test | Result |
+|---|---|
+| Our device ↔ our device, 64 × 64 both ways, 10 minutes (`pair 64 600`) | **pass.** 7.16 M packets each way. 0 late, 0 gaps, 0 missing. 1.83 billion samples checked on each side: 0 wrong, 0 silent. No second of the run had any of these, and no wake-up was more than 1 ms late. About 19,000 keepalives each way. CPU was 13.0 % per process with the sine generator and checker running. |
+| Correct latency, same run | **pass.** Every checked channel locked at phase 0, so each sample arrived on the media frame it was sent from (`sine` writes its sine as a function of the media frame). The oldest packet arrived 2.4 ms after its first frame, within the 4 ms receive latency. |
+| Us → released Virgil 0.8.7, 64 channels (`virgil 64 30`) | **pass.** In Virgil's ALSA recording (10 s), every sample of all 64 channels was exact, in 10 runs in a row after the mDNS fix below. Virgil's log reports every channel receiving data. |
+| Released Virgil → us, 64 channels, same runs | **pass.** 0 late, 0 gaps. While Virgil's ALSA player runs: 0 wrong and 0 silent samples, and about 25 % of samples one 24-bit step off (Virgil's dither). Each of our receive routes shows 0x0009. |
+| Virgil both ways at 8 and 16 channels | pass: 8 of 8 and 16 of 16 channels exact in Virgil's recording, our side as above. |
+| Keepalives while dropping late packets (`ONEWAY=1 pair 8 30 --delay 6000`: the sender is 6 ms late, past the 4 ms receive latency) | **pass.** The receiver dropped all 40,131 packets as late and still sent 107 keepalives, 4 a second. The sender kept the flow for all 30 s; without keepalives it expires a flow after 2 s plus 5 s grace. |
+| CPU at 64 channels, library only | **pass:** sender 7.7 % (target ≤ 8 %), receiver 3.9 % (target ≤ 7 %); see below. |
+| Unit tests | 87 in dante-proto (12 new: transmit 7, receive 5) and 5 in dante-net (audio 3, sys 2). They pass on Windows and Linux. |
+| `cargo fuzz`, 10 min per target | see below |
+
+### Fuzzing
+
+`cargo +nightly fuzz run <target> -- -max_total_time=600`, the three
+targets at once on the Windows host.
+
+| Target | What it runs | Runs in 10 min | Result |
+|---|---|---|---|
+| `flow_transmit` | any datagrams on 4455 into a transmitter, with keepalives and expiry: no answer or a well-formed reply to the same request, and the table stays within its limits | 7.9 M | no panic |
+| `flow_receive` | routes set and located from the first bytes, then any datagrams as replies: every request it sends parses, and statuses stay known codes | 1.6 M | no panic |
+| `mdns_handle` | the responder (now holding repeated answers) and browser fed any datagram: everything sent parses and fits | 0.31 M | no panic |
+
+Seeds: released Virgil's 4455 requests from the 64-channel capture, and our
+own route set-ups and replies.
+
+### CPU
+
+Library only (`--no-sine --no-check`), 64 channels, CPU of each process
+over the middle of a 40 s run (user + system time from /proc). Targets:
+sender ≤ 8 %, receiver ≤ 7 %. Released Virgil 0.8.7 measured 25.8 % on the
+same bench in M0.
+
+| Version of the transmit path | Sender | Receiver |
+|---|---|---|
+| One socket for every flow, one `sendmmsg` a tick | 7.5 % | 3.6 % |
+| A socket per flow, unconnected (three runs) | 8.0–8.1 % | 3.7–3.9 % |
+| A socket per flow, connected on Linux (two runs) | **7.7 %** | **3.9 %** |
+
+Both directions at once, 64 channels each way, library only: **9.7 % and
+9.8 %** per process, where each process sends 64 channels and receives 64.
+That is a third of released Virgil's 25.8 %. With released Virgil and both
+ALSA programs running, our process used 16.9 % and Virgil's 20.0 %.
+
+A socket per flow costs one `sendmmsg` per flow each tick instead of one in
+all. Connecting each socket to its flow's destination saves the route
+lookup per datagram and wins most of that back.
+
+### Found on the bench
+
+- **Released Virgil looks up every subscribed channel twice** over mDNS, the
+  second time about half a second after the first, and does not use the
+  first answers. Our responder followed RFC 6762's one-second rule by leaving
+  the repeated answers out, so in about half the runs Virgil gave up on most
+  of its flows from us 3.5 s later ("removing no longer needed flow"),
+  stopped them and asked again 10 s later. Our responder now holds such an
+  answer until the second has passed. After that, 9 runs in a row came up
+  with all 64 channels. Capture: `virgil-0.8.7-m4-mdns-twice-64ch.pcap`.
+- **Each flow from its own source port:** released Virgil and netaudio both
+  send each flow from its own socket, and we now do the same. Virgil also
+  accepted eight flows from one port, so this was not the fault above,
+  although it first looked like it.
+- **Virgil dithers what it sends:** about a quarter of its samples come one
+  24-bit step off the signal played into its ALSA device, and it sends
+  0 and ±1 when nothing plays. The `sine` checker counts those as "near".
+- **The WSL VM stalls** now and then for 4–5 ms, so a run can drop a few
+  packets that are not ours to fix. A real Linux machine is needed to judge
+  drops properly.
+
+### Not done yet
+
+- **Multicast flows**, and receiving more than one flow's worth from a
+  device in one multicast group: not part of M4.
+- **Real hardware:** the runs are against released Virgil on the bench. A
+  route from Dante Controller to and from a real Dante device (an AVIO,
+  Dante Virtual Soundcard) needs the owner's network.
+- **PTP:** both sides use the bench's `CLOCK_TAI`; there is no clock
+  following until M5.
+- **Windows:** the audio thread builds and its tests pass, with `send_to`
+  and `recv_from` per datagram instead of the batched calls; it has not
+  been timed there.
+
+### How to run it
+
+    sudo tools/audio-bench.sh pair 64 600              # 64 x 64 both ways, 10 minutes
+    sudo ONEWAY=1 tools/audio-bench.sh pair 64 40 --no-sine --no-check   # CPU, one way
+    sudo tools/audio-bench.sh virgil 64 30             # against released Virgil
+    cargo run --release -p dante-net --example sine -- IFACE_IP NAME TX RX SECS
+
 ## M3: answering a controller (bench done, 2026-12-08; hardware check pending)
 
 ### What works

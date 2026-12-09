@@ -32,6 +32,10 @@ pub const REFUSED: u16 = 0xFFFF;
 /// Subscription status of a route not (yet) resolved: netaudio's
 /// `UNRESOLVED` with rx status 0.
 pub const UNRESOLVED: u16 = 0x0001;
+/// Subscription status of a receive channel getting audio (netaudio's
+/// `DYNAMIC`); its record then shows one interface available and in use
+/// [vcap].
+pub const RECEIVING: u16 = crate::receive::subscription::DYNAMIC;
 /// Flow slots a 0x2200 / 0x3200 answer reserves, as Virgil's.
 const FLOW_SLOTS: u8 = 16;
 /// Receive records per page. Virgil fills at most 7 [vcap]; netaudio's
@@ -539,8 +543,9 @@ impl Control {
                                 .as_ref()
                                 .map(|(c, d)| (c.as_str(), d.as_str())),
                             name: &slot.name,
-                            available_interfaces: 0,
-                            asserted_interfaces: 0,
+                            // One interface, in use, while receiving [vcap].
+                            available_interfaces: u8::from(slot.status == RECEIVING),
+                            asserted_interfaces: u8::from(slot.status == RECEIVING),
                             subscription_status: slot.status,
                         })
                     },

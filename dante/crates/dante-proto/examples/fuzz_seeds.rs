@@ -254,6 +254,7 @@ fn main() {
 
     dns_seeds(root);
     control_seeds(root);
+    flow_table_seeds(root);
 
     println!("seeds written to {}", root.display());
 }
@@ -350,4 +351,35 @@ fn control_seeds(root: &Path) {
         arc_packets.len(),
         conmon_packets.len()
     );
+}
+
+/// Flow-table seeds: Virgil's flow requests and replies from the 64-channel
+/// capture, joined with 0xA5 as the targets split them, and for the
+/// receiver a setup of eight route bytes in front.
+fn flow_table_seeds(root: &Path) {
+    let pcap: &[u8] =
+        include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-control-64ch.pcap");
+    let packets = udp_payloads(pcap, flow::PORT);
+    let (requests, replies): (Vec<&[u8]>, Vec<&[u8]>) = packets
+        .iter()
+        .partition(|p| p.len() > 10 && p[8..10] == [0, 0]);
+    let mut joined = Vec::new();
+    for (i, packet) in requests.iter().take(8).enumerate() {
+        save(root, "flow_transmit", &format!("virgil_{i}"), packet);
+        joined.extend_from_slice(packet);
+        joined.push(0xA5);
+    }
+    save(root, "flow_transmit", "virgil_all", &joined);
+    let setup = [0x61u8, 0x62, 0x63, 0x64, 0xE1, 0xE2, 0x45, 0x00];
+    for (i, reply) in replies.iter().take(4).enumerate() {
+        let mut seed = setup.to_vec();
+        seed.extend_from_slice(reply);
+        save(root, "flow_receive", &format!("virgil_reply_{i}"), &seed);
+    }
+    let mut buf = [0u8; 64];
+    let header = flow::parse_header(requests[0]).unwrap();
+    let n = flow::encode_allocate_reply(&mut buf, &header, 0x0001, 1, 1, &[1]).unwrap();
+    let mut seed = setup.to_vec();
+    seed.extend_from_slice(&buf[..n]);
+    save(root, "flow_receive", "ours", &seed);
 }

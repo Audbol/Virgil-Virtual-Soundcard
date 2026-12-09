@@ -1,7 +1,11 @@
 //! A device a controller can see and change: ARC requests answered on 4440,
 //! the control address on the cmc port (8800), heartbeats, change notices
 //! and answers to status queries sent from 8700, and the device published
-//! over mDNS.
+//! over mDNS. It also sets up audio flows on 4455: it answers other
+//! devices' flow requests for its transmit channels, asks transmitters for
+//! the channels its receive channels are routed to (found over mDNS), sends
+//! receivers' keepalives and hands the flows to the audio thread
+//! ([`crate::audio`]).
 //!
 //! Not on the audio path: this runs on an ordinary thread. Each socket gets a
 //! small receiving thread that hands datagrams to the one thread driving
@@ -19,17 +23,67 @@ use std::time::{Duration, Instant};
 use dante_proto::arc;
 use dante_proto::conmon::{self, Group, Link, Monitor};
 use dante_proto::control::{Control, Event};
-use dante_proto::discovery::{self, TxChannel};
-use dante_proto::mdns::{self, Endpoint, Responder};
+use dante_proto::discovery::{self, ChanInfo, TxChannel};
+use dante_proto::flow;
+use dante_proto::mdns::{self, Browser, Endpoint, Responder};
+use dante_proto::media::{self, Encoding};
+use dante_proto::receive::{self, Location};
+use dante_proto::transmit::{self, Transmitter};
 
 use socket2::{Domain, Protocol, Socket, Type};
 
+use crate::audio::{self, Audio, Plan, Ring, RxFlow, TxFlow};
 use crate::mdns::MdnsSocket;
+use crate::sys;
 
 /// How long a receiving thread waits before it checks whether to stop.
 const RECEIVE_SLICE: Duration = Duration::from_millis(200);
 /// The manufacturer and model a device publishes.
 const MAKER: &str = "virgil-dante";
+/// How often a receiver sends keepalives, ms: released Virgil sends one
+/// every 250 ms (`docs/protocol-facts.md` section 5).
+const KEEPALIVE_INTERVAL: u64 = 250;
+/// Most receive flows, hence receive sockets.
+const MAX_RX_FLOWS: u16 = 64;
+
+/// How the audio runs.
+#[derive(Clone, Debug)]
+pub struct AudioSettings {
+    /// Sample rate, Hz (48 000; what the device publishes).
+    pub sample_rate: u32,
+    /// Wake-up period of the audio thread, ns.
+    pub tick_ns: i64,
+    /// Frame `f` of the transmit ring goes out at media time `f` + this.
+    pub send_delay_ns: i64,
+    /// Frames in each ring (rounded up to a power of two).
+    pub ring_frames: usize,
+    /// Frames per packet asked of transmitters (released Virgil asks 32).
+    pub frames_per_packet: u16,
+    /// Channels per flow asked of transmitters (released Virgil asks 8).
+    pub flow_slots: u16,
+    /// Most flows other devices may take from this one.
+    pub max_tx_flows: u16,
+    /// Media time, ns.
+    pub clock: fn() -> i64,
+    /// `SCHED_FIFO` priority for the audio thread, if allowed.
+    pub realtime: Option<i32>,
+}
+
+impl Default for AudioSettings {
+    fn default() -> Self {
+        AudioSettings {
+            sample_rate: 48_000,
+            tick_ns: 1_000_000,
+            send_delay_ns: 0,
+            ring_frames: 16_384,
+            frames_per_packet: 32,
+            flow_slots: 8,
+            max_tx_flows: 32,
+            clock: sys::tai_ns,
+            realtime: Some(60),
+        }
+    }
+}
 
 /// What a device is and where it listens.
 #[derive(Clone, Debug)]
@@ -58,6 +112,10 @@ pub struct Config {
     /// netmask, link speed. [`Config::new`] fills in the address,
     /// [`Config::with_mac`] the MAC.
     pub link: Link,
+    /// Flow-control port (4455).
+    pub flow_port: u16,
+    /// Audio.
+    pub audio: AudioSettings,
     /// Keeps every request received, for [`Device::pop_trace`].
     pub trace: bool,
 }
@@ -81,6 +139,8 @@ impl Config {
                 address: ip,
                 ..Link::default()
             },
+            flow_port: flow::PORT,
+            audio: AudioSettings::default(),
             trace: false,
         }
     }
@@ -117,6 +177,18 @@ pub struct Stats {
     pub heartbeats: u64,
     /// Notices sent.
     pub notices: u64,
+    /// Flow requests other devices sent us.
+    pub flow_requests_in: u64,
+    /// Answers to them.
+    pub flow_answers: u64,
+    /// Flow requests we sent.
+    pub flow_requests_out: u64,
+    /// Replies to ours.
+    pub flow_replies: u64,
+    /// Keepalives sent for flows we receive.
+    pub keepalives_sent: u64,
+    /// Keepalives heard for flows we send.
+    pub keepalives_heard: u64,
     /// mDNS name conflicts.
     pub conflicts: u64,
     /// Datagrams that could not be sent.
@@ -126,7 +198,7 @@ pub struct Stats {
 /// A request the device received, kept when [`Config::trace`] is set.
 #[derive(Clone, Debug)]
 pub struct Trace {
-    /// `"arc"`, `"cmc"`, `"control"` or `"mdns"` (queries only).
+    /// `"arc"`, `"cmc"`, `"control"`, `"flow"` or `"mdns"` (queries only).
     pub socket: &'static str,
     /// Who sent it.
     pub from: SocketAddr,
@@ -142,6 +214,8 @@ enum Incoming {
     Arc(Vec<u8>, SocketAddr),
     Cmc(Vec<u8>, SocketAddr),
     Control(Vec<u8>, SocketAddr),
+    Flow(Vec<u8>, SocketAddr),
+    Media(Vec<u8>, SocketAddr),
 }
 
 /// A running device.
@@ -160,6 +234,17 @@ pub struct Device {
     arc: UdpSocket,
     cmc: UdpSocket,
     control_socket: UdpSocket,
+    flow_socket: UdpSocket,
+    transmitter: Transmitter,
+    receiver: receive::Receiver,
+    browser: Browser,
+    audio: Audio,
+    /// Clones of the receive sockets, to send keepalives from.
+    rx_sockets: Vec<UdpSocket>,
+    rx_ports: Vec<u16>,
+    tx_ring: Arc<Ring>,
+    rx_ring: Arc<Ring>,
+    next_keepalive: u64,
     incoming: Receiver<Incoming>,
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
@@ -256,6 +341,40 @@ fn forward(
     })
 }
 
+/// Hands on what comes back to the transmit sockets (receivers'
+/// keepalives). One thread looks at every socket each 50 ms rather than a
+/// thread per socket; keepalives come every 250 ms.
+fn keepalives_in(
+    sockets: Vec<UdpSocket>,
+    to: Sender<Incoming>,
+    stop: Arc<AtomicBool>,
+) -> io::Result<JoinHandle<()>> {
+    for socket in &sockets {
+        socket.set_nonblocking(true)?;
+    }
+    Ok(std::thread::spawn(move || {
+        let mut buf = vec![0u8; 2048];
+        while !stop.load(Ordering::Relaxed) {
+            for socket in &sockets {
+                // Windows reports an ICMP error for an earlier send as an
+                // error here; the next datagram is still there.
+                for _ in 0..64 {
+                    match socket.recv_from(&mut buf) {
+                        Ok((n, from)) => {
+                            if to.send(Incoming::Media(buf[..n].to_vec(), from)).is_err() {
+                                return;
+                            }
+                        }
+                        Err(e) if e.kind() == io::ErrorKind::WouldBlock => break,
+                        Err(_) => {}
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }))
+}
+
 /// The discovery record of `control`'s current state.
 fn record<'a>(
     config: &Config,
@@ -295,6 +414,29 @@ impl Device {
         let control_socket =
             udp_or_alternate("control", config.interface, &mut config.control_port)?;
         socket2::SockRef::from(&control_socket).set_multicast_if_v4(&config.interface)?;
+        let flow_socket = udp("flow control", config.interface, config.flow_port)?;
+        // Every flow gets a socket of its own each way: receivers tell flows
+        // apart by their source port and send keepalives back to it
+        // (`docs/protocol-facts.md` section 5). Transmit flow k uses
+        // socket k - 1.
+        let tx_sockets = (0..config.audio.max_tx_flows)
+            .map(|_| udp("media", config.interface, 0))
+            .collect::<io::Result<Vec<_>>>()?;
+        let tx_clones = tx_sockets
+            .iter()
+            .map(UdpSocket::try_clone)
+            .collect::<io::Result<Vec<_>>>()?;
+        let mut rx_sockets = Vec::new();
+        let mut rx_ports = Vec::new();
+        for _ in 0..config.rx.min(MAX_RX_FLOWS) {
+            let socket = udp("media", config.interface, 0)?;
+            rx_ports.push(socket.local_addr()?.port());
+            rx_sockets.push(socket);
+        }
+        let rx_clones = rx_sockets
+            .iter()
+            .map(UdpSocket::try_clone)
+            .collect::<io::Result<Vec<_>>>()?;
 
         let (to, incoming) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -332,10 +474,52 @@ impl Device {
         ));
         threads.push(forward(
             control_socket.try_clone()?,
-            to,
+            to.clone(),
             stop.clone(),
             Incoming::Control,
         ));
+        threads.push(forward(
+            flow_socket.try_clone()?,
+            to.clone(),
+            stop.clone(),
+            Incoming::Flow,
+        ));
+        threads.push(keepalives_in(tx_clones, to, stop.clone())?);
+
+        let settings = &config.audio;
+        let tx_ring = Arc::new(Ring::new(usize::from(config.tx), settings.ring_frames));
+        let rx_ring = Arc::new(Ring::new(usize::from(config.rx), settings.ring_frames));
+        let audio = Audio::start(
+            audio::Config {
+                sample_rate: settings.sample_rate,
+                encoding: Encoding::Pcm24,
+                clock: settings.clock,
+                tick_ns: settings.tick_ns,
+                send_delay_ns: settings.send_delay_ns,
+                tx: tx_ring.clone(),
+                rx: rx_ring.clone(),
+                realtime: settings.realtime,
+            },
+            tx_sockets,
+            rx_sockets,
+        )?;
+        let transmitter = Transmitter::new(transmit::Config {
+            channels: config.tx,
+            sample_rate: settings.sample_rate,
+            encoding: Encoding::Pcm24,
+            max_flows: settings.max_tx_flows,
+            max_slots: config.tx.max(1),
+        });
+        let receiver = receive::Receiver::new(receive::Config {
+            channels: config.rx,
+            host_name: config.name.clone(),
+            address: config.interface.octets(),
+            sample_rate: settings.sample_rate,
+            encoding: Encoding::Pcm24,
+            frames_per_packet: settings.frames_per_packet,
+            slots: settings.flow_slots,
+            ports: rx_ports.clone(),
+        });
 
         let seed = u64::from(u32::from(config.interface)) ^ u64::from(std::process::id());
         let responder = Responder::new(control.name(), config.interface.octets(), seed)
@@ -354,6 +538,16 @@ impl Device {
             arc,
             cmc,
             control_socket,
+            flow_socket,
+            transmitter,
+            receiver,
+            browser: Browser::new(seed ^ 0x5EED),
+            audio,
+            rx_sockets: rx_clones,
+            rx_ports,
+            tx_ring,
+            rx_ring,
+            next_keepalive: 0,
             incoming,
             stop,
             threads,
@@ -363,7 +557,158 @@ impl Device {
             seed,
         };
         device.publish(0)?;
+        device.update_plan();
         Ok(device)
+    }
+
+    /// The samples this device sends, indexed by media frame: write frame
+    /// `f` before media time `f` + the send delay.
+    pub fn tx_ring(&self) -> &Arc<Ring> {
+        &self.tx_ring
+    }
+
+    /// The samples this device receives, indexed by media frame.
+    pub fn rx_ring(&self) -> &Arc<Ring> {
+        &self.rx_ring
+    }
+
+    /// The audio thread's counters.
+    pub fn audio_stats(&self) -> &audio::Stats {
+        &self.audio.shared().stats
+    }
+
+    /// Whether the audio thread is still running.
+    pub fn audio_running(&self) -> bool {
+        self.audio.is_running()
+    }
+
+    /// The flows other devices take from this one.
+    pub fn tx_flows(&self) -> &[transmit::Flow] {
+        self.transmitter.flows()
+    }
+
+    /// The flows this device asked for.
+    pub fn rx_flows(&self) -> &[receive::Flow] {
+        self.receiver.flows()
+    }
+
+    /// Hands the audio thread the current flows.
+    fn update_plan(&mut self) {
+        let tx = self
+            .transmitter
+            .flows()
+            .iter()
+            .map(|f| TxFlow {
+                key: (f.id, f.generation),
+                socket: usize::from(f.id) - 1,
+                destination: SocketAddrV4::new(f.destination.address.into(), f.destination.port),
+                slots: f.slots.clone(),
+                frames_per_packet: f.frames_per_packet,
+            })
+            .collect();
+        let rx = self
+            .receiver
+            .flows()
+            .iter()
+            .filter_map(|f| {
+                Some(RxFlow {
+                    socket: self.rx_ports.iter().position(|p| *p == f.port)?,
+                    source: f.address.into(),
+                    channels: f.rx.clone(),
+                    frames_per_packet: self.config.audio.frames_per_packet,
+                })
+            })
+            .collect();
+        self.audio.set_plan(Plan {
+            tx,
+            rx,
+            tx_latency_ns: i64::from(self.control.latency_ns()),
+            rx_latency_ns: i64::from(self.control.rx_latency_ns),
+        });
+    }
+
+    /// Where each routed transmit channel is, from what mDNS found; asks
+    /// for the ones not found.
+    fn refresh_locations(&mut self, now: u64) {
+        let mut routed: Vec<(String, String)> = Vec::new();
+        for slot in self.control.rx() {
+            if let Some((c, d)) = &slot.source {
+                if !routed.iter().any(|(rc, rd)| rc == c && rd == d) {
+                    routed.push((c.clone(), d.clone()));
+                }
+            }
+        }
+        for (channel, device) in routed {
+            let label = chan_label(&channel, &device);
+            let Ok(name) = mdns::local_name(&[&label, discovery::CHAN[0], discovery::CHAN[1]])
+            else {
+                continue;
+            };
+            let instance = self.browser.instance(&name);
+            let id = instance.txt().and_then(|t| ChanInfo::parse(&t).id);
+            let location = match (instance.address, instance.port, id) {
+                (Some(address), Some(port), Some(channel)) => Some(Location {
+                    address,
+                    port,
+                    channel,
+                }),
+                _ => None,
+            };
+            if location.is_none() {
+                let _ = self.browser.resolve(&name, now);
+            }
+            self.receiver.locate(&channel, &device, location);
+        }
+    }
+
+    /// Moves the flows on: requests to send, statuses for the controller,
+    /// a new plan for the audio thread when anything changed.
+    fn flows(&mut self, now: u64) {
+        self.transmitter.expire(now);
+        self.receiver.poll(now);
+        while let Some((address, port, request)) = self.receiver.pop_transmit() {
+            let to = SocketAddr::from((address, port));
+            if Self::send(&self.flow_socket, &request, to, &mut self.stats.send_errors) {
+                self.stats.flow_requests_out += 1;
+            }
+        }
+        let tx_changed = !self.transmitter.take_changes().is_empty();
+        if self.receiver.take_changed() || tx_changed {
+            self.update_plan();
+        }
+        for n in 1..=self.config.rx {
+            self.control.set_rx_status(n, self.receiver.status(n));
+        }
+        while let Some(event) = self.control.pop_event() {
+            self.monitor.on_event(event);
+            self.events.push_back(event);
+        }
+        self.keepalives(now);
+    }
+
+    /// Sends each receive flow's keepalive to where its media comes from.
+    fn keepalives(&mut self, now: u64) {
+        if now < self.next_keepalive {
+            return;
+        }
+        self.next_keepalive = now + KEEPALIVE_INTERVAL;
+        let sources = &self.audio.shared().sources;
+        for flow in self.receiver.flows() {
+            let Some(i) = self.rx_ports.iter().position(|p| *p == flow.port) else {
+                continue;
+            };
+            let source = audio::unpack(sources[i].load(Ordering::Relaxed));
+            if let Some(source) = source {
+                if Self::send(
+                    &self.rx_sockets[i],
+                    media::VIRGIL_KEEPALIVE,
+                    source.into(),
+                    &mut self.stats.send_errors,
+                ) {
+                    self.stats.keepalives_sent += 1;
+                }
+            }
+        }
     }
 
     /// Milliseconds since [`Device::start`].
@@ -471,15 +816,29 @@ impl Device {
 
     /// Acts on what the last request changed.
     fn on_events(&mut self, now: u64) -> io::Result<()> {
-        let mut rename = false;
+        let (mut rename, mut routes, mut latency) = (false, false, false);
         while let Some(event) = self.control.pop_event() {
             self.monitor.on_event(event);
             match event {
                 Event::DeviceName => rename = true,
                 Event::TxName(n) if !rename => self.republish_channel(n, false, now),
+                Event::Routed(n) | Event::Unrouted(n) => {
+                    let source = self.control.rx()[usize::from(n) - 1].source.clone();
+                    let source = source.as_ref().map(|(c, d)| (c.as_str(), d.as_str()));
+                    self.receiver.set_route(n, source);
+                    routes = true;
+                }
+                Event::Latency => latency = true,
                 _ => {}
             }
             self.events.push_back(event);
+        }
+        if routes {
+            self.refresh_locations(now);
+            self.flows(now);
+        }
+        if latency {
+            self.update_plan();
         }
         if rename {
             self.publish(now)?;
@@ -502,6 +861,11 @@ impl Device {
 
     fn flush(&mut self) {
         while let Some(transmit) = self.responder.pop_transmit() {
+            if self.mdns.send(&transmit).is_err() {
+                self.stats.send_errors += 1;
+            }
+        }
+        while let Some(transmit) = self.browser.pop_transmit() {
             if self.mdns.send(&transmit).is_err() {
                 self.stats.send_errors += 1;
             }
@@ -545,6 +909,11 @@ impl Device {
         match incoming {
             Incoming::Mdns(packet, from) => {
                 self.responder.handle(now, &packet, from);
+                self.browser.handle(now, &packet);
+                if self.control.rx().iter().any(|s| s.source.is_some()) {
+                    self.refresh_locations(now);
+                    self.flows(now);
+                }
                 let query =
                     dante_proto::dns::Message::parse(&packet).is_ok_and(|m| !m.is_response());
                 if query {
@@ -588,6 +957,42 @@ impl Device {
                 }
                 self.trace("control", from, &packet, None);
             }
+            Incoming::Flow(packet, from) => {
+                let SocketAddr::V4(from4) = from else {
+                    return Ok(());
+                };
+                let request = flow::parse_header(&packet).is_ok_and(|h| h.is_request());
+                let mut answer = None;
+                if request {
+                    self.stats.flow_requests_in += 1;
+                    let mut out = [0u8; flow::MAX_PACKET];
+                    if let Some(n) = self.transmitter.answer(now, &packet, &mut out) {
+                        if Self::send(
+                            &self.flow_socket,
+                            &out[..n],
+                            from,
+                            &mut self.stats.send_errors,
+                        ) {
+                            self.stats.flow_answers += 1;
+                        }
+                        answer = Some(out[..n].to_vec());
+                    }
+                } else if self.receiver.on_reply(now, from4.ip().octets(), &packet) {
+                    self.stats.flow_replies += 1;
+                }
+                self.trace("flow", from, &packet, answer.as_deref());
+                self.flows(now);
+            }
+            Incoming::Media(packet, from) => {
+                if let SocketAddr::V4(from) = from {
+                    if self
+                        .transmitter
+                        .heard(now, from.ip().octets(), from.port(), &packet)
+                    {
+                        self.stats.keepalives_heard += 1;
+                    }
+                }
+            }
         }
         self.flush();
         Ok(())
@@ -599,16 +1004,26 @@ impl Device {
         loop {
             let now = self.now();
             self.responder.poll(now);
+            self.browser.poll(now);
             self.monitor.poll(now, &self.control);
+            self.flows(now);
             self.flush();
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() || stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
                 return Ok(());
             }
-            let next = [self.responder.next_timeout(), self.monitor.next_timeout()]
-                .into_iter()
-                .flatten()
-                .min();
+            let keepalive = (!self.receiver.flows().is_empty()).then_some(self.next_keepalive);
+            let next = [
+                self.responder.next_timeout(),
+                self.browser.next_timeout(),
+                self.monitor.next_timeout(),
+                self.transmitter.next_timeout(),
+                self.receiver.next_timeout(),
+                keepalive,
+            ]
+            .into_iter()
+            .flatten()
+            .min();
             let wait = next
                 .map_or(left, |at| Duration::from_millis(at.saturating_sub(now)))
                 .min(left)
@@ -635,6 +1050,13 @@ impl Device {
     }
 
     fn close(&mut self) {
+        self.receiver.clear();
+        while let Some((address, port, request)) = self.receiver.pop_transmit() {
+            let to = SocketAddr::from((address, port));
+            Self::send(&self.flow_socket, &request, to, &mut self.stats.send_errors);
+        }
+        self.transmitter.clear();
+        self.audio.stop();
         self.responder.shutdown();
         self.monitor.stop();
         self.flush();

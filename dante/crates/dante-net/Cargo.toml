@@ -11,6 +11,10 @@ publish = false
 dante-proto = { path = "../dante-proto" }
 socket2 = { version = "0.5", features = ["all"] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# clock_gettime(CLOCK_TAI), clock_nanosleep, sendmmsg and recvmmsg.
+libc = "0.2"
+
 [dev-dependencies]
 # The `device` example looks up the interface's MAC for the device id.
 network-interface = "2.0"

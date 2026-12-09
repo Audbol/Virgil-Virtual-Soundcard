@@ -22,6 +22,8 @@ pub mod dns;
 pub mod flow;
 pub mod mdns;
 pub mod media;
+pub mod receive;
+pub mod transmit;
 pub mod wire;
 
 #[cfg(test)]
@@ -36,6 +38,14 @@ pub(crate) mod testutil {
     /// The M3 control probe of a 4 x 4 Virgil 0.8.7.
     pub const CONTROL_4CH: &[u8] =
         include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-m3-control-4ch.pcap");
+
+    /// Flow control between two 64-channel Virgil 0.8.7.
+    pub const FLOWS_64CH: &[u8] =
+        include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-control-64ch.pcap");
+
+    /// Two 2-channel Virgil 0.8.7 exchanging media (cut to 200 packets).
+    pub const MEDIA_2CH: &[u8] =
+        include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-m4-media-2ch.pcap");
 
     /// UDP payloads to or from port 5353 in a pcap file with Ethernet framing.
     pub fn mdns_payloads(pcap: &[u8]) -> Vec<&[u8]> {

@@ -438,7 +438,8 @@ pub enum Event {
 #[derive(Clone, Debug)]
 struct Pending {
     due: u64,
-    answers: Vec<usize>,
+    /// Each answer with when it was asked for.
+    answers: Vec<(usize, u64)>,
 }
 
 /// Publishes a host's address and its DNS-SD services.
@@ -647,7 +648,45 @@ impl Responder {
         self.poll_announcements(now);
         if self.pending.as_ref().is_some_and(|p| p.due <= now) {
             if let Some(pending) = self.pending.take() {
-                self.send_answers(now, &pending.answers, Destination::Multicast, None);
+                let mut ready = Vec::new();
+                let mut later = Vec::new();
+                for (i, asked) in pending.answers {
+                    match self.entries.get(i).and_then(|e| e.last_multicast) {
+                        // Gone out since it was asked for.
+                        Some(t) if t >= asked => {}
+                        Some(t) if now < t + RATE_LIMIT => later.push((i, asked)),
+                        _ => ready.push(i),
+                    }
+                }
+                if !ready.is_empty() {
+                    self.send_answers(now, &ready, Destination::Multicast, None);
+                }
+                self.defer(&later, None);
+            }
+        }
+    }
+
+    /// Adds answers to the delayed ones, due at `due` or, for a record
+    /// multicast less than a second ago, once the second has passed.
+    fn defer(&mut self, answers: &[(usize, u64)], due: Option<u64>) {
+        let held = answers
+            .iter()
+            .filter_map(|&(i, asked)| {
+                let free = self.entries.get(i)?.last_multicast? + RATE_LIMIT;
+                (free > asked).then_some(free)
+            })
+            .min();
+        let Some(due) = due.into_iter().chain(held).min() else {
+            return;
+        };
+        let pending = self.pending.get_or_insert(Pending {
+            due,
+            answers: Vec::new(),
+        });
+        pending.due = pending.due.min(due);
+        for &(i, asked) in answers {
+            if !pending.answers.iter().any(|&(j, _)| j == i) {
+                pending.answers.push((i, asked));
             }
         }
     }
@@ -914,11 +953,20 @@ impl Responder {
             return;
         }
         if !probe {
-            answers.retain(|&i| {
-                self.entries[i]
-                    .last_multicast
-                    .map_or(true, |t| now >= t + RATE_LIMIT)
+            // A record goes out at most once a second (RFC 6762 §6). One
+            // asked for again sooner waits for the second to pass rather
+            // than being left out: released Virgil asks twice within half a
+            // second and does not use the first answer
+            // (`docs/protocol-facts.md` section 2).
+            let mut held = Vec::new();
+            answers.retain(|&i| match self.entries[i].last_multicast {
+                Some(t) if now < t + RATE_LIMIT => {
+                    held.push((i, now));
+                    false
+                }
+                _ => true,
             });
+            self.defer(&held, None);
         }
         if answers.is_empty() {
             return;
@@ -928,16 +976,17 @@ impl Responder {
             return;
         }
         let delay = self.rng.range(20, 120);
+        let answers: Vec<(usize, u64)> = answers.iter().map(|&i| (i, now)).collect();
         match &mut self.pending {
-            Some(pending) => answers
-                .iter()
-                .for_each(|i| push_unique(&mut pending.answers, i)),
-            None => {
-                self.pending = Some(Pending {
-                    due: now + delay,
-                    answers,
-                })
+            // Joins the answers already waiting, as before.
+            Some(pending) => {
+                for &(i, asked) in &answers {
+                    if !pending.answers.iter().any(|&(j, _)| j == i) {
+                        pending.answers.push((i, asked));
+                    }
+                }
             }
+            None => self.defer(&answers, Some(now + delay)),
         }
     }
 

@@ -5,5 +5,7 @@
 
 pub use dante_proto;
 
+pub mod audio;
 pub mod device;
 pub mod mdns;
+pub mod sys;
