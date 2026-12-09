@@ -88,6 +88,14 @@ requests for each opcode.
   it disabled the dialog is gone, the primary interface shows green and
   the household PC's two devices appear. (Ruled out first: FlowPatch, the three
   disconnected adapters with 169.254 addresses, IPv6, routes.)
+- **Device Info complete, 2026-12-09:** the device now answers the
+  monitoring service's status queries on its control port: Dante model
+  (0x0061) and make and model (0x00C1) at once, interface (0x0013) 100 ms
+  later, all to 224.0.0.231:8702, in netaudio's layouts. Dante Controller's
+  Device Info then shows vd-id's primary address and link speed
+  (192.168.1.65, 1Gbps), like released Virgil's row. The clock query
+  (0x0021) is still unanswered; Clock Status shows the device anyway. The
+  `device` example takes `--speed` (read from /sys/class/net on Linux).
 - **M3 hardware check passed, 2026-12-09:** Dante Controller 4.16.1.5 on the
   owner's PC (WSL adapter disabled, Virgil stopped) shows our device vd-id in
   the routing grid with its four transmit and four receive channels, in

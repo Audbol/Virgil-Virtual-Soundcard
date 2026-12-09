@@ -1,6 +1,7 @@
 //! A device a controller can see and change: ARC requests answered on 4440,
-//! the control address on the cmc port (8800), heartbeats and change notices
-//! sent from 8700, and the device published over mDNS.
+//! the control address on the cmc port (8800), heartbeats, change notices
+//! and answers to status queries sent from 8700, and the device published
+//! over mDNS.
 //!
 //! Not on the audio path: this runs on an ordinary thread. Each socket gets a
 //! small receiving thread that hands datagrams to the one thread driving
@@ -16,7 +17,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dante_proto::arc;
-use dante_proto::conmon::{self, Group, Monitor};
+use dante_proto::conmon::{self, Group, Link, Monitor};
 use dante_proto::control::{Control, Event};
 use dante_proto::discovery::{self, TxChannel};
 use dante_proto::mdns::{self, Endpoint, Responder};
@@ -53,6 +54,10 @@ pub struct Config {
     /// Where heartbeats and notices come from, and the control address the
     /// cmc port gives out (8700).
     pub control_port: u16,
+    /// The interface the answer to a status query reports: MAC, address,
+    /// netmask, link speed. [`Config::new`] fills in the address,
+    /// [`Config::with_mac`] the MAC.
+    pub link: Link,
     /// Keeps every request received, for [`Device::pop_trace`].
     pub trace: bool,
 }
@@ -72,15 +77,21 @@ impl Config {
             arc_port: arc::PORT,
             cmc_port: conmon::CMC_PORT,
             control_port: conmon::CONTROL_PORT,
+            link: Link {
+                address: ip,
+                ..Link::default()
+            },
             trace: false,
         }
     }
 }
 
 impl Config {
-    /// Sets the id to `mac` followed by two zero bytes.
+    /// Sets the id to `mac` followed by two zero bytes, and the MAC the
+    /// status answers report.
     pub fn with_mac(mut self, mac: [u8; 6]) -> Self {
         self.id = [mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 0];
+        self.link.mac = mac;
         self
     }
 }
@@ -96,8 +107,12 @@ pub struct Stats {
     pub cmc_in: u64,
     /// cmc answers sent.
     pub cmc_out: u64,
-    /// Datagrams received on the control port (traced, not answered).
+    /// Datagrams received on the control port.
     pub control_in: u64,
+    /// Status queries among them that the device answers.
+    pub status_queries: u64,
+    /// Answers to status queries sent.
+    pub status_answers: u64,
     /// Heartbeats sent.
     pub heartbeats: u64,
     /// Notices sent.
@@ -111,13 +126,14 @@ pub struct Stats {
 /// A request the device received, kept when [`Config::trace`] is set.
 #[derive(Clone, Debug)]
 pub struct Trace {
-    /// `"arc"`, `"cmc"` or `"mdns"` (queries only).
+    /// `"arc"`, `"cmc"`, `"control"` or `"mdns"` (queries only).
     pub socket: &'static str,
     /// Who sent it.
     pub from: SocketAddr,
     /// The datagram.
     pub request: Vec<u8>,
-    /// The answer sent to the sender, if one was (never for mDNS).
+    /// The answer sent to the sender, if one was (never for mDNS, nor for
+    /// status queries, whose answers go to 224.0.0.231:8702).
     pub answer: Option<Vec<u8>>,
 }
 
@@ -324,8 +340,10 @@ impl Device {
         let seed = u64::from(u32::from(config.interface)) ^ u64::from(std::process::id());
         let responder = Responder::new(control.name(), config.interface.octets(), seed)
             .map_err(|e| invalid(format!("mDNS name: {e}")))?;
+        let mut monitor = Monitor::new(config.id, 0);
+        monitor.set_link(config.link);
         let mut device = Device {
-            monitor: Monitor::new(config.id, 0),
+            monitor,
             published: Vec::new(),
             published_latency: control.latency_ns(),
             control,
@@ -504,6 +522,11 @@ impl Device {
                     conmon::NOTICE_PORT,
                     &mut self.stats.notices,
                 ),
+                Group::Status => (
+                    conmon::NOTICE_GROUP,
+                    conmon::NOTICE_PORT,
+                    &mut self.stats.status_answers,
+                ),
             };
             let to = SocketAddr::from((address, port));
             if Self::send(
@@ -559,6 +582,10 @@ impl Device {
             }
             Incoming::Control(packet, from) => {
                 self.stats.control_in += 1;
+                let query = conmon::parse_query(&packet);
+                if query.is_some_and(|q| self.monitor.on_query(now, q)) {
+                    self.stats.status_queries += 1;
+                }
                 self.trace("control", from, &packet, None);
             }
         }

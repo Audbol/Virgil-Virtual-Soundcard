@@ -739,6 +739,13 @@ CAPTURE**: Dante Controller renaming a channel and changing latency.
   primary address and link speed stayed blank, while released Virgil's row
   showed its address and 1 Gbps [cap] (same file; window captures of
   2026-12-09, not kept).
+* With the Dante model, make-and-model and interface queries answered (see
+  "Status queries and their answers"), Device Info showed the device's
+  primary address and link speed (192.168.1.65, 1Gbps). The monitoring
+  service then sent each query twice, in this order: 0x0061, 0x00C1, 0x0013,
+  0x0021, and repeated only the unanswered clock query, at +2 s and +5 s;
+  then nothing came to the control port up to 138 s, where unanswered
+  queries had come every 15 s [cap] (same file, the last run).
 * A device id that the monitoring service already knew was read 0.25 s
   after start. A new id got the monitoring request 0x1001 at once but was
   read only at 176.7 s, 0.25 s after the PC's mDNS responder queried the SRV
@@ -811,6 +818,64 @@ device id at 12 [na] `endpoint_control/monitoring.rs` (`Manager::response`,
   queries come from the same port with process 0x2C6C, numbered in the same
   sequence as Dante Controller's ARC requests [cap]
   `captures/owner-pc/dante-controller-reads-2026-12-09.txt`.
+
+### Status queries and their answers
+
+A status query is the 24-byte 8702 header (0xFFFF, length = the whole
+packet, sequence, process, id, `Audinate`) and a body from offset 24:
+revision (u16), operation (u16), then [na] `monitoring.rs`
+(`StatusQuery::decode`):
+
+| Operation | Revisions | Body | Answer |
+|---|---|---|---|
+| 0x0061 Dante model | 0x073E, 0x073A, 0x0731 | 8 bytes: u32 0 at 4 | 0x0060 |
+| 0x0013 interface | 0x073E, 0x073A | 16 bytes: u32 100 at 4, then 8 zero bytes | 0x0011 |
+| 0x0021 clock | 0x073E, 0x073A | 68 bytes: u32 100 at 4, zero words at 8 and 32, zeros from 40 | 0x0020 |
+| 0x0041 statistics | 0x073E, 0x073A | 8 bytes: u32 100 at 4 | 0x0040 |
+
+* 0x00C1 asks for make and model: netaudio's `MakeModel` command sends body
+  `0x0731, 0x00C1, u32 0` and waits for opcode 0x00C0 [na]
+  `commands/settings.rs` (`build_make_model`, beside `build_dante_model`
+  with 0x0061), `spec/managed.rs` (response opcodes 0x0060 and 0x00C0).
+  Dante's monitoring service sent `0x073A, 0x00C1, u32 0` [cap] (see above).
+* Its interface and clock queries had the bodies in the table, with
+  revision 0x073A [cap] (same file, the last run).
+* The answer is an 8702 message with the device's own next sequence number
+  (not the query's), sent to 224.0.0.231:8702 and to each status subscriber;
+  netaudio's endpoint answers the version query at once and the others 100
+  ms later [na] `monitoring.rs` (`publication`, `delay_nanoseconds`),
+  `packages/netaudio-endpoint/src/virtual_endpoint/runtime.rs`
+  (`Channel::Control`, `status_ready`). Queries come in on the control port
+  (the address from the 0x1001 answer) [na] (same file); [cap].
+* netaudio's endpoint writes record version 0x073C in its answers; its 0x0060
+  answer has the same field offsets as the start-up "Dante model" message
+  below, in a 256-byte record [na] `monitoring.rs` (`STATUS_MESSAGE`,
+  `answer_status_query`). Dante Controller showed the platform version from
+  our start-up 0x0060 message, which uses Virgil's version 0x072A and
+  232 bytes (4.1.6.2, see "Shown by Dante Controller").
+
+**0x0011 interface**, 96 bytes as netaudio's endpoint sends it [na]
+`monitoring.rs` (`answer_status_query`), read by netaudio's parser
+[na] `responses/network.rs` (`parse_interface_status`),
+`responses/conmon_common.rs` (`CONMON_INTERFACE_*`). Offsets from the start
+of the packet:
+
+| Offset | Size | Field |
+|---|---|---|
+| 24 | 2 | record version, 0x073C |
+| 26 | 2 | 0x0011 |
+| 32 | 2 | interface count, 1 to 8 |
+| 36 | 4 | link speed, Mbit/s (0 when unknown) |
+| 40 | 28 | one record per interface (below) |
+| 64 | 2 | size of a configuration entry, 24 |
+| 66 | 2 | offset of the configuration entries from 24, 48 |
+| 68 | 2 | redundancy flags, 0 |
+| 72 | 24 | configuration entry per interface; mode word 0 = nothing pending |
+
+Interface record: mode (u16) at 0, MAC at 2, IPv4 address at 8, netmask at
+12, DNS server at 16, gateway at 20. netaudio's endpoint writes 1 in the mode
+word when the link is up; its parser reads 1 as "dynamic" addressing, 3 as
+static, and reads the gateway and DNS server only for those two.
 
 ### Heartbeat (224.0.0.233:8708)
 

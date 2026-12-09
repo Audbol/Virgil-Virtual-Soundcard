@@ -85,6 +85,7 @@ One line per file: path, author, sources used.
 | tools/control-bench.sh | M3 session | none (the bench scripts) |
 | captures/owner-pc/dante-controller-requests-2026-12-08.txt: requests a controller on the owner's PC sent our device | M3 hardware check, `device --trace` | the owner's network |
 | captures/owner-pc/dante-controller-reads-2026-12-09.txt: what Dante Controller and its monitoring service sent our device | M3 hardware check, `device --trace` | the owner's network |
+| crates/dante-proto/src/conmon.rs status queries and answers (`parse_query`, `Link`, `Monitor::on_query`, `Monitor::interface`), their tests and fuzz/fuzz_targets/conmon.rs; docs/protocol-facts.md section 7 "Status queries and their answers" | M3 follow-up session | netaudio 3e802dca (`endpoint_control/monitoring.rs`, `responses/network.rs`, `responses/conmon_common.rs`, `commands/settings.rs`, `spec/managed.rs`, `netaudio-endpoint/src/virtual_endpoint/runtime.rs`); captures/owner-pc/dante-controller-reads-2026-12-09.txt. No code copied |
 | crates/dante-net/Cargo.toml: dev-dependency `network-interface` 2.0 (for the `device` example's MAC lookup) | M3 session | crates.io, MIT OR Apache-2.0 |
 | fuzz/fuzz_targets/{arc_device_requests,control_answer,conmon}.rs, crates/dante-proto/examples/fuzz_seeds.rs (control seeds) | M3 session | none |
 | captures/virgil-0.8.7/virgil-0.8.7-m3-bench-4ch.pcap | M3 session | tcpdump on the bench bridge during `tools/control-bench.sh 4 4`: our device and released Virgil, mDNS from Virgil only (source 6) |

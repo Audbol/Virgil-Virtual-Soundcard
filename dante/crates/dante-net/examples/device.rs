@@ -2,18 +2,21 @@
 //! heartbeats, change notices and mDNS. No audio yet. A bench tool, not part
 //! of the library.
 //!
-//!   device [--trace] [--id HEX16] IFACE_IP [NAME] [TX] [RX] [SECS]
+//!   device [--trace] [--id HEX16] [--speed MBPS] IFACE_IP [NAME] [TX] [RX] [SECS]
 //!
 //! NAME defaults to `vd-<last octet of IFACE_IP>`, TX and RX to 4, SECS to
 //! 0 (run until killed). Prints every change a controller makes, and at the
 //! end the counters. `--trace` also prints every request received: ARC and
-//! cmc requests with the answer's result, mDNS questions. `--id` sets the
-//! 8-byte device id (16 hex digits) instead of the interface's MAC + 0000.
+//! cmc requests with the answer's result, status queries, mDNS questions.
+//! `--id` sets the 8-byte device id (16 hex digits) instead of the
+//! interface's MAC + 0000. `--speed` sets the link speed the status answers
+//! report (on Linux it is read from /sys/class/net when not given).
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
 use dante_net::device::{Config, Device, Trace};
+use dante_proto::conmon::{self, Query};
 use dante_proto::control::Event;
 use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
 
@@ -46,6 +49,23 @@ fn describe_trace(t: &Trace) -> String {
                 .unwrap_or_default();
             format!("mdns from {}: {questions}", t.from)
         }
+        "control" => {
+            let query = conmon::parse_query(r);
+            let what = match query {
+                Some(q @ (Query::Clock | Query::Statistics)) => format!("{q:?}, not answered"),
+                Some(q) => format!("{q:?}, answered on 8702"),
+                None => "not a status query".into(),
+            };
+            format!(
+                "control from {}: revision {:#06x} operation {:#06x}, {} bytes, {what}
+           {}",
+                t.from,
+                word(r, 24),
+                word(r, 26),
+                r.len(),
+                hex(r)
+            )
+        }
         socket => {
             // ARC and cmc share the 10-byte header: protocol at 0, opcode
             // at 6, result at 8.
@@ -77,21 +97,31 @@ fn parse_id(hex: &str) -> Option<[u8; 8]> {
     Some(id)
 }
 
-/// The MAC of the adapter that holds `address`.
-fn mac_of(address: Ipv4Addr) -> Option<[u8; 6]> {
+/// The adapter that holds `address`: its MAC (if it has one), the
+/// address's netmask and the adapter's name.
+fn adapter_of(address: Ipv4Addr) -> Option<(Option<[u8; 6]>, Option<Ipv4Addr>, String)> {
     let interfaces = NetworkInterface::show().ok()?;
-    let interface = interfaces.iter().find(|i| {
-        i.addr
-            .iter()
-            .any(|a| matches!(a, Addr::V4(v4) if v4.ip == address))
+    let (interface, netmask) = interfaces.iter().find_map(|i| {
+        i.addr.iter().find_map(|a| match a {
+            Addr::V4(v4) if v4.ip == address => Some((i, v4.netmask)),
+            _ => None,
+        })
     })?;
-    let text = interface.mac_addr.as_deref()?;
-    let bytes: Vec<u8> = text
-        .split([':', '-'])
-        .map(|part| u8::from_str_radix(part, 16).ok())
-        .collect::<Option<_>>()?;
-    let mac: [u8; 6] = bytes.try_into().ok()?;
-    (mac != [0; 6]).then_some(mac)
+    let mac = interface.mac_addr.as_deref().and_then(|text| {
+        let bytes: Vec<u8> = text
+            .split([':', '-'])
+            .map(|part| u8::from_str_radix(part, 16).ok())
+            .collect::<Option<_>>()?;
+        let mac: [u8; 6] = bytes.try_into().ok()?;
+        (mac != [0; 6]).then_some(mac)
+    });
+    Some((mac, netmask, interface.name.clone()))
+}
+
+/// The link speed Linux reports for adapter `name`, Mbit/s.
+fn speed_of(name: &str) -> Option<u32> {
+    let text = std::fs::read_to_string(format!("/sys/class/net/{name}/speed")).ok()?;
+    text.trim().parse().ok().filter(|&s| s > 0)
 }
 
 fn main() {
@@ -129,8 +159,20 @@ fn run() -> Result<(), String> {
         id = Some(parse_id(&hex).ok_or(format!("bad id {hex}: give 16 hex digits"))?);
         args.drain(at..at + 2);
     }
+    let mut speed = None;
+    if let Some(at) = args.iter().position(|a| a == "--speed") {
+        let text = args.get(at + 1).ok_or("--speed needs Mbit/s")?.clone();
+        speed = Some(
+            text.parse::<u32>()
+                .map_err(|_| format!("bad speed {text}"))?,
+        );
+        args.drain(at..at + 2);
+    }
     let Some(interface) = args.first() else {
-        return Err("usage: device [--trace] [--id HEX16] IFACE_IP [NAME] [TX] [RX] [SECS]".into());
+        return Err(
+            "usage: device [--trace] [--id HEX16] [--speed MBPS] IFACE_IP [NAME] [TX] [RX] [SECS]"
+                .into(),
+        );
     };
     let interface: Ipv4Addr = interface
         .parse()
@@ -150,13 +192,22 @@ fn run() -> Result<(), String> {
 
     let mut config = Config::new(interface, &name, tx, rx);
     config.trace = trace;
-    match (id, mac_of(interface)) {
+    let (mac, netmask, adapter) = adapter_of(interface).unwrap_or_default();
+    if let Some(mac) = mac {
+        config = config.with_mac(mac);
+    }
+    match (id, mac) {
+        // A given id keeps the adapter's MAC in the status answers.
         (Some(id), _) => config.id = id,
-        (None, Some(mac)) => config = config.with_mac(mac),
+        (None, Some(_)) => {}
         (None, None) => eprintln!(
             "device: no MAC found for {interface}; the id is made from the address, which Dante Controller on this computer may refuse"
         ),
     }
+    if let Some(netmask) = netmask {
+        config.link.netmask = netmask.octets();
+    }
+    config.link.speed_mbps = speed.or_else(|| speed_of(&adapter)).unwrap_or(0);
     let mut device = Device::start(config).map_err(|e| e.to_string())?;
     let id: String = device
         .control
@@ -206,12 +257,15 @@ fn run() -> Result<(), String> {
     let stats = device.stats;
     device.shutdown();
     println!(
-        "arc {} in, {} out; cmc {} in, {} out; {} heartbeats, {} notices; \
-         {} mDNS conflicts, {} send errors",
+        "arc {} in, {} out; cmc {} in, {} out; control {} in, {} status queries, \
+         {} answers; {} heartbeats, {} notices; {} mDNS conflicts, {} send errors",
         stats.arc_in,
         stats.arc_out,
         stats.cmc_in,
         stats.cmc_out,
+        stats.control_in,
+        stats.status_queries,
+        stats.status_answers,
         stats.heartbeats,
         stats.notices,
         stats.conflicts,

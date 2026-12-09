@@ -66,3 +66,19 @@
 # mDNS just before the first ARC request: browses for _netaudio-web._tcp from 192.168.1.65:5353
 # at 165.93, 166.94 and 169.95 s, then at 176.47 s one query for the SRV (type 33) of every
 # _netaudio-arc._udp instance, ours included.
+
+# Same PC, later that morning: device vd-id again (id 0276640001410000, --speed 1000),
+# now answering status queries on the control port (0x0061 with 0x0060, 0x00C1 with
+# 0x00C0 at once; 0x0013 with 0x0011 100 ms later; all to 224.0.0.231:8702).
+# Status queries from 192.168.1.65:8700, all process 0000, revision 073a:
+# length, sequence, operation, the time our trace printed them (250 ms steps):
+#   0020 0225 0061 1.26   0020 0226 0061 1.26   0020 0227 00c1 1.26   0020 0228 00c1 1.26
+#   0028 0229 0013 1.26   0028 022a 0013 1.26   005c 022b 0021 1.26   005c 022c 0021 1.26
+#   005c 022d 0021 3.26   005c 022e 0021 3.26   005c 022f 0021 6.28   005c 0230 0021 6.28
+# Then no control-port datagram up to 138 s (when this was written; the run went on).
+# 0x0013 body (16 bytes): 073a 0013 00000064 then 8 zero bytes.
+# 0x0021 body (68 bytes): 073a 0021 00000064 then 60 zero bytes.
+# ARC requests as before (all answered), from two ports (55596 and 62085), at 1.26 s.
+# Dante Controller's Device Info then showed vd-id: model virgil-dante, Dante version
+# 4.1.6.2, primary address 192.168.1.65, primary link speed 1Gbps, secondary N/A
+# (window capture, not kept). Released Virgil's row on the same page: 192.168.1.80, 1Gbps.

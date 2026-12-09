@@ -1,5 +1,5 @@
-//! Monitoring: the control-address answer on the cmc port, the heartbeat
-//! and the change notices.
+//! Monitoring: the control-address answer on the cmc port, the heartbeat,
+//! the change notices and the answers to status queries.
 //!
 //! Layouts are in `docs/protocol-facts.md` section 7. They follow what
 //! released Virgil 0.8.7 sends [vcap], with field meanings from netaudio
@@ -59,6 +59,74 @@ pub mod opcode {
     pub const MAKE_MODEL: u16 = 0x00C0;
     /// Change notice.
     pub const NOTICE: u16 = 0x0102;
+    /// Interface status: link speed, MAC and addresses.
+    pub const INTERFACE: u16 = 0x0011;
+}
+
+/// The record version netaudio's endpoint writes in its status answers
+/// [na]; ours uses it in the interface answer, which Virgil never sends.
+pub const STATUS_VERSION: u16 = 0x073C;
+/// How long after its query an interface answer goes out, ms, as netaudio's
+/// endpoint waits [na].
+pub const STATUS_DELAY: u64 = 100;
+/// Answers waiting for their time; more queries than this are dropped.
+const PENDING_LIMIT: usize = 16;
+const INTERFACE_LEN: usize = 96;
+
+/// What a status query on the control port asks for
+/// (`docs/protocol-facts.md` section 7, "Status queries and their answers").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Query {
+    /// 0x0061, answered with 0x0060.
+    DanteModel,
+    /// 0x00C1, answered with 0x00C0.
+    MakeModel,
+    /// 0x0013, answered with 0x0011.
+    Interface,
+    /// 0x0021 (0x0020); not answered yet.
+    Clock,
+    /// 0x0041 (0x0040); not answered yet.
+    Statistics,
+}
+
+/// The status query in `packet`, if it is one with a revision netaudio
+/// accepts for its operation. The body after the operation is not checked.
+pub fn parse_query(packet: &[u8]) -> Option<Query> {
+    if packet.len() < 28
+        || u16_at(packet, 0)? != MANUFACTURER
+        || usize::from(u16_at(packet, 2)?) != packet.len()
+        || &packet[16..24] != TAG
+    {
+        return None;
+    }
+    let revision = u16_at(packet, 24)?;
+    let current = matches!(revision, 0x073E | 0x073A);
+    let identity = current || revision == 0x0731;
+    match u16_at(packet, 26)? {
+        0x0061 if identity => Some(Query::DanteModel),
+        0x00C1 if identity => Some(Query::MakeModel),
+        0x0013 if current => Some(Query::Interface),
+        0x0021 if current => Some(Query::Clock),
+        0x0041 if current => Some(Query::Statistics),
+        _ => None,
+    }
+}
+
+/// The network interface a device reports in its 0x0011 answer.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Link {
+    /// MAC address.
+    pub mac: [u8; 6],
+    /// IPv4 address.
+    pub address: [u8; 4],
+    /// Netmask.
+    pub netmask: [u8; 4],
+    /// DNS server, zero if unknown.
+    pub dns: [u8; 4],
+    /// Gateway, zero if unknown.
+    pub gateway: [u8; 4],
+    /// Link speed in Mbit/s, 0 if unknown.
+    pub speed_mbps: u32,
 }
 const DANTE_MODEL_LEN: usize = 24 + 0xD0;
 const MAKE_MODEL_LEN: usize = 24 + 0x158;
@@ -192,17 +260,21 @@ pub enum Group {
     Heartbeat,
     /// 224.0.0.231:8702.
     Notice,
+    /// 224.0.0.231:8702, an answer to a status query.
+    Status,
 }
 
-/// Heartbeats and notices of one device.
+/// Heartbeats, notices and status answers of one device.
 #[derive(Clone, Debug)]
 pub struct Monitor {
     id: [u8; 8],
     process: u16,
     identity: Identity,
+    link: Option<Link>,
     sequence: u16,
     started: bool,
     next_heartbeat: Option<u64>,
+    pending: VecDeque<u64>,
     out: VecDeque<(Group, Vec<u8>)>,
 }
 
@@ -219,11 +291,40 @@ impl Monitor {
             id,
             process,
             identity,
+            link: None,
             sequence: 0,
             started: false,
             next_heartbeat: Some(0),
+            pending: VecDeque::new(),
             out: VecDeque::new(),
         }
+    }
+
+    /// Sets the interface the 0x0011 answer reports. Without one, interface
+    /// queries are not answered.
+    pub fn set_link(&mut self, link: Link) {
+        self.link = Some(link);
+    }
+
+    /// Takes a status query that came in at `now` and returns whether it
+    /// will be answered: the Dante model and make-and-model at once, the
+    /// interface [`STATUS_DELAY`] later. Clock and statistics queries are
+    /// not answered yet, nor anything after [`Monitor::stop`].
+    pub fn on_query(&mut self, now: u64, query: Query) -> bool {
+        if self.next_heartbeat.is_none() {
+            return false;
+        }
+        let packet = match query {
+            Query::DanteModel => self.dante_model(),
+            Query::MakeModel => self.make_model(),
+            Query::Interface if self.link.is_some() && self.pending.len() < PENDING_LIMIT => {
+                self.pending.push_back(now + STATUS_DELAY);
+                return true;
+            }
+            Query::Interface | Query::Clock | Query::Statistics => return false,
+        };
+        self.out.push_back((Group::Status, packet));
+        true
     }
 
     /// The sequence number of the last message.
@@ -243,11 +344,21 @@ impl Monitor {
 
     /// When [`Monitor::poll`] next has something to do.
     pub fn next_timeout(&self) -> Option<u64> {
-        self.next_heartbeat
+        match (self.next_heartbeat, self.pending.front()) {
+            (Some(heartbeat), Some(&answer)) => Some(heartbeat.min(answer)),
+            (heartbeat, answer) => heartbeat.or(answer.copied()),
+        }
     }
 
-    /// Queues a heartbeat when one is due.
+    /// Queues a heartbeat and the interface answers that are due.
     pub fn poll(&mut self, now: u64, control: &Control) {
+        while self.pending.front().is_some_and(|&at| now >= at) {
+            self.pending.pop_front();
+            if let Some(link) = self.link {
+                let packet = self.interface(&link);
+                self.out.push_back((Group::Status, packet));
+            }
+        }
         if !self.started && self.next_heartbeat.is_some() {
             self.started = true;
             let model = self.dante_model();
@@ -293,9 +404,10 @@ impl Monitor {
         self.out.pop_front()
     }
 
-    /// Stops heartbeats (on shutdown).
+    /// Stops heartbeats and drops waiting answers (on shutdown).
     pub fn stop(&mut self) {
         self.next_heartbeat = None;
+        self.pending.clear();
     }
 
     /// Builds the next heartbeat for `control`'s channels.
@@ -363,6 +475,10 @@ impl Monitor {
     /// The next 8702 message of `len` bytes: header and record version and
     /// opcode.
     fn message(&mut self, len: usize, opcode: u16) -> Vec<u8> {
+        self.message_version(len, RECORD_VERSION, opcode)
+    }
+
+    fn message_version(&mut self, len: usize, version: u16, opcode: u16) -> Vec<u8> {
         let sequence = self.next_sequence();
         let mut buf = alloc::vec![0u8; len];
         put(&mut buf, 0, &MANUFACTURER.to_be_bytes());
@@ -371,8 +487,25 @@ impl Monitor {
         put(&mut buf, 6, &self.process.to_be_bytes());
         put(&mut buf, 8, &self.id);
         put(&mut buf, 16, TAG);
-        put(&mut buf, 24, &RECORD_VERSION.to_be_bytes());
+        put(&mut buf, 24, &version.to_be_bytes());
         put(&mut buf, 26, &opcode.to_be_bytes());
+        buf
+    }
+
+    /// Builds the next 0x0011 (interface) message for one interface, as
+    /// netaudio's endpoint sends it [na].
+    pub fn interface(&mut self, link: &Link) -> Vec<u8> {
+        let mut buf = self.message_version(INTERFACE_LEN, STATUS_VERSION, opcode::INTERFACE);
+        put(&mut buf, 32, &1u16.to_be_bytes());
+        put(&mut buf, 36, &link.speed_mbps.to_be_bytes());
+        put(&mut buf, 40, &1u16.to_be_bytes());
+        put(&mut buf, 42, &link.mac);
+        put(&mut buf, 48, &link.address);
+        put(&mut buf, 52, &link.netmask);
+        put(&mut buf, 56, &link.dns);
+        put(&mut buf, 60, &link.gateway);
+        put(&mut buf, 64, &24u16.to_be_bytes());
+        put(&mut buf, 66, &48u16.to_be_bytes());
         buf
     }
 
