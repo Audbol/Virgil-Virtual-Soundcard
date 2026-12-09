@@ -6,6 +6,7 @@
 //! where it has them [na]. Sans-IO: [`Monitor`] says what to send and when.
 
 use alloc::collections::VecDeque;
+use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::control::{Control, Event};
@@ -48,14 +49,101 @@ const LATENCY_ENTRIES: u16 = 64;
 /// "No signal" in a signal-presence record, as Virgil sends it [vcap].
 const NO_SIGNAL: u8 = 0xFF;
 
-/// Notice kinds: the last byte of a notice [vcap].
-pub mod notice {
-    /// After a receive channel was renamed.
-    pub const RX_NAME: u8 = 0x02;
-    /// After a route was set, or a receive channel's name reset.
-    pub const ROUTE: u8 = 0x00;
-    /// After a subscription's state changed, or a route was cleared.
-    pub const STATUS: u8 = 0x08;
+/// The record version Virgil 0.8.7 writes in every 8702 message [vcap].
+pub const RECORD_VERSION: u16 = 0x072A;
+/// 8702 opcodes (`docs/protocol-facts.md` section 7).
+pub mod opcode {
+    /// Dante model: platform versions and model.
+    pub const DANTE_MODEL: u16 = 0x0060;
+    /// Make and model: manufacturer, product, firmware version.
+    pub const MAKE_MODEL: u16 = 0x00C0;
+    /// Change notice.
+    pub const NOTICE: u16 = 0x0102;
+}
+const DANTE_MODEL_LEN: usize = 24 + 0xD0;
+const MAKE_MODEL_LEN: usize = 24 + 0x158;
+const NAME_FIELD: usize = 128;
+
+/// The byte a notice carries for receive channel `n`: bit n − 1 for the
+/// first eight channels, 0 otherwise [vcap].
+pub fn channel_bit(n: u16) -> u8 {
+    match n {
+        1..=8 => 1 << (n - 1),
+        _ => 0,
+    }
+}
+
+/// A version word: `major << 24 | minor << 16 | patch` [na].
+pub const fn version(major: u8, minor: u8, patch: u16) -> u32 {
+    (major as u32) << 24 | (minor as u32) << 16 | patch as u32
+}
+
+/// What a device says about itself at start-up (the 0x0060 and 0x00C0
+/// messages).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    /// Platform software version and its fourth part.
+    pub platform_software: (u32, u32),
+    /// Platform hardware version and its fourth part.
+    pub platform_hardware: (u32, u32),
+    /// Platform model id.
+    pub platform_model_id: [u8; 8],
+    /// Platform model name.
+    pub platform_model: String,
+    /// Primary capabilities.
+    pub capabilities: u32,
+    /// ROM boot word.
+    pub rom_boot: u32,
+    /// Monitoring capabilities.
+    pub monitoring_capabilities: u32,
+    /// Manufacturer id.
+    pub manufacturer_id: [u8; 8],
+    /// Product id.
+    pub product_id: [u8; 8],
+    /// Manufacturer firmware version.
+    pub firmware: u32,
+    /// Manufacturer name.
+    pub manufacturer: String,
+    /// Product name.
+    pub product: String,
+}
+
+impl Identity {
+    /// virgil-dante's identity for a product named `product`: the platform
+    /// versions and capability words released Virgil 0.8.7 sends (a device
+    /// Dante Controller is known to show), with our own names and version.
+    pub fn virgil_dante(product: &str) -> Self {
+        let id = *b"vdante\0\0";
+        Identity {
+            platform_software: (version(4, 1, 6), 2),
+            platform_hardware: (version(4, 1, 3), 1),
+            platform_model_id: id,
+            platform_model: "virgil-dante".into(),
+            capabilities: 0x0000_1000,
+            rom_boot: 0x0100_0000,
+            monitoring_capabilities: 0x0000_001F,
+            manufacturer_id: id,
+            product_id: id,
+            firmware: version(
+                parse_u8(env!("CARGO_PKG_VERSION_MAJOR")),
+                parse_u8(env!("CARGO_PKG_VERSION_MINOR")),
+                parse_u8(env!("CARGO_PKG_VERSION_PATCH")) as u16,
+            ),
+            manufacturer: "virgil-dante".into(),
+            product: product.into(),
+        }
+    }
+}
+
+const fn parse_u8(text: &str) -> u8 {
+    let bytes = text.as_bytes();
+    let mut value: u8 = 0;
+    let mut i = 0;
+    while i < bytes.len() {
+        value = value.wrapping_mul(10).wrapping_add(bytes[i] - b'0');
+        i += 1;
+    }
+    value
 }
 
 /// Answers a monitoring request on the cmc port. Only the control address
@@ -111,19 +199,28 @@ pub enum Group {
 pub struct Monitor {
     id: [u8; 8],
     process: u16,
+    identity: Identity,
     sequence: u16,
+    started: bool,
     next_heartbeat: Option<u64>,
     out: VecDeque<(Group, Vec<u8>)>,
 }
 
 impl Monitor {
-    /// A monitor for device `id`; the first heartbeat goes out at the first
-    /// [`Monitor::poll`].
+    /// A monitor for device `id` with [`Identity::virgil_dante`].
     pub fn new(id: [u8; 8], process: u16) -> Self {
+        Self::with_identity(id, process, Identity::virgil_dante("virgil-dante"))
+    }
+
+    /// A monitor for device `id`. The first [`Monitor::poll`] sends the two
+    /// start-up messages and the first heartbeat.
+    pub fn with_identity(id: [u8; 8], process: u16, identity: Identity) -> Self {
         Monitor {
             id,
             process,
+            identity,
             sequence: 0,
+            started: false,
             next_heartbeat: Some(0),
             out: VecDeque::new(),
         }
@@ -151,6 +248,13 @@ impl Monitor {
 
     /// Queues a heartbeat when one is due.
     pub fn poll(&mut self, now: u64, control: &Control) {
+        if !self.started && self.next_heartbeat.is_some() {
+            self.started = true;
+            let model = self.dante_model();
+            self.out.push_back((Group::Notice, model));
+            let make = self.make_model();
+            self.out.push_back((Group::Notice, make));
+        }
         if let Some(at) = self.next_heartbeat {
             if now >= at {
                 if let Ok(packet) = self.heartbeat(control) {
@@ -167,16 +271,20 @@ impl Monitor {
         }
     }
 
-    /// Queues the notice for a change a [`Control`] reported, if it has one
-    /// (Virgil sends none for transmit renames, device renames or latency).
+    /// Queues the notices for a change a [`Control`] reported: the
+    /// channel's bit, after a 0 for a new route, as Virgil sends them. None
+    /// for transmit renames, device renames or latency.
     pub fn on_event(&mut self, event: Event) {
-        let kind = match event {
-            Event::RxName(_) => notice::RX_NAME,
-            Event::RxNameReset(_) | Event::Routed(_) => notice::ROUTE,
-            Event::Unrouted(_) | Event::RxStatus(_) => notice::STATUS,
+        let n = match event {
+            Event::RxName(n) | Event::RxNameReset(n) | Event::Unrouted(n) | Event::RxStatus(n) => n,
+            Event::Routed(n) => {
+                let packet = self.notice(0);
+                self.out.push_back((Group::Notice, packet));
+                n
+            }
             Event::DeviceName | Event::TxName(_) | Event::Latency => return,
         };
-        let packet = self.notice(kind);
+        let packet = self.notice(channel_bit(n));
         self.out.push_back((Group::Notice, packet));
     }
 
@@ -245,21 +353,68 @@ impl Monitor {
     }
 
     /// Builds the next change notice of `kind` ([`notice`]).
-    pub fn notice(&mut self, kind: u8) -> Vec<u8> {
-        let sequence = self.next_sequence();
-        let mut buf = alloc::vec![0u8; NOTICE_LEN];
-        buf[0..2].copy_from_slice(&MANUFACTURER.to_be_bytes());
-        buf[2..4].copy_from_slice(&(NOTICE_LEN as u16).to_be_bytes());
-        buf[4..6].copy_from_slice(&sequence.to_be_bytes());
-        buf[6..8].copy_from_slice(&self.process.to_be_bytes());
-        buf[8..16].copy_from_slice(&self.id);
-        buf[16..24].copy_from_slice(TAG);
-        buf[24..26].copy_from_slice(&0x072Au16.to_be_bytes());
-        buf[26..28].copy_from_slice(&0x0102u16.to_be_bytes());
-        buf[32..34].copy_from_slice(&0x0001u16.to_be_bytes());
-        buf[34] = kind;
+    pub fn notice(&mut self, bitmap: u8) -> Vec<u8> {
+        let mut buf = self.message(NOTICE_LEN, opcode::NOTICE);
+        put(&mut buf, 32, &0x0001u16.to_be_bytes());
+        buf[34] = bitmap;
         buf
     }
+
+    /// The next 8702 message of `len` bytes: header and record version and
+    /// opcode.
+    fn message(&mut self, len: usize, opcode: u16) -> Vec<u8> {
+        let sequence = self.next_sequence();
+        let mut buf = alloc::vec![0u8; len];
+        put(&mut buf, 0, &MANUFACTURER.to_be_bytes());
+        put(&mut buf, 2, &(len as u16).to_be_bytes());
+        put(&mut buf, 4, &sequence.to_be_bytes());
+        put(&mut buf, 6, &self.process.to_be_bytes());
+        put(&mut buf, 8, &self.id);
+        put(&mut buf, 16, TAG);
+        put(&mut buf, 24, &RECORD_VERSION.to_be_bytes());
+        put(&mut buf, 26, &opcode.to_be_bytes());
+        buf
+    }
+
+    /// Builds the next 0x0060 (Dante model) message.
+    pub fn dante_model(&mut self) -> Vec<u8> {
+        let mut buf = self.message(DANTE_MODEL_LEN, opcode::DANTE_MODEL);
+        let i = &self.identity;
+        let r = 24;
+        put(&mut buf, r + 0x08, &i.platform_software.0.to_be_bytes());
+        put(&mut buf, r + 0x0C, &i.platform_hardware.0.to_be_bytes());
+        put(&mut buf, r + 0x14, &i.platform_model_id);
+        put(&mut buf, r + 0x1C, &i.capabilities.to_be_bytes());
+        put(&mut buf, r + 0x28, &i.platform_software.1.to_be_bytes());
+        put(&mut buf, r + 0x2C, &i.platform_hardware.1.to_be_bytes());
+        put(&mut buf, r + 0x30, &i.rom_boot.to_be_bytes());
+        put_name(&mut buf, r + 0x40, &i.platform_model);
+        put(&mut buf, r + 0xC0, &i.monitoring_capabilities.to_be_bytes());
+        buf
+    }
+
+    /// Builds the next 0x00C0 (make and model) message.
+    pub fn make_model(&mut self) -> Vec<u8> {
+        let mut buf = self.message(MAKE_MODEL_LEN, opcode::MAKE_MODEL);
+        let i = &self.identity;
+        let r = 24;
+        put(&mut buf, r + 0x08, &i.manufacturer_id);
+        put(&mut buf, r + 0x10, &i.product_id);
+        put(&mut buf, r + 0x24, &i.firmware.to_be_bytes());
+        put_name(&mut buf, r + 0x34, &i.manufacturer);
+        put_name(&mut buf, r + 0xB4, &i.product);
+        buf
+    }
+}
+
+fn put(buf: &mut [u8], at: usize, bytes: &[u8]) {
+    buf[at..at + bytes.len()].copy_from_slice(bytes);
+}
+
+/// A NUL-padded 128-byte name field; a longer name is cut to 127 bytes.
+fn put_name(buf: &mut [u8], at: usize, name: &str) {
+    let bytes = &name.as_bytes()[..name.len().min(NAME_FIELD - 1)];
+    put(buf, at, bytes);
 }
 
 /// A heartbeat's device id and sequence, if `packet` is a heartbeat.

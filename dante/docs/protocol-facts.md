@@ -796,27 +796,88 @@ first word is the message's sequence) and the payload [na] `heartbeat.rs`
 
 So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
 
-### Change notices (224.0.0.231:8702)
+### Messages to 224.0.0.231:8702
 
-After a channel rename or a routing change, released Virgil 0.8.7 multicasts a
-35-byte message from port 8700 to 224.0.0.231:8702 [vcap]
-`virgil-0.8.7-m3-control-4ch.pcap`:
+All of them share the heartbeat's counter and its first 24 bytes, with
+0xFFFF at offset 0: length, sequence, process, device id, `Audinate`. Then a
+record: a version (u16) at 24 and an opcode (u16) at 26; record offsets below
+count from 24 [na] `responses/mod.rs` (`CONMON_DANTE_MODEL_BODY_OFFSET` =
+0x18), `responses/conmon_common.rs` (`parse_conmon_opcode`). Released Virgil
+0.8.7 writes version 0x072A in every one [vcap].
+
+**At start-up**, released Virgil 0.8.7 sends two messages, sequence 1 and 2,
+then its first heartbeat (sequence 3) 1 ms later, and does not send them
+again [vcap] `virgil-0.8.7-m3-control-{4,64}ch.pcap`:
+
+* Opcode 0x0060, "Dante model", 232 bytes [na] `conmon_common.rs`
+  (`CONMON_OPCODE_DANTE_MODEL_RESPONSE`), `responses/device.rs`
+  (`parse_dante_model`). Record fields (u32 unless noted; versions are
+  `major << 24 | minor << 16 | patch`):
+
+  | Record offset | Field | Virgil 0.8.7 [vcap] |
+  |---|---|---|
+  | 0x08 | platform software version | 0x04010006 (4.1.6) |
+  | 0x0C | platform hardware version | 0x04010003 (4.1.3) |
+  | 0x10 | platform API version | 0 |
+  | 0x14 | platform model id, 8 bytes | `Inferno-` |
+  | 0x1C | primary capabilities (version ≥ 0x0200) | 0x00001000 |
+  | 0x20 | preferred link speed (≥ 0x0200) | 0 |
+  | 0x24 | device status flags (≥ 0x0704) | 0 |
+  | 0x28, 0x2C | fourth part of the software and hardware versions (≥ 0x0701) | 2, 1 |
+  | 0x30 | ROM boot word (≥ 0x0704) | 0x01000000 |
+  | 0x34 | supported clock protocols (≥ 0x0707) | 0 |
+  | 0x3C | read-only capabilities (≥ 0x070A) | 0 |
+  | 0x40 | platform model name, 128 bytes, NUL-padded (≥ 0x070C) | `Inferno-AoIP` |
+  | 0xC0 | monitoring capabilities (≥ 0x0717) | 0x0000001F |
+  | 0xC4 | secondary capabilities (≥ 0x071E) | 0 |
+  | 0xC8, 0xCC | domain capability values, validity (≥ 0x0723) | 0, 0 |
+
+  The record ends at 0xD0 (plug-in records follow from version 0x0731 on).
+  netaudio reads an 8-byte id as text only if it holds a NUL.
+* Opcode 0x00C0, "make and model", 368 bytes [na] `conmon_common.rs`
+  (`CONMON_OPCODE_MAKE_MODEL_RESPONSE`), `responses/device.rs`
+  (`parse_make_model`):
+
+  | Record offset | Field | Virgil 0.8.7 [vcap] |
+  |---|---|---|
+  | 0x08 | manufacturer id, 8 bytes | `Inferno-` |
+  | 0x10 | product id, 8 bytes | `Inferno-` |
+  | 0x18 | serial number id, 8 bytes | zero |
+  | 0x20 | manufacturer software version | 0 |
+  | 0x24 | manufacturer firmware version | 0x00080007 (0.8.7, Virgil's own version) |
+  | 0x28 | manufacturer capabilities (≥ 0x0606) | 0 |
+  | 0x2C, 0x30 | fourth parts of the two versions (≥ 0x0701) | 0, 0 |
+  | 0x34 | manufacturer name, 128 bytes (≥ 0x0701) | `Inferno-AoIP` |
+  | 0xB4 | product name, 128 bytes (≥ 0x0701) | `Virgil` |
+  | 0x134 | product version (≥ 0x0704) | 0 |
+  | 0x138 | friendly product version, text to the end (≥ 0x0712) | empty (32 zero bytes) |
+
+* netaudio asks for these two with status queries (its managed commands
+  `DanteModel`, `MakeModel`) [na] `spec/managed.rs`; released Virgil 0.8.7
+  does not answer such queries (see "Monitoring port").
+
+**Change notices**: after a receive-channel change, released Virgil 0.8.7
+sends a 35-byte message, opcode 0x0102 (netaudio lists it as unmapped [na]
+`conmon_common.rs`, `CONMON_OPCODE_UNMAPPED_0102_STATUS`) [vcap]
+`virgil-0.8.7-m3-control-4ch.pcap` and the M3 bench run of 2026-12-08:
 
 | Offset | Size | Value |
 |---|---|---|
-| 0 | 2 | 0xFFFF |
-| 2 | 2 | 35 |
-| 4 | 2 | sequence (the heartbeat counter) |
-| 6 | 2 | process, 0 |
-| 8 | 8 | device id |
-| 16 | 8 | `Audinate` |
 | 24 | 2 | 0x072A |
 | 26 | 2 | 0x0102 |
 | 28 | 4 | 0 |
 | 32 | 2 | 0x0001 |
-| 34 | 1 | 0x02 after an rx rename; 0x00 after an rx rename reset or a subscribe; 0x08 when a subscription's state changed afterwards, and after a clear |
+| 34 | 1 | a bitmap of receive channels: bit n − 1 for channel n, or 0 |
 
-A tx rename sent no notice. Not decoded further; netaudio does not parse it.
+* The bitmap reading fits every case seen: renaming rx 2 sent 0x02, renaming
+  rx 1 sent 0x01; subscribing rx 4 sent 0x00 and at once 0x08; clearing rx 4
+  sent 0x08, clearing rx 1 sent 0x01. Subscribing rx 1 sent only 0x00. A
+  refused name reset sent 0x00. A notice with 0x00 also came 6 to 10 s after
+  the last change, unasked.
+* The word at 32 may be the bitmap's length in bytes. **NEEDS CAPTURE**: a
+  device with more than 8 receive channels changing channel 9 or above.
+* A transmit rename, a device rename attempt and a latency change sent no
+  notice.
 
 ## 8. Performance facts measured in Virgil
 
