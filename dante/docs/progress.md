@@ -179,6 +179,10 @@ Bench, released Virgil leading, 2 × 2 both ways: our heartbeat said
 364,378 to 364,864 bytes a second each way; our flow to Virgil was 1500
 packets a second of 201-byte payloads, 364,494 bytes a second as frames.
 
+Kit 11 at the shop (run 11): Dante Controller's Status tab for vd-test
+showed **Tx Utilization 2 Mbps, Rx Utilization 3 Mbps, Errors 0 and 0**
+(it had shown N/A in every kit before), for 2.88 and 3.50 Mbit/s.
+
 The audio thread now counts the bytes it sends and takes. Before and
 after, released Virgil leading, 2 × 2, 45 s:
 

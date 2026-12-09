@@ -115,10 +115,17 @@ function Get-Holder([int]$port) {
 }
 
 function Start-Capture([string]$file, [object[]]$filters, [int]$size) {
+    # Stop any recording still running first: one left by an earlier run
+    # whose window was closed (kit 10) made kit 11's start fail. pktmon says
+    # 0 both when it stops one and when none runs.
+    & pktmon stop | Out-Null
     & pktmon filter remove | Out-Null
     foreach ($f in $filters) { & pktmon filter add @f | Out-Null }
-    & pktmon start --capture --comp nics --pkt-size $size --file-name $file --file-size 300 | Out-Null
-    $script:capturing = ($LASTEXITCODE -eq 0)
+    $said = & pktmon start --capture --comp nics --pkt-size $size --file-name $file --file-size 300 2>&1
+    $script:capturing = ($LASTEXITCODE -eq 0) -and -not ($said -match 'already')
+    if (-not $script:capturing) {
+        Add-Content -Path $log -Value ("pktmon start (exit $LASTEXITCODE): " + (($said | Out-String).Trim())) -Encoding utf8
+    }
     return $script:capturing
 }
 

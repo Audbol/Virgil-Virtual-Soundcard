@@ -282,3 +282,16 @@
 # vd-sine ran to the end (sine.log to 900 s): the script was paused at its
 # next line of output, most likely by a click in the window (QuickEdit
 # mode); kit 11 turns QuickEdit off.
+#
+# Run 11, 2026-12-09 evening, kit 11 (commit e1b3b7c: the heartbeat's
+# 0x8000 traffic record; QuickEdit off), with -PtpLead and the kit 8
+# routes. Results zip without recordings: "pktmon did not start" (kit 10's
+# window had been closed mid-run, so its clean-up never ran; the Virgil
+# service was found stopped too). The window ran to the end this time.
+# vd-test ran 900 s: PTP Locking 4 s, then Locked to 001dc161b6ac for
+# 897 s, never Leading, rate about +22 ppm, path delay about 163 us. Audio:
+# tx 1,333,124, rx 2,591,987, late 17,749 (0.7 %), gaps 969, wake-ups
+# later than 2 ms 1,371. From 300 to 600 s: 1481 packets a second sent,
+# 2977 received.
+# vd-test's Device View, Status: Locked, Frequency Offset 21 ppm, Tx
+# Utilization 2 Mbps, Rx Utilization 3 Mbps, Errors 0 and 0.

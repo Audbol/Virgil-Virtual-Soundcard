@@ -1378,6 +1378,13 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   asked vd-test for the clock 31 times, the interface once and never for
   statistics (0x0041) [cap]
   `captures/owner-shop/elite1-2026-12-09-run10-requests.txt`.
+* With our 0x8000 record (run 11) Dante Controller showed our Tx
+  Utilization 2 Mbps, Rx Utilization 3 Mbps, Errors 0 and 0 [hw] the
+  owner's screenshot. Over the run we sent 1481 and received 2977 media
+  packets a second (sine.log, 300 to 600 s), 2.88 and 3.50 Mbit/s as the
+  record counted them (frames of 243 and 147 bytes, run 6's sizes for
+  the same routes), so Dante Controller drops the fraction of a Mbps
+  rather than rounding [hw] [cap] `captures/owner-shop/elite1-2026-12-09-notes.txt` (run 11).
   Its 0x8003 entry 0, 48000 Hz, with our packets timed as follows (section
   5); the late packets are the growth of 0x8004 over the whole run:
 
