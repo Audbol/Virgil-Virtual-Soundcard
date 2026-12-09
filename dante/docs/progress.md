@@ -88,12 +88,15 @@ requests for each opcode.
   it disabled the dialog is gone, the primary interface shows green and
   the household PC's two devices appear. (Ruled out first: FlowPatch, the three
   disconnected adapters with 169.254 addresses, IPv6, routes.)
-- **With Dante Controller working, it counts our device but does not read
-  it:** the device count rises when vd-test or vd-id (id not that PC's MAC)
-  appears, Dante's monitoring service asks it 0x1001 from port 8800 and gets
-  its control address, but no ARC request comes and it is not in the routing
-  grid. Open question: whether Dante Controller reads any device on its own
-  PC's address (released Virgil there is the comparison).
+- **M3 hardware check passed, 2026-12-09:** Dante Controller 4.16.1.5 on the
+  owner's PC (WSL adapter disabled, Virgil stopped) shows our device vd-id in
+  the routing grid with its four transmit and four receive channels, in
+  Device Info (virgil-dante, Dante version 4.1.6.2) and in Clock Status (as
+  for released Virgil). Gaps: Device Info's primary address and link speed
+  are blank, because we answer none of the monitoring service's status
+  queries on the control port (it repeats them every 15 s); and a new id is
+  read only at Dante Controller's next mDNS re-resolve, about 3 minutes in.
+  The device now traces what reaches its control port.
 - **Dante Controller read it once, then gave up** (before the fix below): a
   controller on that PC, most likely Dante Controller, read vd-test with
   protocol 0x2729 and ended with a bare 0x1100, which we refused as too short

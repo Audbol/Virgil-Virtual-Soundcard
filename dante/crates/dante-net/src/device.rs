@@ -96,6 +96,8 @@ pub struct Stats {
     pub cmc_in: u64,
     /// cmc answers sent.
     pub cmc_out: u64,
+    /// Datagrams received on the control port (traced, not answered).
+    pub control_in: u64,
     /// Heartbeats sent.
     pub heartbeats: u64,
     /// Notices sent.
@@ -123,6 +125,7 @@ enum Incoming {
     Mdns(Vec<u8>, Endpoint),
     Arc(Vec<u8>, SocketAddr),
     Cmc(Vec<u8>, SocketAddr),
+    Control(Vec<u8>, SocketAddr),
 }
 
 /// A running device.
@@ -305,7 +308,18 @@ impl Device {
             stop.clone(),
             Incoming::Arc,
         ));
-        threads.push(forward(cmc.try_clone()?, to, stop.clone(), Incoming::Cmc));
+        threads.push(forward(
+            cmc.try_clone()?,
+            to.clone(),
+            stop.clone(),
+            Incoming::Cmc,
+        ));
+        threads.push(forward(
+            control_socket.try_clone()?,
+            to,
+            stop.clone(),
+            Incoming::Control,
+        ));
 
         let seed = u64::from(u32::from(config.interface)) ^ u64::from(std::process::id());
         let responder = Responder::new(control.name(), config.interface.octets(), seed)
@@ -542,6 +556,10 @@ impl Device {
                     }
                 }
                 self.trace("cmc", from, &packet, answer.map(|n| &out[..n]));
+            }
+            Incoming::Control(packet, from) => {
+                self.stats.control_in += 1;
+                self.trace("control", from, &packet, None);
             }
         }
         self.flush();

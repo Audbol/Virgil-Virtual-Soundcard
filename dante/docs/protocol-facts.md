@@ -721,10 +721,31 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 
 ## 7. What Dante Controller needs to show a device
 
-No capture of Dante Controller itself yet. What follows is what released
-Virgil does (a device Dante Controller is known to show) and what netaudio's
-own endpoint does. **NEEDS CAPTURE**: Dante Controller showing a device,
-renaming a channel and changing latency.
+Mostly what released Virgil does (a device Dante Controller is known to
+show) and what netaudio's own endpoint does, plus what our device received
+from Dante Controller 4.16.1.5 on the owner's PC [cap]
+`captures/owner-pc/dante-controller-reads-2026-12-09.txt`. **NEEDS
+CAPTURE**: Dante Controller renaming a channel and changing latency.
+
+### Shown by Dante Controller
+
+* Dante Controller 4.16.1.5 on the owner's PC showed our 4 × 4 device in its
+  routing grid (channels 01-04 each way), in Device Info (model name from the
+  TXT `model`, Dante version 4.1.6.2) and in Clock Status (Sync red, clock
+  source Dante, as for released Virgil on another PC of that network), after
+  reading it with protocol 0x2729: 0x1000, 0x1002, 0x1102, 0x2000, 0x2010,
+  0x2200, 0x3000, 0x3200, 0x1100, sometimes 0x3300 and 0x2320 (answered
+  0x0030). None of the status queries below were answered. Device Info's
+  primary address and link speed stayed blank, while released Virgil's row
+  showed its address and 1 Gbps [cap] (same file; window captures of
+  2026-12-09, not kept).
+* A device id that the monitoring service already knew was read 0.25 s
+  after start. A new id got the monitoring request 0x1001 at once but was
+  read only at 176.7 s, 0.25 s after the PC's mDNS responder queried the SRV
+  of every `_netaudio-arc._udp` instance (a browse for `_netaudio-web._tcp`
+  began at 165.9 s). An earlier run with a new id and nothing reading the
+  control port was not read in 413 s [cap] (same file;
+  `dante-controller-requests-2026-12-08.txt` covers the earlier runs).
 
 ### Identity
 
@@ -781,6 +802,15 @@ device id at 12 [na] `endpoint_control/monitoring.rs` (`Manager::response`,
   [na] `monitoring.rs` (`StatusQuery`, `answer_status_query`, `publication`).
   The message layouts are in that file. Released Virgil 0.8.7 answers none of
   them on 8800 [vcap].
+* Dante's monitoring service on the owner's PC sends status queries to the
+  control address from the 0x1001 answer (from 192.168.1.65:8700, process
+  0, its own id `e0d55ee2391b0000`, revision 0x073A). Operation 0x0061 to a
+  new device, 0x00C1 to one it already knew. Unanswered, each query is sent
+  again 2 s and 5 s later, and the three every 15 s, for as long as we
+  watched (200 s). Once Dante Controller reads the device, more 0x0061
+  queries come from the same port with process 0x2C6C, numbered in the same
+  sequence as Dante Controller's ARC requests [cap]
+  `captures/owner-pc/dante-controller-reads-2026-12-09.txt`.
 
 ### Heartbeat (224.0.0.233:8708)
 
