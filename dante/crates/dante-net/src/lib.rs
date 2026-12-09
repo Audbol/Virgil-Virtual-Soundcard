@@ -5,4 +5,5 @@
 
 pub use dante_proto;
 
+pub mod device;
 pub mod mdns;

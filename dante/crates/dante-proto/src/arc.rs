@@ -43,6 +43,22 @@ pub mod opcode {
     pub const SET_DEVICE_NAME: u16 = 0x1001;
     /// Device name.
     pub const DEVICE_NAME: u16 = 0x1002;
+    /// Device info: model and display strings.
+    pub const DEVICE_INFO: u16 = 0x1003;
+    /// Property read (device settings).
+    pub const PROPERTIES: u16 = 0x1100;
+    /// Set device settings (latency).
+    pub const SET_PROPERTIES: u16 = 0x1101;
+    /// Property directory.
+    pub const PROPERTY_DIRECTORY: u16 = 0x1102;
+    /// Set a transmit channel's name.
+    pub const SET_TX_NAME: u16 = 0x2013;
+    /// Transmit flows, paged.
+    pub const TX_FLOWS: u16 = 0x2200;
+    /// Set a receive channel's name.
+    pub const SET_RX_NAME: u16 = 0x3001;
+    /// Receive flows, paged.
+    pub const RX_FLOWS: u16 = 0x3200;
     /// Transmit channels, paged.
     pub const TX_CHANNELS: u16 = 0x2000;
     /// Transmit friendly names, paged.
@@ -1067,6 +1083,8 @@ impl<'b> TxNamesPageWriter<'b> {
             }
         };
         let row = TABLE_START + NAME_RECORD * usize::from(self.count);
+        // Virgil writes the channel number at offset 0 too [vcap].
+        self.w.put_u16(row, number)?;
         self.w.put_u16(row + 2, number)?;
         self.w.put_u16(row + 4, pointer)?;
         self.count += 1;
@@ -1234,3 +1252,534 @@ pub fn encode_subscribe(
 
 #[cfg(test)]
 mod tests;
+
+// ---------------------------------------------------------------------------
+// What a device answers besides the pages: 0x1000 in Virgil's form, 0x1001,
+// 0x1003, 0x1100-0x1102, 0x2013 / 0x3001, 0x3014, 0x2200 / 0x3200.
+
+fn request_of(datagram: &[u8], opcode: u16) -> Result<(Header, &[u8]), Error> {
+    let (header, packet) = Header::parse(datagram)?;
+    if header.opcode != opcode {
+        return Err(Error::WrongKind);
+    }
+    if !header.is_request() {
+        return Err(Error::WrongDirection);
+    }
+    Ok((header, packet))
+}
+
+/// Builds the 44-byte 0x1000 response released Virgil 0.8.7 sends, with its
+/// values: 64 flows each way, `min(tx, 8)` slots per transmit flow, 8 per
+/// receive flow, one interface (`docs/protocol-facts.md`, 0x1000).
+pub fn encode_counts_as_virgil(
+    buf: &mut [u8],
+    request: &Header,
+    tx: u16,
+    rx: u16,
+) -> Result<usize, Error> {
+    let header = Header {
+        opcode: opcode::CHANNEL_COUNTS,
+        ..request.reply(status::SUCCESS)
+    };
+    let mut w = header.start(buf, 44)?;
+    for (offset, value) in [
+        (10, 0x0030),
+        (12, tx),
+        (14, rx),
+        (16, 4),
+        (18, tx.min(8)),
+        (20, 8),
+        (22, 64),
+        (24, 64),
+        (26, tx.saturating_add(rx)),
+        (28, 1),
+        (30, 1),
+    ] {
+        w.put_u16(offset, value)?;
+    }
+    w.finish()
+}
+
+/// Parses a 0x1001 request: the new name, or `None` (header only) to reset
+/// the name to its default.
+pub fn parse_set_device_name(datagram: &[u8]) -> Result<(Header, Option<&str>), Error> {
+    let (header, packet) = request_of(datagram, opcode::SET_DEVICE_NAME)?;
+    if packet.len() == HEADER_LEN {
+        return Ok((header, None));
+    }
+    Ok((
+        header,
+        Some(required_text(packet, HEADER_LEN as u16, HEADER_LEN)?),
+    ))
+}
+
+/// Builds a 0x1001 request.
+pub fn encode_set_device_name(
+    buf: &mut [u8],
+    protocol: u16,
+    sequence: u16,
+    name: Option<&str>,
+) -> Result<usize, Error> {
+    let header = Header {
+        protocol,
+        sequence,
+        opcode: opcode::SET_DEVICE_NAME,
+        status: status::REQUEST,
+    };
+    let mut w = header.start(buf, HEADER_LEN)?;
+    if let Some(name) = name {
+        w.string(name.as_bytes(), 1)?;
+    }
+    w.finish()
+}
+
+/// What a 0x1003 response says.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DeviceInfo<'a> {
+    /// Model code (Virgil: `Inferno-AoIP`).
+    pub model_code: &'a str,
+    /// Port string, if any (Virgil: `:705`).
+    pub port: Option<&'a str>,
+    /// Model name (Virgil: the device name).
+    pub model_name: &'a str,
+    /// Display name (Virgil: `Virgil-<device id>`).
+    pub display_name: &'a str,
+}
+
+const DEVICE_INFO_FIXED: usize = 48;
+/// Strings of a 0x1003 response start after the 18 bytes netaudio requires.
+const DEVICE_INFO_STRINGS: usize = HEADER_LEN + 18;
+
+/// Parses a 0x1003 response. A model and display pointer both 0 read as
+/// empty names; a port pointer of 0 as no port.
+pub fn parse_device_info(datagram: &[u8]) -> Result<(Header, DeviceInfo<'_>), Error> {
+    let (header, packet) = response_of(datagram, opcode::DEVICE_INFO)?;
+    if packet.len() < DEVICE_INFO_STRINGS {
+        return Err(Error::Truncated);
+    }
+    let pointer = |at| u16_at(packet, at).ok_or(Error::Truncated);
+    let text =
+        |at| -> Result<&str, Error> { required_text(packet, pointer(at)?, DEVICE_INFO_STRINGS) };
+    let (model_name, display_name) = if pointer(22)? == 0 && pointer(24)? == 0 {
+        ("", "")
+    } else {
+        (text(22)?, text(24)?)
+    };
+    let port = match pointer(18)? {
+        0 => None,
+        _ => Some(text(18)?),
+    };
+    Ok((
+        header,
+        DeviceInfo {
+            model_code: text(16)?,
+            port,
+            model_name,
+            display_name,
+        },
+    ))
+}
+
+/// Builds the 0x1003 response to `request` in the layout Virgil sends.
+pub fn encode_device_info(
+    buf: &mut [u8],
+    request: &Header,
+    info: &DeviceInfo<'_>,
+) -> Result<usize, Error> {
+    let header = Header {
+        opcode: opcode::DEVICE_INFO,
+        ..request.reply(status::SUCCESS)
+    };
+    let mut w = header.start(buf, DEVICE_INFO_FIXED)?;
+    w.put_u16(40, protocol::ARC_2729)?;
+    w.put_u16(44, 0x1102)?;
+    let model = w.string(info.model_name.as_bytes(), 1)?;
+    let display = w.string(info.display_name.as_bytes(), 1)?;
+    let code = w.string(info.model_code.as_bytes(), 1)?;
+    if let Some(port) = info.port {
+        let port = w.string(port.as_bytes(), 1)?;
+        w.put_u16(18, port)?;
+    }
+    w.put_u16(16, code)?;
+    w.put_u16(22, model)?;
+    w.put_u16(24, display)?;
+    w.put_u16(26, model)?;
+    w.finish()
+}
+
+/// Property ids of 0x1100 (`docs/protocol-facts.md`).
+pub mod property {
+    /// Default frames per packet of a source.
+    pub const DEFAULT_FPP: u16 = 0x0210;
+    /// Unicast frames per packet.
+    pub const UNICAST_FPP: u16 = 0x0211;
+    /// Smallest frames per packet of a source.
+    pub const MIN_FPP: u16 = 0x0213;
+    /// Largest frames per packet of a source.
+    pub const MAX_FPP: u16 = 0x0214;
+    /// Receive frames per packet.
+    pub const RX_FPP: u16 = 0x0310;
+    /// Unicast (transmit) latency, ns, 32-bit.
+    pub const UNICAST_LATENCY: u16 = 0x8205;
+    /// Receive latency, ns, 32-bit.
+    pub const RX_LATENCY: u16 = 0x8301;
+    /// Clock domain.
+    pub const CLOCK_DOMAIN: u16 = 0x8021;
+}
+
+/// A property value in a 0x1100 response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PropertyValue {
+    /// Written in the row.
+    Word(u16),
+    /// Written in the heap; the row holds a pointer to it.
+    Long(u32),
+}
+
+/// A 0x1100 request: a list of property ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PropertyRequest<'a> {
+    /// The header.
+    pub header: Header,
+    ids: &'a [u8],
+}
+
+impl<'a> PropertyRequest<'a> {
+    /// Parses a 0x1100 request. Its length must be exactly `12 + 2n`:
+    /// [`Error::Truncated`] when shorter, [`Error::BadLength`] when longer.
+    pub fn parse(datagram: &'a [u8]) -> Result<Self, Error> {
+        let (header, packet) = request_of(datagram, opcode::PROPERTIES)?;
+        let count = usize::from(*packet.get(11).ok_or(Error::Truncated)?);
+        let end = TABLE_START + 2 * count;
+        if packet.len() < end {
+            return Err(Error::Truncated);
+        }
+        if packet.len() > end {
+            return Err(Error::BadLength);
+        }
+        Ok(PropertyRequest {
+            header,
+            ids: &packet[TABLE_START..end],
+        })
+    }
+
+    /// The ids asked for.
+    pub fn ids(&self) -> impl Iterator<Item = u16> + 'a {
+        self.ids
+            .chunks_exact(2)
+            .map(|id| u16::from_be_bytes([id[0], id[1]]))
+    }
+}
+
+/// Builds a 0x1100 request.
+pub fn encode_property_request(
+    buf: &mut [u8],
+    protocol: u16,
+    sequence: u16,
+    ids: &[u16],
+) -> Result<usize, Error> {
+    let count = u8::try_from(ids.len()).map_err(|_| Error::BadCount)?;
+    let header = Header {
+        protocol,
+        sequence,
+        opcode: opcode::PROPERTIES,
+        status: status::REQUEST,
+    };
+    let mut w = header.start(buf, TABLE_START + 2 * ids.len())?;
+    w.put_u8(11, count)?;
+    for (i, &id) in ids.iter().enumerate() {
+        w.put_u16(TABLE_START + 2 * i, id)?;
+    }
+    w.finish()
+}
+
+/// Builds the 0x1100 response: one row per id asked for, in order. An id
+/// without a value gets netaudio's row for an unknown id: 0, then the id.
+pub fn encode_properties(
+    buf: &mut [u8],
+    request: &Header,
+    rows: &[(u16, Option<PropertyValue>)],
+) -> Result<usize, Error> {
+    let count = u8::try_from(rows.len()).map_err(|_| Error::BadCount)?;
+    let header = Header {
+        opcode: opcode::PROPERTIES,
+        ..request.reply(status::SUCCESS)
+    };
+    let mut w = header.start(buf, TABLE_START + 4 * rows.len())?;
+    w.put_u8(10, count)?;
+    w.put_u8(11, count)?;
+    for (i, &(id, value)) in rows.iter().enumerate() {
+        let row = TABLE_START + 4 * i;
+        match value {
+            Some(PropertyValue::Word(value)) => {
+                w.put_u16(row, id)?;
+                w.put_u16(row + 2, value)?;
+            }
+            Some(PropertyValue::Long(value)) => {
+                let at = w.reserve(4, 4)?;
+                w.put_u32(usize::from(at), value)?;
+                w.put_u16(row, id)?;
+                w.put_u16(row + 2, at)?;
+            }
+            None => w.put_u16(row + 2, id)?,
+        }
+    }
+    w.finish()
+}
+
+/// A 0x1100 response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Properties<'a> {
+    /// The header.
+    pub header: Header,
+    packet: &'a [u8],
+    count: usize,
+}
+
+impl<'a> Properties<'a> {
+    /// Parses a 0x1100 response.
+    pub fn parse(datagram: &'a [u8]) -> Result<Self, Error> {
+        let (header, packet) = response_of(datagram, opcode::PROPERTIES)?;
+        let count = usize::from(*packet.get(11).ok_or(Error::Truncated)?);
+        if packet.len() < TABLE_START + 4 * count {
+            return Err(Error::Truncated);
+        }
+        Ok(Properties {
+            header,
+            packet,
+            count,
+        })
+    }
+
+    /// The rows: (id, word). For a 32-bit property the word is a pointer;
+    /// read it with [`Properties::long`].
+    pub fn rows(&self) -> impl Iterator<Item = (u16, u16)> + 'a {
+        let packet = self.packet;
+        (0..self.count).filter_map(move |i| {
+            let row = TABLE_START + 4 * i;
+            Some((u16_at(packet, row)?, u16_at(packet, row + 2)?))
+        })
+    }
+
+    /// The 16-bit value of `id`.
+    pub fn word(&self, id: u16) -> Option<u16> {
+        self.rows().find(|&(i, _)| i == id).map(|(_, v)| v)
+    }
+
+    /// The 32-bit value of `id`, through its pointer.
+    pub fn long(&self, id: u16) -> Option<u32> {
+        let at = self.word(id)?;
+        if usize::from(at) < TABLE_START + 4 * self.count {
+            return None;
+        }
+        u32_at(self.packet, usize::from(at))
+    }
+}
+
+/// Builds the 0x1102 response: the header and two zero bytes, as netaudio's
+/// responder sends.
+pub fn encode_property_directory(buf: &mut [u8], request: &Header) -> Result<usize, Error> {
+    let header = Header {
+        opcode: opcode::PROPERTY_DIRECTORY,
+        ..request.reply(status::SUCCESS)
+    };
+    header.start(buf, TABLE_START)?.finish()
+}
+
+/// The 22 bytes between the result word and the two latencies of a 0x1101
+/// latency request.
+pub const LATENCY_PREAMBLE: [u8; 22] = [
+    0x05, 0x04, 0x82, 0x05, 0x00, 0x20, 0x02, 0x11, 0x00, 0x04, 0x83, 0x01, 0x00, 0x24, 0x03, 0x10,
+    0x00, 0x04, 0x83, 0x02, 0x83, 0x06,
+];
+const LATENCY_REQUEST_LEN: usize = HEADER_LEN + 22 + 8;
+
+/// Parses a 0x1101 latency request: the two latencies it carries, in ns.
+/// Other 0x1101 requests are [`Error::WrongKind`].
+pub fn parse_set_latency(datagram: &[u8]) -> Result<(Header, u32, u32), Error> {
+    let (header, packet) = request_of(datagram, opcode::SET_PROPERTIES)?;
+    if packet.len() != LATENCY_REQUEST_LEN
+        || packet[HEADER_LEN..HEADER_LEN + 22] != LATENCY_PREAMBLE
+    {
+        return Err(Error::WrongKind);
+    }
+    let first = u32_at(packet, HEADER_LEN + 22).ok_or(Error::Truncated)?;
+    let second = u32_at(packet, HEADER_LEN + 26).ok_or(Error::Truncated)?;
+    Ok((header, first, second))
+}
+
+/// Builds a 0x1101 latency request.
+pub fn encode_set_latency(
+    buf: &mut [u8],
+    protocol: u16,
+    sequence: u16,
+    latency_ns: u32,
+) -> Result<usize, Error> {
+    let header = Header {
+        protocol,
+        sequence,
+        opcode: opcode::SET_PROPERTIES,
+        status: status::REQUEST,
+    };
+    let mut w = header.start(buf, LATENCY_REQUEST_LEN)?;
+    w.put_bytes(HEADER_LEN, &LATENCY_PREAMBLE)?;
+    w.put_u32(HEADER_LEN + 22, latency_ns)?;
+    w.put_u32(HEADER_LEN + 26, latency_ns)?;
+    w.finish()
+}
+
+/// A 0x2013 or 0x3001 request: rename one channel.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RenameRequest<'a> {
+    /// The header.
+    pub header: Header,
+    /// Whether the channel is a transmit channel (0x2013).
+    pub transmit: bool,
+    /// The channel, 1-based.
+    pub channel: u16,
+    /// The new name, or `None` to reset it to the default.
+    pub name: Option<&'a str>,
+}
+
+/// (channel offset, pointer offset, fixed length) of a rename request.
+fn rename_layout(transmit: bool) -> (usize, usize, usize) {
+    if transmit {
+        (14, 16, 24)
+    } else {
+        (12, 14, 20)
+    }
+}
+
+impl<'a> RenameRequest<'a> {
+    /// Parses a rename request. A name pointer of 0 or to the end of the
+    /// packet means "reset".
+    pub fn parse(datagram: &'a [u8]) -> Result<Self, Error> {
+        let (header, packet) = Header::parse(datagram)?;
+        let transmit = match header.opcode {
+            opcode::SET_TX_NAME => true,
+            opcode::SET_RX_NAME => false,
+            _ => return Err(Error::WrongKind),
+        };
+        if !header.is_request() {
+            return Err(Error::WrongDirection);
+        }
+        let (channel_at, pointer_at, fixed) = rename_layout(transmit);
+        if packet.len() < fixed {
+            return Err(Error::Truncated);
+        }
+        if packet[11] == 0 {
+            return Err(Error::BadCount);
+        }
+        let channel = u16_at(packet, channel_at).ok_or(Error::Truncated)?;
+        if channel == 0 {
+            return Err(Error::BadValue);
+        }
+        let pointer = u16_at(packet, pointer_at).ok_or(Error::Truncated)?;
+        let name = if pointer == 0 || usize::from(pointer) >= packet.len() {
+            None
+        } else {
+            Some(required_text(packet, pointer, fixed)?)
+        };
+        Ok(RenameRequest {
+            header,
+            transmit,
+            channel,
+            name,
+        })
+    }
+}
+
+/// Builds a rename request in netaudio's layout; `None` resets the name.
+pub fn encode_rename(
+    buf: &mut [u8],
+    protocol: u16,
+    sequence: u16,
+    transmit: bool,
+    channel: u16,
+    name: Option<&str>,
+) -> Result<usize, Error> {
+    let header = Header {
+        protocol,
+        sequence,
+        opcode: if transmit {
+            opcode::SET_TX_NAME
+        } else {
+            opcode::SET_RX_NAME
+        },
+        status: status::REQUEST,
+    };
+    let (channel_at, pointer_at, fixed) = rename_layout(transmit);
+    let mut w = header.start(buf, fixed)?;
+    w.put_u8(10, 2)?;
+    w.put_u8(11, 1)?;
+    w.put_u16(channel_at, channel)?;
+    w.put_u16(pointer_at, fixed as u16)?;
+    if let Some(name) = name {
+        w.string(name.as_bytes(), 1)?;
+    }
+    w.finish()
+}
+
+/// Builds the reply to a rename, as Virgil sends it: the header, plus two
+/// zero bytes for a transmit channel.
+pub fn encode_rename_reply(
+    buf: &mut [u8],
+    request: &RenameRequest<'_>,
+    status: u16,
+) -> Result<usize, Error> {
+    let len = if request.transmit {
+        HEADER_LEN + 2
+    } else {
+        HEADER_LEN
+    };
+    request.header.reply(status).start(buf, len)?.finish()
+}
+
+const CLEAR_LEN: usize = 16;
+
+/// Parses a 0x3014 request: the receive channel to clear. Its length must be
+/// exactly 16: [`Error::Truncated`] when shorter, [`Error::BadLength`] when
+/// longer.
+pub fn parse_clear(datagram: &[u8]) -> Result<(Header, u16), Error> {
+    let (header, packet) = request_of(datagram, opcode::CLEAR_RECEIVER)?;
+    if packet.len() < CLEAR_LEN {
+        return Err(Error::Truncated);
+    }
+    if packet.len() > CLEAR_LEN {
+        return Err(Error::BadLength);
+    }
+    let channel = u16_at(packet, 14).ok_or(Error::Truncated)?;
+    if packet[10] != 0 || packet[11] != 1 || u16_at(packet, 12) != Some(0) || channel == 0 {
+        return Err(Error::BadValue);
+    }
+    Ok((header, channel))
+}
+
+/// Builds a 0x3014 request.
+pub fn encode_clear(
+    buf: &mut [u8],
+    protocol: u16,
+    sequence: u16,
+    rx_channel: u16,
+) -> Result<usize, Error> {
+    let header = Header {
+        protocol,
+        sequence,
+        opcode: opcode::CLEAR_RECEIVER,
+        status: status::REQUEST,
+    };
+    let mut w = header.start(buf, CLEAR_LEN)?;
+    w.put_u8(11, 1)?;
+    w.put_u16(14, rx_channel)?;
+    w.finish()
+}
+
+/// Builds the answer to a 0x2200 or 0x3200 request from a device with no
+/// flows: `capacity` empty pointer slots.
+pub fn encode_empty_flows(buf: &mut [u8], request: &Header, capacity: u8) -> Result<usize, Error> {
+    let mut w = request
+        .reply(status::SUCCESS)
+        .start(buf, TABLE_START + 2 * usize::from(capacity))?;
+    w.put_u8(10, capacity)?;
+    w.finish()
+}

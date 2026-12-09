@@ -324,9 +324,10 @@ fn tx_names_round_trip() {
     page.push(1, "Kick").unwrap();
     page.push(2, "Snare").unwrap();
     let n = page.finish(false).unwrap();
-    // Table of 4 × 8 bytes, as netaudio reserves; names after it.
+    // Table of 4 × 8 bytes, as netaudio reserves; names after it. The
+    // channel number is at offset 0 too, as Virgil writes it.
     assert_eq!(&buf[10..12], &[4, 2]);
-    assert_eq!(&buf[12..18], &[0, 0, 0, 1, 0, 44]);
+    assert_eq!(&buf[12..18], &[0, 1, 0, 1, 0, 44]);
     let parsed = TxNamesPage::parse(&buf[..n]).unwrap();
     assert!(parsed.iter().eq([(1, "Kick"), (2, "Snare")]));
 

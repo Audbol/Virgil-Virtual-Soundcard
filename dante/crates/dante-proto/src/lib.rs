@@ -15,6 +15,8 @@
 extern crate alloc;
 
 pub mod arc;
+pub mod conmon;
+pub mod control;
 pub mod discovery;
 pub mod dns;
 pub mod flow;
@@ -31,8 +33,17 @@ pub(crate) mod testutil {
     pub const SUBSCRIBE: &[u8] =
         include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-mdns-4ch.pcap");
 
+    /// The M3 control probe of a 4 x 4 Virgil 0.8.7.
+    pub const CONTROL_4CH: &[u8] =
+        include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-m3-control-4ch.pcap");
+
     /// UDP payloads to or from port 5353 in a pcap file with Ethernet framing.
     pub fn mdns_payloads(pcap: &[u8]) -> Vec<&[u8]> {
+        udp_payloads(pcap, crate::dns::PORT)
+    }
+
+    /// UDP payloads to or from `port` in a pcap file with Ethernet framing.
+    pub fn udp_payloads(pcap: &[u8], port: u16) -> Vec<&[u8]> {
         let le32 = |at: usize| u32::from_le_bytes(pcap[at..at + 4].try_into().unwrap());
         assert_eq!(le32(0), 0xA1B2_C3D4);
         assert_eq!(le32(20), 1, "Ethernet link type");
@@ -50,7 +61,7 @@ pub(crate) mod testutil {
                 u16::from_be_bytes([frame[udp], frame[udp + 1]]),
                 u16::from_be_bytes([frame[udp + 2], frame[udp + 3]]),
             ];
-            if ports.contains(&crate::dns::PORT) {
+            if ports.contains(&port) {
                 out.push(&frame[udp + 8..]);
             }
         }

@@ -1,0 +1,388 @@
+#!/usr/bin/env python3
+"""arc-client: a controller's checks against one device, from the facts.
+
+Written from docs/protocol-facts.md sections 3 and 7 alone, separately from
+the Rust codecs, so that a misreading shared by our encoder and decoder
+cannot hide. Python 3 standard library only.
+
+    arc-client.py LOCAL_IP DEVICE_IP [--write] [--source CH@DEV | --source-from IP]
+
+Reads the device's name, counts, info, tx pages, tx names, rx pages and
+properties over ARC (UDP 4440), its control address over the cmc port (8800),
+and waits for its heartbeat (224.0.0.233:8708). With --write it also
+subscribes rx 1 to a source (--source, or the first tx channel of the device
+at --source-from; default 01@nobody), renames tx 1 and rx 1, checks the pages
+and the change notices (224.0.0.231:8702), and puts everything back.
+
+Prints PASS / FAIL / INFO lines; exits 1 if anything failed.
+"""
+import argparse
+import select
+import socket
+import struct
+import sys
+import time
+
+ARC_PORT, CMC_PORT = 4440, 8800
+HEARTBEAT = ('224.0.0.233', 8708)
+NOTICES = ('224.0.0.231', 8702)
+PROTOCOL = 0x27FF
+SUCCESS, MORE = 0x0001, 0x8112
+
+failures = 0
+
+
+def report(ok, label, detail=''):
+    global failures
+    if not ok:
+        failures += 1
+    print(f"{'PASS' if ok else 'FAIL'} {label}{': ' + detail if detail else ''}")
+    return ok
+
+
+def info(label, detail):
+    print(f'INFO {label}: {detail}')
+
+
+def u16(b, at):
+    return struct.unpack_from('>H', b, at)[0]
+
+
+def u32(b, at):
+    return struct.unpack_from('>I', b, at)[0]
+
+
+def text(b, pointer, minimum=12):
+    """A NUL-terminated string at a pointer from the start of the packet."""
+    if pointer == 0:
+        return None
+    if pointer < minimum or pointer >= len(b):
+        raise ValueError(f'pointer {pointer} outside {minimum}..{len(b)}')
+    end = b.index(0, pointer)
+    return b[pointer:end].decode('ascii')
+
+
+class Arc:
+    """ARC requests (section 3): 10-byte header, the reply echoes it."""
+
+    def __init__(self, local, device, port):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.bind((local, 0))
+        self.to = (device, port)
+        self.seq = 0x5100
+
+    def call(self, opcode, body=b'', tries=3, wait=0.5):
+        """Sends a request: the header, the result word 0, then `body`.
+        Returns the reply, or None when nothing came back."""
+        self.seq = (self.seq + 1) & 0xFFFF
+        packet = struct.pack('>HHHHH', PROTOCOL, 10 + len(body), self.seq, opcode, 0) + body
+        for _ in range(tries):
+            self.sock.sendto(packet, self.to)
+            end = time.time() + wait
+            while time.time() < end:
+                r, _, _ = select.select([self.sock], [], [], max(0, end - time.time()))
+                if not r:
+                    break
+                data, peer = self.sock.recvfrom(9000)
+                if peer != self.to or len(data) < 10:
+                    continue
+                if u16(data, 4) == self.seq and u16(data, 6) == opcode:
+                    return data
+        return None
+
+    def range_request(self, opcode, first, last):
+        return self.call(opcode, bytes([0, 1]) + struct.pack('>HH', first, last))
+
+
+def header_ok(reply, length_check=True):
+    return (reply is not None and len(reply) >= 10 and u16(reply, 0) == PROTOCOL
+            and (not length_check or u16(reply, 2) == len(reply)))
+
+
+def pages(arc, opcode, count, parse):
+    """Every record of a paged table, asking from the next channel on."""
+    records, first = [], 1
+    for _ in range(200):
+        reply = arc.range_request(opcode, first, 0)
+        if not header_ok(reply):
+            raise ValueError(f'no valid reply to {opcode:#06x} from channel {first}')
+        result = u16(reply, 8)
+        if result not in (SUCCESS, MORE):
+            raise ValueError(f'result {result:#06x}')
+        capacity, filled = reply[10], reply[11]
+        if filled > capacity:
+            raise ValueError(f'count {filled} > capacity {capacity}')
+        got = parse(reply, filled)
+        if not got:
+            break
+        records += got
+        first = got[-1][0] + 1
+        if result != MORE or first > count:
+            break
+    return records
+
+
+# Pointers must not point into the record table (section 3, Pages).
+def tx_records(reply, filled):
+    """0x2000: 8-byte records: number, flags, format pointer, name pointer."""
+    out, heap = [], 12 + 8 * reply[10]
+    for i in range(filled):
+        row = 12 + 8 * i
+        out.append((u16(reply, row), u16(reply, row + 2), text(reply, u16(reply, row + 6), heap)))
+    return out
+
+
+def tx_name_records(reply, filled):
+    """0x2010: 6-byte records at a 6-byte stride: (unused), number, pointer."""
+    out, heap = [], 12 + 6 * filled
+    for i in range(filled):
+        row = 12 + 6 * i
+        out.append((u16(reply, row + 2), text(reply, u16(reply, row + 4), heap)))
+    return out
+
+
+def rx_records(reply, filled):
+    """0x3000: 20-byte records."""
+    out, heap = [], 12 + 20 * reply[10]
+    for i in range(filled):
+        row = 12 + 20 * i
+        out.append((
+            u16(reply, row),
+            text(reply, u16(reply, row + 10), heap),
+            text(reply, u16(reply, row + 6), heap),
+            text(reply, u16(reply, row + 8), heap),
+            u16(reply, row + 14),
+        ))
+    return out
+
+
+class Listener:
+    """Joins a multicast group on the local interface."""
+
+    def __init__(self, local, group):
+        self.sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        self.sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.sock.bind(('', group[1]))
+        mreq = socket.inet_aton(group[0]) + socket.inet_aton(local)
+        self.sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+
+    def collect(self, source, wait):
+        out, end = [], time.time() + wait
+        while True:
+            left = end - time.time()
+            if left <= 0:
+                return out
+            r, _, _ = select.select([self.sock], [], [], left)
+            if r:
+                data, peer = self.sock.recvfrom(9000)
+                if peer[0] == source:
+                    out.append(data)
+
+
+def control_address(local, device, port):
+    """cmc 0x1001 (section 7): returns (reply, from 8800?) or (None, None)."""
+    request = struct.pack('>HHHHHH', 0x1200, 20, 0x0101, 0x1001, 0, 7) + bytes.fromhex('0123456789abcdef')
+    for fixed in (False, True):
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            s.bind((local, CMC_PORT if fixed else 0))
+        except OSError:
+            continue
+        s.sendto(request, (device, port))
+        r, _, _ = select.select([s], [], [], 0.6)
+        if r:
+            return s.recvfrom(9000)[0], fixed
+    return None, None
+
+
+def read_all(arc, args):
+    """The read-only checks. Returns what the write checks need."""
+    reply = arc.call(0x1002)
+    if not report(header_ok(reply) and u16(reply, 8) == SUCCESS, '0x1002 device name'):
+        return None
+    name = text(reply, 10, 10)
+    report(len(reply) == 11 + len(name), '0x1002 name ends the packet', repr(name))
+
+    reply = arc.call(0x1000)
+    if not report(header_ok(reply) and u16(reply, 8) == SUCCESS and len(reply) >= 32,
+                  '0x1000 channel counts'):
+        return None
+    tx, rx = u16(reply, 12), u16(reply, 14)
+    info('counts', f'{tx} tx, {rx} rx, {u16(reply, 18)} slots per tx flow, '
+         f'{u16(reply, 22)} tx flows, {u16(reply, 24)} rx flows')
+
+    reply = arc.call(0x1003)
+    try:
+        ok = header_ok(reply) and u16(reply, 8) == SUCCESS
+        strings = {k: text(reply, u16(reply, at)) for k, at in
+                   (('model code', 16), ('port', 18), ('model', 22), ('display', 24))} if ok else {}
+        report(ok and strings['model code'] is not None, '0x1003 device info',
+               ', '.join(f'{k} {v!r}' for k, v in strings.items()))
+    except (ValueError, struct.error) as e:
+        report(False, '0x1003 device info', str(e))
+
+    out = {'name': name, 'tx': tx, 'rx': rx}
+    for opcode, label, parse, count, key in (
+            (0x2000, 'tx channels', tx_records, tx, 'tx_pages'),
+            (0x2010, 'tx names', tx_name_records, tx, 'tx_names'),
+            (0x3000, 'rx channels', rx_records, rx, 'rx_pages')):
+        try:
+            records = pages(arc, opcode, count, parse)
+            numbers = [r[0] for r in records]
+            ok = numbers == list(range(1, count + 1))
+            report(ok, f'{opcode:#06x} {label}', f'{len(records)} of {count}'
+                   + ('' if ok else f', numbers {numbers[:8]}...'))
+            out[key] = records
+            if records:
+                info(label, ', '.join(repr(r[1:]) for r in records[:4])
+                     + (' ...' if len(records) > 4 else ''))
+        except (ValueError, struct.error) as e:
+            report(False, f'{opcode:#06x} {label}', str(e))
+            out[key] = []
+
+    ids = [0x0210, 0x0213, 0x0214, 0x8205, 0x8301]
+    reply = arc.call(0x1100, bytes([0, len(ids)]) + struct.pack(f'>{len(ids)}H', *ids))
+    if report(header_ok(reply) and u16(reply, 8) == SUCCESS, '0x1100 properties'):
+        rows = {u16(reply, 12 + 4 * i): u16(reply, 14 + 4 * i) for i in range(reply[11])}
+        shown = []
+        for pid in ids:
+            if pid not in rows:
+                shown.append(f'{pid:#06x} -')
+            elif pid & 0x8000:
+                at = rows[pid]
+                shown.append(f'{pid:#06x} {u32(reply, at)} ns' if 12 + 4 * reply[11] <= at <= len(reply) - 4
+                             else f'{pid:#06x} ?')
+            else:
+                shown.append(f'{pid:#06x} {rows[pid]}')
+        info('properties', ', '.join(shown))
+    return out
+
+
+def write_all(arc, args, state, notices):
+    """Subscribe, rename, clear; put everything back."""
+    device = args.device
+
+    def notice_kinds():
+        return [n[34] for n in notices.collect(device, 0.6) if len(n) == 35 and u16(n, 0) == 0xFFFF]
+
+    def rx_row(n):
+        rows = pages(arc, 0x3000, state['rx'], rx_records)
+        return next(r for r in rows if r[0] == n)
+
+    channel, source_device = args.source.split('@', 1)
+    names = channel.encode() + b'\0' + source_device.encode() + b'\0'
+    # c = 2, n = 1: one record, names from offset 52 (section 3, 0x3010).
+    body = bytes([2, 1]) + struct.pack('>HHH', 1, 52, 52 + len(channel) + 1)
+    body += bytes(52 - 10 - len(body)) + names
+    notices.collect(device, 0.1)
+    reply = arc.call(0x3010, body)
+    report(header_ok(reply) and u16(reply, 8) == SUCCESS and len(reply) == 10,
+           '0x3010 subscribe rx 1', args.source)
+    time.sleep(0.3)
+    row = rx_row(1)
+    report(row[2:4] == (channel, source_device), 'rx 1 shows the route',
+           f'{row[2]}@{row[3]} status {row[4]:#06x}')
+    info('notices after subscribe', notice_kinds())
+
+    old_tx = state['tx_names'][0][1] if state['tx_names'] else None
+    old_rx = state['rx_pages'][0][1] if state['rx_pages'] else None
+
+    def rename(opcode, number, new):
+        """0x2013 / 0x3001 (section 3): `new` None is the reset form."""
+        if opcode == 0x2013:
+            body = bytes([2, 1]) + struct.pack('>HHH', 0, number, 24) + bytes(6)
+        else:
+            body = bytes([2, 1]) + struct.pack('>HH', number, 20) + bytes(4)
+        if new is not None:
+            body += new.encode() + b'\0'
+        return arc.call(opcode, body)
+
+    reply = rename(0x2013, 1, 'arc-client-tx')
+    report(header_ok(reply) and u16(reply, 8) == SUCCESS, '0x2013 rename tx 1',
+           f'{len(reply) if reply else 0} bytes')
+    names = pages(arc, 0x2010, state['tx'], tx_name_records)
+    report(names and names[0][1] == 'arc-client-tx', '0x2010 shows the tx name')
+    info('notices after tx rename', notice_kinds())
+
+    reply = rename(0x3001, 1, 'arc-client-rx')
+    report(header_ok(reply) and u16(reply, 8) == SUCCESS, '0x3001 rename rx 1',
+           f'{len(reply) if reply else 0} bytes')
+    report(rx_row(1)[1] == 'arc-client-rx', '0x3000 shows the rx name')
+    info('notices after rx rename', notice_kinds())
+
+    # Put the names back: the reset form, or the old names if it is refused.
+    for opcode, old, label in ((0x2013, old_tx, 'tx'), (0x3001, old_rx, 'rx')):
+        reply = rename(opcode, 1, None)
+        result = u16(reply, 8) if header_ok(reply) else None
+        info(f'{label} 1 reset form', f'result {result:#06x}' if result is not None else 'no reply')
+        if result != SUCCESS:
+            reply = rename(opcode, 1, old)
+            report(header_ok(reply) and u16(reply, 8) == SUCCESS, f'{label} 1 renamed back', repr(old))
+        info(f'notices after {label} reset', notice_kinds())
+    names = pages(arc, 0x2010, state['tx'], tx_name_records)
+    report(names and names[0][1] == old_tx and rx_row(1)[1] == old_rx, 'names back as before',
+           f'{old_tx!r}, {old_rx!r}')
+
+    reply = arc.call(0x3014, bytes([0, 1]) + struct.pack('>HH', 0, 1))
+    report(header_ok(reply) and u16(reply, 8) == SUCCESS, '0x3014 clear rx 1')
+    row = rx_row(1)
+    report(row[2] is None and row[3] is None, 'rx 1 has no route', f'status {row[4]:#06x}')
+    info('notices after clear', notice_kinds())
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument('local')
+    p.add_argument('device')
+    p.add_argument('--write', action='store_true')
+    p.add_argument('--source', default=None)
+    p.add_argument('--source-from', default=None)
+    p.add_argument('--arc-port', type=int, default=ARC_PORT)
+    p.add_argument('--cmc-port', type=int, default=CMC_PORT)
+    args = p.parse_args()
+
+    heartbeats = Listener(args.local, HEARTBEAT)
+    notices = Listener(args.local, NOTICES)
+    arc = Arc(args.local, args.device, args.arc_port)
+    print(f'== {args.device}')
+    state = read_all(arc, args)
+
+    reply, fixed = control_address(args.local, args.device, args.cmc_port)
+    device_id = None
+    if report(reply is not None and len(reply) == 32 and u16(reply, 0) == 0x1200
+              and u16(reply, 8) == SUCCESS, 'cmc 0x1001 control address'):
+        device_id = reply[12:20].hex()
+        address = socket.inet_ntoa(reply[24:28])
+        info('control address', f'{address}:{u16(reply, 28)}, id {device_id}, process {u16(reply, 10)}, '
+             + ('answered only a request from port 8800' if fixed else 'answered the sender\'s port'))
+
+    beats = [b for b in heartbeats.collect(args.device, 2.5)
+             if len(b) >= 32 and u16(b, 0) == 0xFFFE and u16(b, 2) == len(b) and b[16:24] == b'Audinate']
+    if report(len(beats) >= 1, 'heartbeat', f'{len(beats)} in 2.5 s'
+              + (f', {len(beats[-1])} bytes' if beats else '')):
+        report(device_id is None or beats[-1][8:16].hex() == device_id, 'heartbeat id matches cmc',
+               beats[-1][8:16].hex())
+        if len(beats) >= 2:
+            # Notices share the counter, so it may step by more than 1.
+            info('heartbeat sequence', f'{u16(beats[-2], 4)} -> {u16(beats[-1], 4)}')
+
+    if args.write and state:
+        if args.source_from:
+            other = Arc(args.local, args.source_from, args.arc_port)
+            reply = other.call(0x1002)
+            tx = pages(other, 0x2000, 1, tx_records)
+            args.source = f'{tx[0][2]}@{text(reply, 10, 10)}'
+        elif not args.source:
+            args.source = '01@nobody'
+        try:
+            write_all(arc, args, state, notices)
+        except (ValueError, struct.error, StopIteration, TypeError) as e:
+            report(False, 'write checks', f'{type(e).__name__}: {e}')
+
+    print(f'== {failures} failed')
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == '__main__':
+    main()

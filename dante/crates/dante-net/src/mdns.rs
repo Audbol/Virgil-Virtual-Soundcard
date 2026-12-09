@@ -41,6 +41,14 @@ impl MdnsSocket {
         })
     }
 
+    /// A second handle on the same socket, for a receiving thread.
+    pub fn try_clone(&self) -> io::Result<Self> {
+        Ok(MdnsSocket {
+            socket: self.socket.try_clone()?,
+            group: self.group,
+        })
+    }
+
     /// Sends one datagram.
     pub fn send(&self, transmit: &Transmit) -> io::Result<()> {
         let to = match transmit.to {

@@ -294,6 +294,16 @@ just the header (name absent) resets it [na] `protocol.rs`
 (`build_set_device_name`), `commands/device.rs` (`build_reset_name`). Released
 Virgil 0.8.7 sends no answer and keeps its name [vcap].
 
+### Names
+
+* netaudio's client accepts a device name of 1 to 31 ASCII letters, digits
+  and hyphens, not starting or ending with a hyphen; a channel name it sends
+  may also hold `:` and `_` (not at the ends). A channel name it reads back
+  from a device may be any printable ASCII or space, up to 31 characters [na]
+  `protocol.rs` (`DANTE_NAME_MAX_LENGTH`, `validate_dante_name`,
+  `validate_dante_channel_name`, `validate_dante_channel_reference`).
+* Virgil's own channel names contain spaces (`TX 1`, `RX 1`) [vcap].
+
 ### 0x1003 device info
 
 A request is the 10-byte header. In the response, these words are pointers to
@@ -318,7 +328,8 @@ Released Virgil 0.8.7 answers 99 bytes [vcap]: offsets 10–15 zero; 16 →
   length exactly `12 + 2n` (0x0022 if shorter, 0x0023 if longer). The reply
   has n at bytes 10 and 11 and a 4-byte row per id at 12: the id, then a
   16-bit value, or for a 32-bit value or a clock domain a pointer to it in the
-  heap [na] `endpoint_control/mod.rs` (`properties`).
+  heap. An id it does not know gets a row of 0 followed by the id [na]
+  `endpoint_control/mod.rs` (`properties`).
 * Property ids [na] `native_audio/properties.rs`: 0x0210 default frames per
   packet, 0x0211 unicast frames per packet, 0x0213 / 0x0214 minimum / maximum
   frames per packet, 0x0310 receive frames per packet, 0x8205 unicast
