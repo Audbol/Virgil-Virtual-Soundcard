@@ -12,6 +12,11 @@ use std::{env, fs, path::Path};
 
 /// UDP payloads to or from port 5353 in an Ethernet pcap.
 fn mdns_payloads(pcap: &[u8]) -> Vec<&[u8]> {
+    udp_payloads(pcap, 5353)
+}
+
+/// UDP payloads to or from `port` in an Ethernet pcap.
+fn udp_payloads(pcap: &[u8], port: u16) -> Vec<&[u8]> {
     let le32 = |at: usize| u32::from_le_bytes(pcap[at..at + 4].try_into().unwrap());
     let mut out = Vec::new();
     let mut pos = 24;
@@ -27,7 +32,7 @@ fn mdns_payloads(pcap: &[u8]) -> Vec<&[u8]> {
             u16::from_be_bytes([frame[udp], frame[udp + 1]]),
             u16::from_be_bytes([frame[udp + 2], frame[udp + 3]]),
         ];
-        if ports.contains(&5353) {
+        if ports.contains(&port) {
             out.push(&frame[udp + 8..]);
         }
     }
@@ -248,6 +253,101 @@ fn main() {
     save(root, "media", "keepalive", media::KEEPALIVE);
 
     dns_seeds(root);
+    control_seeds(root);
 
     println!("seeds written to {}", root.display());
+}
+
+/// Control seeds: Virgil's ARC, cmc and conmon packets from the M3 captures,
+/// and our own requests for each opcode a device answers.
+fn control_seeds(root: &Path) {
+    use dante_proto::arc::{protocol, Route};
+    let captures: [&[u8]; 2] = [
+        include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-m3-control-4ch.pcap"),
+        include_bytes!("../../../captures/virgil-0.8.7/virgil-0.8.7-m3-control-64ch.pcap"),
+    ];
+    let mut arc_packets: Vec<Vec<u8>> = Vec::new();
+    let mut conmon_packets: Vec<Vec<u8>> = Vec::new();
+    for pcap in captures {
+        arc_packets.extend(
+            udp_payloads(pcap, arc::PORT)
+                .into_iter()
+                .map(<[u8]>::to_vec),
+        );
+        for port in [8800, 8702, 8708] {
+            conmon_packets.extend(udp_payloads(pcap, port).into_iter().map(<[u8]>::to_vec));
+        }
+    }
+    let mut buf = vec![0u8; arc::MAX_PACKET];
+    let mut ours = |n: usize, buf: &[u8]| arc_packets.push(buf[..n].to_vec());
+    ours(
+        arc::encode_set_device_name(&mut buf, protocol::ARC, 1, Some("stage-left")).unwrap(),
+        &buf,
+    );
+    ours(
+        arc::encode_set_device_name(&mut buf, protocol::ARC, 1, None).unwrap(),
+        &buf,
+    );
+    let ids = [0x0210, 0x0213, 0x0214, 0x8205, 0x8301, 0x8021];
+    ours(
+        arc::encode_property_request(&mut buf, protocol::ARC, 2, &ids).unwrap(),
+        &buf,
+    );
+    ours(
+        arc::encode_set_latency(&mut buf, protocol::ARC, 3, 2_000_000).unwrap(),
+        &buf,
+    );
+    ours(
+        arc::encode_rename(&mut buf, protocol::ARC, 4, true, 1, Some("Kick In")).unwrap(),
+        &buf,
+    );
+    ours(
+        arc::encode_rename(&mut buf, protocol::ARC, 5, false, 2, None).unwrap(),
+        &buf,
+    );
+    ours(
+        arc::encode_clear(&mut buf, protocol::ARC, 6, 3).unwrap(),
+        &buf,
+    );
+    let routes = [Route {
+        rx_channel: 2,
+        source: Some(("01", "virgil-b")),
+    }];
+    ours(
+        arc::encode_subscribe(&mut buf, protocol::ARC, 7, &routes).unwrap(),
+        &buf,
+    );
+    for op in [
+        opcode::TX_CHANNELS,
+        opcode::TX_NAMES,
+        opcode::RX_CHANNELS,
+        opcode::TX_FLOWS,
+    ] {
+        ours(
+            arc::encode_range_request(&mut buf, protocol::ARC, 8, op, &[(1, 0)]).unwrap(),
+            &buf,
+        );
+    }
+    for op in [
+        opcode::CHANNEL_COUNTS,
+        opcode::DEVICE_INFO,
+        opcode::PROPERTY_DIRECTORY,
+    ] {
+        ours(arc::encode_header(&mut buf, request(op)).unwrap(), &buf);
+    }
+    for (i, packet) in arc_packets.iter().enumerate() {
+        save(root, "arc_device_requests", &format!("p{i:03}"), packet);
+        // control_answer: device byte, then the datagram.
+        let mut seed = vec![(i % 4) as u8];
+        seed.extend_from_slice(packet);
+        save(root, "control_answer", &format!("p{i:03}"), &seed);
+    }
+    for (i, packet) in conmon_packets.iter().enumerate() {
+        save(root, "conmon", &format!("p{i:03}"), packet);
+    }
+    println!(
+        "control seeds: {} arc, {} conmon",
+        arc_packets.len(),
+        conmon_packets.len()
+    );
 }

@@ -41,6 +41,7 @@ tcpdump -i vd-br -w "$OUT/control.pcap" -U \
   'udp and (port 4440 or port 8700 or port 8702 or port 8708 or port 8800 or port 5353)' \
   >/dev/null 2>&1 &
 TCP=$!
+sleep 1
 setsid tools/virgil-peer.sh run b 4 4 leader >"$OUT/virgil-b.log" 2>&1 </dev/null &
 # The device stops on its own after SECS, withdrawing itself; the client
 # runs take about 10 s each.

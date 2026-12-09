@@ -102,3 +102,24 @@ path = "fuzz_targets/mdns_handle.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "arc_device_requests"
+path = "fuzz_targets/arc_device_requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control_answer"
+path = "fuzz_targets/control_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "conmon"
+path = "fuzz_targets/conmon.rs"
+test = false
+doc = false
+bench = false
