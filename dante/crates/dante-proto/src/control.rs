@@ -336,6 +336,9 @@ impl Control {
     }
 
     fn properties(&self, datagram: &[u8], header: &Header, out: &mut [u8]) -> Option<usize> {
+        if datagram.len() == arc::HEADER_LEN {
+            return arc::encode_bare_properties(out, header).ok();
+        }
         let request = match PropertyRequest::parse(datagram) {
             Ok(request) => request,
             Err(Error::BadLength) => return reply(out, header, status::TOO_LONG),

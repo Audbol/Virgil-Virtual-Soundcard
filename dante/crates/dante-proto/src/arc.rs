@@ -1493,6 +1493,20 @@ pub fn encode_property_request(
     w.finish()
 }
 
+/// Length of released Virgil's answer to any 0x1100 request: the header and
+/// 110 zero bytes (`docs/protocol-facts.md`, 0x1100).
+pub const BARE_PROPERTIES_REPLY_LEN: usize = 120;
+
+/// Answers a 0x1100 request that is the bare header, listing no ids, as
+/// released Virgil answers: success and 110 zero bytes. Dante Controller
+/// sends that request (`docs/protocol-facts.md`, 0x1100).
+pub fn encode_bare_properties(buf: &mut [u8], request: &Header) -> Result<usize, Error> {
+    request
+        .reply(status::SUCCESS)
+        .start(buf, BARE_PROPERTIES_REPLY_LEN)?
+        .finish()
+}
+
 /// Builds the 0x1100 response: one row per id asked for, in order. An id
 /// without a value gets netaudio's row for an unknown id: 0, then the id.
 pub fn encode_properties(

@@ -1,0 +1,42 @@
+# virgil-dante device --trace on the owner's Windows PC (192.168.1.65), 2026-12-08.
+# Dante Controller 4.16.1.5 running, FlowPatch closed. ARC and cmc requests received
+# by vd-test (ARC 4440, cmc 24440, control 24441), with our answer's result and the
+# request bytes. mDNS lines left out.
+ 133.98 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x1000, 10 bytes, answered 0x0001, 44 bytes
+           27 29 00 0a 00 01 10 00 00 00
+ 133.98 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x1002, 10 bytes, answered 0x0001, 18 bytes
+           27 29 00 0a 00 03 10 02 00 00
+ 134.23 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x1102, 10 bytes, answered 0x0001, 12 bytes
+           27 29 00 0a 00 05 11 02 00 00
+ 134.23 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x2000, 16 bytes, answered 0x0001, 75 bytes
+           27 29 00 10 00 07 20 00 00 00 00 01 00 01 00 04
+ 134.23 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x2010, 16 bytes, answered 0x0001, 59 bytes
+           27 29 00 10 00 09 20 10 00 00 00 01 00 01 00 08
+ 134.48 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x2200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 0b 22 00 00 00 00 01 00 01 00 40
+ 134.48 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x3000, 16 bytes, answered 0x0001, 123 bytes
+           27 29 00 10 00 0c 30 00 00 00 00 01 00 01 00 04
+ 134.73 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x3200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 0d 32 00 00 00 00 01 00 01 00 40
+ 134.73 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x1100, 10 bytes, answered 0x0022, 10 bytes
+           27 29 00 0a 00 0e 11 00 00 00
+ 135.24 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x1000, 10 bytes, answered 0x0001, 44 bytes
+           27 29 00 0a 00 13 10 00 00 00
+ 135.24 s  cmc from 192.168.1.65:51619: protocol 0x1200 opcode 0x1001, 20 bytes, answered 0x0001, 32 bytes
+           12 00 00 14 00 02 10 01 00 00 26 14 e0 d5 5e e2 39 1b 00 00
+ 135.24 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x1002, 10 bytes, answered 0x0001, 18 bytes
+           27 29 00 0a 00 15 10 02 00 00
+ 135.49 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x1102, 10 bytes, answered 0x0001, 12 bytes
+           27 29 00 0a 00 16 11 02 00 00
+ 135.49 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x2000, 16 bytes, answered 0x0001, 75 bytes
+           27 29 00 10 00 17 20 00 00 00 00 01 00 01 00 04
+ 135.74 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x2010, 16 bytes, answered 0x0001, 59 bytes
+           27 29 00 10 00 18 20 10 00 00 00 01 00 01 00 08
+ 135.74 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x2200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 19 22 00 00 00 00 01 00 01 00 40
+ 135.74 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x3000, 16 bytes, answered 0x0001, 123 bytes
+           27 29 00 10 00 1a 30 00 00 00 00 01 00 01 00 04
+ 135.99 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x3200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 1b 32 00 00 00 00 01 00 01 00 40
+ 135.99 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x1100, 10 bytes, answered 0x0022, 10 bytes
+           27 29 00 0a 00 1c 11 00 00 00

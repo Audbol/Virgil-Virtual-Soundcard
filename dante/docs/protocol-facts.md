@@ -343,6 +343,14 @@ Released Virgil 0.8.7 answers 99 bytes [vcap]: offsets 10–15 zero; 16 →
 * Released Virgil 0.8.7 answers any 0x1100 with 120 bytes: result 0x0001 and
   110 zero bytes; 0x1102 with 104 bytes, result 0x0001 and zeros. It does not
   answer 0x1101 [vcap].
+* A controller on the owner's PC with Dante Controller 4.16.1.5 running
+  (FlowPatch closed; most likely Dante Controller) read a device with
+  protocol id 0x2729, in this order: 0x1000, 0x1002, 0x1102, 0x2000 (from
+  channel 1), 0x2010, 0x2200, 0x3000, 0x3200, then **0x1100 as the bare
+  10-byte header**. Answered 0x0022 there, it ran the same sequence once more
+  and then sent nothing further. Its monitoring (cmc) request 0x1001 came from
+  process 0x2614 with id `e0d55ee2391b0000`, that PC's MAC + `0000` [cap]
+  `captures/owner-pc/dante-controller-requests-2026-12-08.txt`.
 
 ### 0x2013 and 0x3001 set channel names
 

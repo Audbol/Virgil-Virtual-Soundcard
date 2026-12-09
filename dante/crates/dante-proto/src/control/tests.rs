@@ -120,6 +120,14 @@ fn properties_and_latency() {
     // An unknown id: a row of 0 and the id.
     assert!(props.rows().any(|row| row == (0, property::CLOCK_DOMAIN)));
 
+    // The bare header, as Dante Controller sends it: Virgil's answer.
+    let bare = cut(&buf, arc::HEADER_LEN);
+    let answer = ask(&mut c, &bare).unwrap();
+    assert_eq!(status_of(&answer), status::SUCCESS);
+    assert_eq!(answer.len(), arc::BARE_PROPERTIES_REPLY_LEN);
+    assert_eq!(&answer[2..4], &[0, 120]);
+    assert!(answer[10..].iter().all(|&b| b == 0));
+
     // Short and long requests.
     let short = cut(&buf, n - 2);
     assert_eq!(status_of(&ask(&mut c, &short).unwrap()), status::TOO_SHORT);
