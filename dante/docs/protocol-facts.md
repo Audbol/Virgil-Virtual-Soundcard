@@ -728,9 +728,12 @@ renaming a channel and changing latency.
   "Invalid Address Configuration. A local non Dante interface has an ip
   address in same subnet as a Dante interface." The PC had one adapter in
   that subnet, the one holding the device's address [log] (Dante Controller's
-  dialog on the owner's PC, 2026-12-08). So Dante Controller presumably
-  matches a local device's id against the local adapters' MACs.
-  **NEEDS CHECK**: the same with the id = MAC + `0000`.
+  dialog on the owner's PC, 2026-12-08). It showed the same dialog again
+  with the id = that adapter's MAC + `0000`, as the device appeared, so the
+  id is not the cause (Dante Controller 4.16.1.5, "global interface
+  configuration" on). **NEEDS CHECK**: whether released Virgil on the same
+  PC as Dante Controller gets the same dialog, and whether our device on
+  another PC does.
 * netaudio identifies a device by the cmc TXT `id` (exactly 16 hex digits,
   compared in lower case) and `process` (decimal, up to 5 digits) [na]
   `conmon_identity.rs` (`source_identifier`, `from_properties`). Virgil's
