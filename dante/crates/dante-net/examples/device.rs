@@ -2,12 +2,13 @@
 //! heartbeats, change notices and mDNS. No audio yet. A bench tool, not part
 //! of the library.
 //!
-//!   device [--trace] IFACE_IP [NAME] [TX] [RX] [SECS]
+//!   device [--trace] [--id HEX16] IFACE_IP [NAME] [TX] [RX] [SECS]
 //!
 //! NAME defaults to `vd-<last octet of IFACE_IP>`, TX and RX to 4, SECS to
 //! 0 (run until killed). Prints every change a controller makes, and at the
 //! end the counters. `--trace` also prints every request received: ARC and
-//! cmc requests with the answer's result, mDNS questions.
+//! cmc requests with the answer's result, mDNS questions. `--id` sets the
+//! 8-byte device id (16 hex digits) instead of the interface's MAC + 0000.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -64,6 +65,18 @@ fn describe_trace(t: &Trace) -> String {
     }
 }
 
+/// 16 hex digits as an 8-byte id.
+fn parse_id(hex: &str) -> Option<[u8; 8]> {
+    if hex.len() != 16 {
+        return None;
+    }
+    let mut id = [0u8; 8];
+    for (i, byte) in id.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(hex.get(2 * i..2 * i + 2)?, 16).ok()?;
+    }
+    Some(id)
+}
+
 /// The MAC of the adapter that holds `address`.
 fn mac_of(address: Ipv4Addr) -> Option<[u8; 6]> {
     let interfaces = NetworkInterface::show().ok()?;
@@ -110,8 +123,14 @@ fn run() -> Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let trace = args.iter().any(|a| a == "--trace");
     args.retain(|a| a != "--trace");
+    let mut id = None;
+    if let Some(at) = args.iter().position(|a| a == "--id") {
+        let hex = args.get(at + 1).ok_or("--id needs 16 hex digits")?.clone();
+        id = Some(parse_id(&hex).ok_or(format!("bad id {hex}: give 16 hex digits"))?);
+        args.drain(at..at + 2);
+    }
     let Some(interface) = args.first() else {
-        return Err("usage: device [--trace] IFACE_IP [NAME] [TX] [RX] [SECS]".into());
+        return Err("usage: device [--trace] [--id HEX16] IFACE_IP [NAME] [TX] [RX] [SECS]".into());
     };
     let interface: Ipv4Addr = interface
         .parse()
@@ -131,9 +150,10 @@ fn run() -> Result<(), String> {
 
     let mut config = Config::new(interface, &name, tx, rx);
     config.trace = trace;
-    match mac_of(interface) {
-        Some(mac) => config = config.with_mac(mac),
-        None => eprintln!(
+    match (id, mac_of(interface)) {
+        (Some(id), _) => config.id = id,
+        (None, Some(mac)) => config = config.with_mac(mac),
+        (None, None) => eprintln!(
             "device: no MAC found for {interface}; the id is made from the address, which Dante Controller on this computer may refuse"
         ),
     }

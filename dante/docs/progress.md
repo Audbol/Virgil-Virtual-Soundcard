@@ -80,15 +80,20 @@ requests for each opcode.
   the interface's MAC and two zero bytes, as Virgil's. The `device` example
   finds the MAC; a caller of `dante_net::device` passes it with
   `Config::with_mac`.
-- **Dante Controller on the owner's PC** (4.16.1.5) shows "Invalid Address
+- **Dante Controller on the owner's PC** (4.16.1.5) showed "Invalid Address
   Configuration. A local non Dante interface has an ip address in same
-  subnet as a Dante interface." at every start, also with no virgil-dante
-  device running, and then lists 0 devices, while its own discovery service
-  (DanteDiscovery, asked over its DNS-SD socket on 127.0.0.1:8753) lists two
-  devices on another PC. Its monitoring service is set to the Ethernet
-  adapter, the only one in 192.168.1.0/24; the PC also has Tailscale, NordVPN
-  and Bluetooth adapters. So the M3 hardware check waits for Dante
-  Controller to work there (or on another PC).
+  subnet as a Dante interface." at every start and listed 0 devices, with or
+  without our device. The cause was the `vEthernet (WSL (Hyper-V firewall))`
+  adapter (172.25.208.1/20) that WSL2, our Linux bench, added that day: with
+  it disabled the dialog is gone, the primary interface shows green and
+  the household PC's two devices appear. (Ruled out first: FlowPatch, the three
+  disconnected adapters with 169.254 addresses, IPv6, routes.)
+- **With Dante Controller working, it counts our device but does not read
+  it:** the device count rises when vd-test or vd-id (id not that PC's MAC)
+  appears, Dante's monitoring service asks it 0x1001 from port 8800 and gets
+  its control address, but no ARC request comes and it is not in the routing
+  grid. Open question: whether Dante Controller reads any device on its own
+  PC's address (released Virgil there is the comparison).
 - **Dante Controller read it once, then gave up** (before the fix below): a
   controller on that PC, most likely Dante Controller, read vd-test with
   protocol 0x2729 and ended with a bare 0x1100, which we refused as too short
