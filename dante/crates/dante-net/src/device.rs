@@ -21,6 +21,8 @@ use dante_proto::control::{Control, Event};
 use dante_proto::discovery::{self, TxChannel};
 use dante_proto::mdns::{self, Endpoint, Responder};
 
+use socket2::{Domain, Protocol, Socket, Type};
+
 use crate::mdns::MdnsSocket;
 
 /// How long a receiving thread waits before it checks whether to stop.
@@ -119,10 +121,40 @@ pub struct Device {
     seed: u64,
 }
 
-fn udp(address: Ipv4Addr, port: u16) -> io::Result<UdpSocket> {
-    let socket = UdpSocket::bind(SocketAddrV4::new(address, port))?;
-    socket.set_read_timeout(Some(RECEIVE_SLICE))?;
-    Ok(socket)
+/// How many ports after the cmc port to try when it is taken.
+const CMC_FALLBACKS: u16 = 9;
+
+/// Whether a bind failed because another socket holds the port. Windows
+/// says "access denied" when a service of another user holds it.
+fn port_taken(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::AddrInUse | io::ErrorKind::PermissionDenied
+    )
+}
+
+/// Binds `address:port`, sharing it with other sockets that allow that when
+/// `share` is set. Never shared for a port we answer on: on Windows, sharing
+/// would let us bind beside a running Virgil and split its requests.
+fn udp(what: &str, address: Ipv4Addr, port: u16, share: bool) -> io::Result<UdpSocket> {
+    let bind = || -> io::Result<UdpSocket> {
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        if share {
+            socket.set_reuse_address(true)?;
+        }
+        socket.bind(&SocketAddrV4::new(address, port).into())?;
+        let socket: UdpSocket = socket.into();
+        socket.set_read_timeout(Some(RECEIVE_SLICE))?;
+        Ok(socket)
+    };
+    bind().map_err(|e| {
+        let hint = if port_taken(&e) {
+            " Another program holds it: quit Virgil, Dante Virtual Soundcard or              another Dante device on this computer."
+        } else {
+            ""
+        };
+        io::Error::new(e.kind(), format!("{what} port {port} on {address}: {e}.{hint}"))
+    })
 }
 
 fn timed_out(e: &io::Error) -> bool {
@@ -181,11 +213,34 @@ impl Device {
         let invalid = |what: String| io::Error::new(io::ErrorKind::InvalidInput, what);
         let control = Control::new(&config.name, config.id, config.tx, config.rx)
             .map_err(|_| invalid(format!("bad device name {:?}", config.name)))?;
-        let mdns = MdnsSocket::bind(config.interface)?;
-        let arc = udp(config.interface, config.arc_port)?;
-        let cmc = udp(config.interface, config.cmc_port)?;
-        let control_socket =
-            UdpSocket::bind(SocketAddrV4::new(config.interface, config.control_port))?;
+        let mut config = config;
+        let mdns = MdnsSocket::bind(config.interface).map_err(|e| {
+            io::Error::new(
+                e.kind(),
+                format!("mDNS port 5353 on {}: {e}", config.interface),
+            )
+        })?;
+        let arc = udp("ARC", config.interface, config.arc_port, false)?;
+        // Dante Controller's monitoring service holds 8800 on its own
+        // computer. The cmc port is published in its SRV record, so another
+        // one will do.
+        let mut cmc = udp("cmc", config.interface, config.cmc_port, false);
+        for step in 1..=CMC_FALLBACKS {
+            match &cmc {
+                Err(e) if port_taken(e) => {
+                    let port = config.cmc_port.wrapping_add(step);
+                    if let Ok(socket) = udp("cmc", config.interface, port, false) {
+                        config.cmc_port = port;
+                        cmc = Ok(socket);
+                    }
+                }
+                _ => break,
+            }
+        }
+        let cmc = cmc?;
+        // Only sent from, and shared: Dante Controller's service binds 8700
+        // too, and allows sharing.
+        let control_socket = udp("control", config.interface, config.control_port, true)?;
         socket2::SockRef::from(&control_socket).set_multicast_if_v4(&config.interface)?;
 
         let (to, incoming) = mpsc::channel();
