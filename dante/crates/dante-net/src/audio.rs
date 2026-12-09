@@ -23,6 +23,7 @@ use std::thread::JoinHandle;
 
 use dante_proto::media::{self, Encoding, MediaHeader};
 
+use crate::clock::MediaClock;
 use crate::sys::{self, Inbox, Outbox, DATAGRAM};
 
 const NS: i64 = 1_000_000_000;
@@ -130,8 +131,8 @@ pub struct Config {
     pub sample_rate: u32,
     /// Sample width on the wire.
     pub encoding: Encoding,
-    /// Media time, ns (the PTP clock; [`sys::tai_ns`] on the bench).
-    pub clock: fn() -> i64,
+    /// Media time: PTP time once an estimate is published, TAI before.
+    pub clock: Arc<MediaClock>,
     /// Wake-up period, ns.
     pub tick_ns: i64,
     /// Frame `f` is sent at media time `f` + this (may be negative).
@@ -397,13 +398,13 @@ impl State {
             let _ = sys::make_realtime(priority);
         }
         let tick = self.config.tick_ns.max(100_000);
-        let mut deadline = (self.config.clock)() / tick * tick + tick;
+        let mut deadline = self.config.clock.now() / tick * tick + tick;
         while !self.shared.stop.load(Ordering::Relaxed) {
             // Sleep on the monotonic clock until the media clock reaches
             // the deadline.
-            let (media, mono) = ((self.config.clock)(), sys::mono_ns());
+            let (media, mono) = (self.config.clock.now(), sys::mono_ns());
             sys::sleep_until_mono(mono + (deadline - media));
-            let now = (self.config.clock)();
+            let now = self.config.clock.now();
             self.note_wakeup(now - deadline);
             self.take_plan();
             self.receive(now);

@@ -26,7 +26,7 @@ fn config(tx: Arc<Ring>, rx: Arc<Ring>) -> Config {
     Config {
         sample_rate: 48_000,
         encoding: Encoding::Pcm24,
-        clock: sys::tai_ns,
+        clock: Arc::new(crate::clock::MediaClock::new()),
         tick_ns: 1_000_000,
         send_delay_ns: 0,
         tx,

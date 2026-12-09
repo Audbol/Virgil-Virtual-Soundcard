@@ -3,6 +3,72 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M5: PTP (follower built, 2026-12-09)
+
+### What works
+
+- `dante_proto::ptp`: parses PTPv1 Sync, Follow_Up, Delay_Req and Delay_Resp
+  (IEEE 1588-2002, checked against the shop's AVIOs and released Virgil),
+  writes the Delay_Req released Virgil sends (byte for byte, both
+  captures), and follows the best leader (preferred, then stratum,
+  variance, uuid). Sans-IO: times are the caller's monotonic ns.
+- The estimate is the model `vg_dante_set_clock` uses, `ptp = t + shift +
+  (t - at) * rate`. Per second it keeps the largest `t1 - t2` (a late
+  receive time only makes it smaller), fits a line through the last 32,
+  drops seconds more than 200 µs below it, fits again, and raises the line
+  to the mean of the top quarter of the points. Path delay: half the
+  smallest of the last 16 `(t4 - t3) - (t1 - t2)`. Three seconds in a row
+  more than 0.5 ms off the line are a step; a better leader or a silent
+  one (3 s) starts over. Delay_Req once a second, as released Virgil.
+- `dante_net::clock::MediaClock`: the audio thread's media time, PTP once
+  an estimate is published, TAI before; lock-free (a sequence counter).
+  The device's follower publishes into it; a caller that runs its own
+  servo (Virgil, through `vg_dante_set_clock`) can publish instead with
+  `Config::ptp` off. **Decision:** the library can do either; Virgil keeps
+  its servo until M6 shows which is better on the Pi.
+- The device binds 319 and 320 shared with other PTP programs, joins
+  224.0.1.129 on its interface, takes the monotonic time as each receive
+  returns (software timestamps), and sends its Delay_Req from 319. If it
+  cannot bind, it runs on TAI and says why (`Device::ptp_error`).
+- `sine` shows the follower each second (leader, delay, offset, rate,
+  steps, and on the bench its distance from TAI); `--no-ptp` turns it off.
+
+### Acceptance
+
+| Test | Result |
+|---|---|
+| Follower locks to released Virgil 0.8.7 as leader within 10 s (netns) | **locked at 5 s** |
+| Offset jitter below 50 µs | **media clock − TAI over 61 s after lock: mean +10.7 µs, sd 3.5 µs, 2.9 to 16.9 µs (14 µs peak to peak)**. Released Virgil leads with TAI on the bench, so TAI is the truth there. |
+| Audio both ways with Virgil while following | 2 × 2, 70 s: 0 late, 0 gaps both ways |
+| Simulated leader, no receive lag | worst error 1 ns after 10 s; a 10 ms step re-locked in 3 s |
+| Simulated receive lag up to 20 / 100 / 300 µs, plus one Sync in 50 2-7 ms late | worst error after 40 s: 5 / 16 / 60 µs |
+
+The +10.7 µs mean is the leader's: released Virgil stamps its Follow_Up in
+user space.
+
+### Fuzzing
+
+`fuzz/fuzz_targets/ptp.rs`: the parser, and a follower fed any messages at
+any times: 5,149,986 runs in 301 s on Windows, no crash.
+
+### Not done yet
+
+- **The shop**: follow the AVIO leader, receive its audio (all late so far)
+  and see whether Windows' software timestamps on Elite1, whose wake-ups lag
+  up to 121 ms, keep the error low enough. Kit 5.
+- **Clock status for Dante Controller**: the 0x0021 clock query is still
+  unanswered and the heartbeat says nothing of PTP, so Clock Status stays
+  red. Needs the 0x0020 record layout (the AVIOs' and Virgil's answers are
+  in `captures/owner-shop/elite1-2026-12-09-run2.pcapng`).
+- Kernel receive timestamps (`SO_TIMESTAMPNS` on Linux, `SIO_TIMESTAMPING`
+  on Windows), a PTP leader of our own, and `vg_dante_set_clock_master`.
+
+### How to run it
+
+The bench script used: released Virgil leads in `vd-b`, `sine` follows in
+`vd-a`, routed both ways (`ptp-bench.sh` in the session's scratch folder;
+the same steps as `tools/audio-bench.sh` with Virgil started as `leader`).
+
 ## M4: audio, unicast (bench done, 2026-12-09)
 
 ### What works

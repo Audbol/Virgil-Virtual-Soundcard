@@ -27,12 +27,14 @@ use dante_proto::discovery::{self, ChanInfo, TxChannel};
 use dante_proto::flow;
 use dante_proto::mdns::{self, Browser, Endpoint, Responder};
 use dante_proto::media::{self, Encoding};
+use dante_proto::ptp::{self, Follower, PortId};
 use dante_proto::receive::{self, Location};
 use dante_proto::transmit::{self, Transmitter};
 
 use socket2::{Domain, Protocol, Socket, Type};
 
 use crate::audio::{self, Audio, Plan, Ring, RxFlow, TxFlow};
+use crate::clock::MediaClock;
 use crate::mdns::MdnsSocket;
 use crate::sys;
 
@@ -63,8 +65,9 @@ pub struct AudioSettings {
     pub flow_slots: u16,
     /// Most flows other devices may take from this one.
     pub max_tx_flows: u16,
-    /// Media time, ns.
-    pub clock: fn() -> i64,
+    /// Media time: PTP time once the device's follower (or the caller)
+    /// publishes an estimate, TAI before.
+    pub clock: Arc<MediaClock>,
     /// `SCHED_FIFO` priority for the audio thread, if allowed.
     pub realtime: Option<i32>,
 }
@@ -79,7 +82,7 @@ impl Default for AudioSettings {
             frames_per_packet: 32,
             flow_slots: 8,
             max_tx_flows: 32,
-            clock: sys::tai_ns,
+            clock: Arc::new(MediaClock::new()),
             realtime: Some(60),
         }
     }
@@ -118,6 +121,10 @@ pub struct Config {
     pub audio: AudioSettings,
     /// Keeps every request received, for [`Device::pop_trace`].
     pub trace: bool,
+    /// Follows the PTP leader on the network and publishes its time to
+    /// [`AudioSettings::clock`] (`docs/protocol-facts.md` section 6). Turn
+    /// it off when the caller publishes the clock itself.
+    pub ptp: bool,
 }
 
 impl Config {
@@ -142,6 +149,7 @@ impl Config {
             flow_port: flow::PORT,
             audio: AudioSettings::default(),
             trace: false,
+            ptp: true,
         }
     }
 }
@@ -216,6 +224,14 @@ enum Incoming {
     Control(Vec<u8>, SocketAddr),
     Flow(Vec<u8>, SocketAddr),
     Media(Vec<u8>, SocketAddr),
+    /// A PTP message and the monotonic time it arrived.
+    Ptp(Vec<u8>, i64),
+}
+
+/// The PTP follower and the socket its Delay_Req go out on.
+struct Ptp {
+    follower: Follower,
+    socket: UdpSocket,
 }
 
 /// A running device.
@@ -250,6 +266,8 @@ pub struct Device {
     threads: Vec<JoinHandle<()>>,
     events: VecDeque<Event>,
     traces: VecDeque<Trace>,
+    ptp: Option<Ptp>,
+    ptp_error: Option<String>,
     epoch: Instant,
     seed: u64,
 }
@@ -335,6 +353,54 @@ fn forward(
                 Err(e) if timed_out(&e) => {}
                 // Windows reports an ICMP port unreachable for an earlier
                 // send as an error on the next receive; keep going.
+                Err(_) => std::thread::sleep(Duration::from_millis(10)),
+            }
+        }
+    })
+}
+
+/// The two PTP sockets, event (319) and general (320): shared with any
+/// other PTP program on this computer, joined to 224.0.1.129 on
+/// `interface`.
+fn ptp_sockets(interface: Ipv4Addr) -> io::Result<(UdpSocket, UdpSocket)> {
+    let bind = |port: u16| -> io::Result<UdpSocket> {
+        let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+        socket.set_reuse_address(true)?;
+        #[cfg(all(unix, not(any(target_os = "solaris", target_os = "illumos"))))]
+        socket.set_reuse_port(true)?;
+        socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
+        socket.join_multicast_v4(&Ipv4Addr::from(ptp::ADDRESS), &interface)?;
+        socket.set_multicast_if_v4(&interface)?;
+        let socket: UdpSocket = socket.into();
+        socket.set_read_timeout(Some(RECEIVE_SLICE))?;
+        Ok(socket)
+    };
+    Ok((bind(ptp::EVENT_PORT)?, bind(ptp::GENERAL_PORT)?))
+}
+
+/// Our PTP uuid: the MAC, or "vd" and the address when it is not known.
+fn ptp_uuid(config: &Config) -> [u8; 6] {
+    if config.link.mac != [0; 6] {
+        return config.link.mac;
+    }
+    let ip = config.interface.octets();
+    [b'v', b'd', ip[0], ip[1], ip[2], ip[3]]
+}
+
+/// Forwards PTP messages with the monotonic time each arrived, taken as
+/// soon as the receive returns.
+fn ptp_in(socket: UdpSocket, to: Sender<Incoming>, stop: Arc<AtomicBool>) -> JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 512];
+        while !stop.load(Ordering::Relaxed) {
+            match socket.recv_from(&mut buf) {
+                Ok((n, _)) => {
+                    let at = sys::mono_ns();
+                    if to.send(Incoming::Ptp(buf[..n].to_vec(), at)).is_err() {
+                        return;
+                    }
+                }
+                Err(e) if timed_out(&e) => {}
                 Err(_) => std::thread::sleep(Duration::from_millis(10)),
             }
         }
@@ -484,6 +550,35 @@ impl Device {
             stop.clone(),
             Incoming::Flow,
         ));
+        let (ptp, ptp_error) = if config.ptp {
+            match ptp_sockets(config.interface) {
+                Ok((event, general)) => {
+                    threads.push(ptp_in(event.try_clone()?, to.clone(), stop.clone()));
+                    threads.push(ptp_in(general, to.clone(), stop.clone()));
+                    let me = PortId {
+                        uuid: ptp_uuid(&config),
+                        port: 1,
+                    };
+                    let follower = Follower::new(me);
+                    (
+                        Some(Ptp {
+                            follower,
+                            socket: event,
+                        }),
+                        None,
+                    )
+                }
+                Err(e) => (
+                    None,
+                    Some(format!(
+                        "PTP ports 319 and 320 on {}: {e}",
+                        config.interface
+                    )),
+                ),
+            }
+        } else {
+            (None, None)
+        };
         threads.push(keepalives_in(tx_clones, to, stop.clone())?);
 
         let settings = &config.audio;
@@ -493,7 +588,7 @@ impl Device {
             audio::Config {
                 sample_rate: settings.sample_rate,
                 encoding: Encoding::Pcm24,
-                clock: settings.clock,
+                clock: settings.clock.clone(),
                 tick_ns: settings.tick_ns,
                 send_delay_ns: settings.send_delay_ns,
                 tx: tx_ring.clone(),
@@ -553,6 +648,8 @@ impl Device {
             threads,
             events: VecDeque::new(),
             traces: VecDeque::new(),
+            ptp,
+            ptp_error,
             epoch: Instant::now(),
             seed,
         };
@@ -714,6 +811,38 @@ impl Device {
                 }
             }
         }
+    }
+
+    /// The PTP follower, when the device follows PTP.
+    pub fn ptp(&self) -> Option<&Follower> {
+        self.ptp.as_ref().map(|p| &p.follower)
+    }
+
+    /// Why the device does not follow PTP although it was asked to.
+    pub fn ptp_error(&self) -> Option<&str> {
+        self.ptp_error.as_deref()
+    }
+
+    /// The media clock the audio runs on.
+    pub fn clock(&self) -> Arc<MediaClock> {
+        self.config.audio.clock.clone()
+    }
+
+    /// Sends the follower's Delay_Req when one is due.
+    fn ptp_poll(&mut self) {
+        let Some(p) = &mut self.ptp else { return };
+        let mut out = [0u8; ptp::SYNC_LEN];
+        if let Some(n) = p.follower.poll_delay_req(sys::mono_ns(), &mut out) {
+            let to = SocketAddr::from((ptp::ADDRESS, ptp::EVENT_PORT));
+            Self::send(&p.socket, &out[..n], to, &mut self.stats.send_errors);
+        }
+    }
+
+    /// When the follower's next Delay_Req is due, in [`Device::now`] ms.
+    fn ptp_timeout(&self, now: u64) -> Option<u64> {
+        let at = self.ptp.as_ref()?.follower.next_delay_req()?;
+        let wait = at.saturating_sub(sys::mono_ns()).max(0) / 1_000_000;
+        Some(now + wait as u64)
     }
 
     /// Milliseconds since [`Device::start`].
@@ -912,6 +1041,15 @@ impl Device {
     fn handle(&mut self, incoming: Incoming, now: u64) -> io::Result<()> {
         let mut out = [0u8; arc::MAX_PACKET];
         match incoming {
+            Incoming::Ptp(packet, at) => {
+                if let Some(p) = &mut self.ptp {
+                    if p.follower.on_packet(at, &packet) {
+                        if let Some(clock) = p.follower.clock() {
+                            self.config.audio.clock.publish(clock);
+                        }
+                    }
+                }
+            }
             Incoming::Mdns(packet, from) => {
                 self.responder.handle(now, &packet, from);
                 self.browser.handle(now, &packet);
@@ -1012,6 +1150,7 @@ impl Device {
             self.browser.poll(now);
             self.monitor.poll(now, &self.control);
             self.flows(now);
+            self.ptp_poll();
             self.flush();
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() || stop.is_some_and(|s| s.load(Ordering::Relaxed)) {
@@ -1025,6 +1164,7 @@ impl Device {
                 self.transmitter.next_timeout(),
                 self.receiver.next_timeout(),
                 keepalive,
+                self.ptp_timeout(now),
             ]
             .into_iter()
             .flatten()

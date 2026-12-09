@@ -113,6 +113,12 @@ function Show-Status([double]$elapsed) {
         Say ("  {0:mm\:ss}  audio packets sent {1}, received {2} (late {3}, gaps {4}); keepalives sent {5}, heard {6}" -f
             [TimeSpan]::FromSeconds($elapsed), $matches[1], $matches[2], $matches[3], $matches[4], $matches[5], $matches[6])
     }
+    if ($line -match 'ptp (\w+) (\w+) syncs (\d+) delay ([\d.]+) us offset ([+-][\d.]+) us rate ([+-][\d.]+) ppm steps (\d+)') {
+        Say ("         PTP {0}, leader {1}: {2} syncs, path delay {3} us, last offset {4} us, rate {5} ppm, steps {6}" -f
+            $matches[1], $matches[2], $matches[3], $matches[4], $matches[5], $matches[6], $matches[7])
+    } elseif ($line -match 'ptp off') {
+        Say '         PTP off (see sine-errors.log)'
+    }
 }
 
 Get-ChildItem -Path $here -File | Unblock-File -ErrorAction SilentlyContinue

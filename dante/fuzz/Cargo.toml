@@ -137,3 +137,10 @@ path = "fuzz_targets/flow_receive.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "ptp"
+path = "fuzz_targets/ptp.rs"
+test = false
+doc = false
+bench = false

@@ -113,3 +113,7 @@ One line per file: path, author, sources used.
 | crates/dante-net/examples/sine.rs | M4 session | none |
 | tools/audio-bench.sh, tools/alsa_sine.py | M4 session | none (the bench scripts; Python's ctypes on libasound, documented ALSA calls); Virgil's `setup-alsa.sh` from its Linux release asset is run, not read |
 | tools/hardware-check.ps1 | M4 session | none (the hardware-check kit's script: runs the `sine` and `discover` examples, records with Windows' pktmon, documented cmdlets only) |
+| crates/dante-proto/src/ptp.rs and its tests, fuzz/fuzz_targets/ptp.rs | M5 session (fresh; never read Inferno, or Virgil's `third_party/` or `bridge/`) | `docs/protocol-facts.md` section 6 (IEEE 1588-2002 layouts and the captures); test bytes from captures/owner-shop/elite1-2026-12-09-ptp-10s.pcapng and captures/virgil-0.8.7/virgil-0.8.7-m4-media-2ch.pcap. The servo is our own |
+| crates/dante-net/src/clock.rs; crates/dante-net/src/{audio,device}.rs: the media clock and the PTP sockets and follower; crates/dante-net/examples/sine.rs: `--no-ptp`, the follower's status, the device's clock | M5 session | none (std, socket2) |
+| captures/owner-shop/elite1-2026-12-09-ptp-10s.pcapng | M5 session | 10 s of PTP (UDP 319 and 320) from run 4's pktmon recording on the owner's shop PC, duplicates removed |
+| docs/protocol-facts.md section 6: PTPv1 messages, leaders and followers seen | M5 session | IEEE 1588-2002; captures/owner-shop/elite1-2026-12-09-ptp-10s.pcapng; captures/virgil-0.8.7/virgil-0.8.7-m4-media-2ch.pcap |

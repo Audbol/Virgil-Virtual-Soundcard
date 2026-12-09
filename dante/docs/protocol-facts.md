@@ -840,9 +840,104 @@ in 4 s; the file keeps the first 200):
 
 ## 6. Clock
 
-* Dante uses PTPv1 (IEEE 1588-2002) for its clock domain [std]. **NEEDS CAPTURE**:
-  sync/follow-up/delay-req from an AVIO as leader, used as a reference for
-  domain, subdomain ("_DFLT") and stratum fields.
+* Dante uses PTPv1 (IEEE 1588-2002) for its clock domain [std]. The AVIOs and
+  released Virgil on the owner's shop network, and released Virgil 0.8.7 on
+  the bench, sent only Sync, Follow_Up, Delay_Req and Delay_Resp, all to
+  224.0.1.129: event messages (Sync, Delay_Req) to UDP 319, general messages
+  (Follow_Up, Delay_Resp) to UDP 320 [cap]
+  `captures/owner-shop/elite1-2026-12-09-ptp-10s.pcapng`, [vcap]
+  `captures/virgil-0.8.7/virgil-0.8.7-m4-media-2ch.pcap`.
+
+### PTPv1 messages
+
+Layouts from IEEE 1588-2002 [std], checked against every message kind in the
+two captures above [cap] [vcap]: each Follow_Up's associated sequence is the
+sequence of the Sync before it, and each Delay_Resp names the uuid, port and
+sequence of a Delay_Req sent just before. All fields big-endian; offsets
+from the start of the UDP payload; every byte not listed is reserved, and
+was 0 in both captures except where the table says.
+
+Header, 40 bytes:
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 2 | versionPTP, 1 |
+| 2 | 2 | versionNetwork, 1 |
+| 4 | 16 | subdomain, NUL-padded: `_DFLT` in both captures |
+| 20 | 1 | messageType: 1 event (Sync, Delay_Req), 2 general (Follow_Up, Delay_Resp) |
+| 21 | 1 | sourceCommunicationTechnology, 1 (Ethernet) |
+| 22 | 6 | sourceUuid: the sender's MAC in both captures |
+| 28 | 2 | sourcePortId, 1 |
+| 30 | 2 | sequenceId |
+| 32 | 1 | control: 0 Sync, 1 Delay_Req, 2 Follow_Up, 3 Delay_Resp, 4 Management |
+| 34 | 2 | flags: 0x01 LI_61, 0x02 LI_59, 0x04 boundary clock, 0x08 assist (a Follow_Up carries the precise time), 0x10 external sync, 0x20 parent stats, 0x40 sync burst |
+
+A timestamp is 8 bytes: seconds (u32), then nanoseconds (i32).
+
+Sync and Delay_Req, 124 bytes:
+
+| Offset | Size | Field |
+|---|---|---|
+| 40 | 8 | originTimestamp |
+| 48 | 2 | epochNumber |
+| 50 | 2 | currentUTCOffset (i16) |
+| 53 | 1 | grandmasterCommunicationTechnology |
+| 54 | 6 | grandmasterClockUuid |
+| 60 | 2 | grandmasterPortId |
+| 62 | 2 | grandmasterSequenceId |
+| 67 | 1 | grandmasterClockStratum |
+| 68 | 4 | grandmasterClockIdentifier (`DFLT` in both captures) |
+| 74 | 2 | grandmasterClockVariance (i16) |
+| 77 | 1 | grandmasterPreferred |
+| 79 | 1 | grandmasterIsBoundaryClock |
+| 83 | 1 | syncInterval (i8, log2 seconds); the AVIOs also wrote 0xFF at 82, as if it were an i16 at 82 [cap] |
+| 86 | 2 | localClockVariance (i16) |
+| 90 | 2 | localStepsRemoved |
+| 95 | 1 | localClockStratum |
+| 96 | 4 | localClockIdentifier |
+| 101 | 1 | parentCommunicationTechnology |
+| 102 | 6 | parentUuid |
+| 110 | 2 | parentPortField |
+| 114 | 2 | estimatedMasterVariance (i16) |
+| 116 | 4 | estimatedMasterDrift (i32) |
+| 123 | 1 | utcReasonable |
+
+Follow_Up, 52 bytes: associatedSequenceId (u16) at 42, preciseOriginTimestamp
+at 44. Delay_Resp, 60 bytes: delayReceiptTimestamp at 40,
+requestingSourceCommunicationTechnology at 49, requestingSourceUuid (6) at
+50, requestingSourcePortId at 56, requestingSourceSequenceId at 58.
+
+### Leaders and followers seen
+
+* **An AVIO leading** (AVIO-DAI2 on the shop network): Sync and Follow_Up
+  4 a second (syncInterval −2), from ephemeral ports (one for event, one for
+  general messages), flags 0x0C (boundary clock, assist); its Syncs carried
+  an origin timestamp about 49 µs before the Follow_Up's precise one,
+  grandmaster = itself with port 0, stratum 157, identifier `DFLT`,
+  variance 28768, preferred 1 (Dante Controller showed it as preferred
+  leader), boundary clock 1, epoch 0, UTC offset 0. It answered every
+  Delay_Req with a Delay_Resp from its general port [cap]
+  `captures/owner-shop/elite1-2026-12-09-ptp-10s.pcapng`.
+* **AVIOs following** sent a Delay_Req every 3 to 4 s from an ephemeral port,
+  flags 0x0C, with their own PTP time as origin, the leader's grandmaster
+  fields, steps removed 1, local stratum 159, and parent = the leader's uuid
+  and port 1 [cap] (same file).
+* **Released Virgil following** (4.1.6.2 on Raspberry Pis there; 0.8.7 on the
+  bench) sent a Delay_Req once a second from UDP 319, flags 0, origin 0,
+  the grandmaster fields copied from the leader's Sync, stratum and local
+  stratum 255, syncInterval 127, steps removed 0, parent = the leader's
+  uuid and port [cap] (same file), [vcap]
+  `virgil-0.8.7-m4-media-2ch.pcap`.
+* **Released Virgil 0.8.7 leading** on the bench: Sync 4 a second from UDP
+  319 with origin 0 and flags 0x08 (assist), the time only in the
+  Follow_Up (from UDP 320); grandmaster = itself with port 1, stratum 254,
+  variance 0, preferred 0; precise times about 1.7968 × 10⁹ s, so TAI
+  (section 5). It answered each Delay_Req from UDP 320 [vcap] (same file).
+* A follower computes, per Sync, t1 = the precise origin (the Follow_Up's
+  when the assist flag is set, else the Sync's own), t2 = when the Sync
+  arrived; per Delay_Req, t3 = when it left, t4 = the leader's receipt
+  time from the Delay_Resp. Then path delay = ((t2 − t1) + (t4 − t3)) / 2
+  and offset = (t2 − t1) − delay [std].
 * Conmon heartbeat on 224.0.0.233:8708 carries clock status that Dante Controller
   shows as "Sync Status" [na] `packages/netaudio-core/src/heartbeat_clock.rs`.
 * On the owner's shop network an AVIO was PTP leader, read with the IEEE

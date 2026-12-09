@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
+//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -26,6 +26,9 @@
 //! The interface status answer carries the adapter's MAC and netmask and
 //! `--speed` (Mbit/s; 0 shows as "Unavailable" in Dante Controller). The
 //! device id stays the one made from the address.
+//! The device follows the network's PTP leader (`--no-ptp`: TAI instead) and
+//! the status line shows the follower; on the bench, where released Virgil
+//! leads with TAI, `tai` is how far our media clock is from it.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -34,6 +37,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dante_net::audio::{frame_of, Ring, Stats};
+use dante_net::clock::MediaClock;
 use dante_net::device::{Config, Device, Trace};
 use dante_net::sys;
 use dante_proto::conmon::{self, Query};
@@ -83,12 +87,13 @@ fn trace_line(t: &Trace, at: f32) -> String {
     )
 }
 
-fn generate(ring: Arc<Ring>, delay_ns: i64, stop: Arc<AtomicBool>) {
+fn generate(ring: Arc<Ring>, delay_ns: i64, stop: Arc<AtomicBool>, clock: Arc<MediaClock>) {
     let tables: Vec<Vec<i32>> = (1..=ring.channels()).map(table).collect();
-    let mut written = frame_of(sys::tai_ns() - delay_ns, RATE);
+    let mut written = frame_of(clock.now() - delay_ns, RATE);
     while !stop.load(Ordering::Relaxed) {
-        let until = frame_of(sys::tai_ns() - delay_ns + LEAD_NS, RATE);
-        if until > written + ring.frames() / 2 {
+        let until = frame_of(clock.now() - delay_ns + LEAD_NS, RATE);
+        // Far ahead or behind (the clock moved to PTP time): start again.
+        if until > written + ring.frames() / 2 || until + ring.frames() / 2 < written {
             written = until - ring.frames() / 4;
         }
         for (c, t) in tables.iter().enumerate() {
@@ -127,6 +132,38 @@ struct Check {
     other: u64,
 }
 
+/// The PTP follower's state: leader, path delay, the last Sync's offset
+/// from the estimate and the rate; on the bench, where the leader's time is
+/// TAI, also how far our media clock is from TAI.
+fn ptp_text(d: &Device) -> String {
+    let Some(f) = d.ptp() else {
+        return "ptp off".into();
+    };
+    let s = f.stats();
+    let leader = f.leader().map_or("none".into(), |l| {
+        let u = l.source.uuid;
+        format!(
+            "{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+            u[0], u[1], u[2], u[3], u[4], u[5]
+        )
+    });
+    let rate = f.clock().map_or(0.0, |c| c.rate * 1e6);
+    let tai = d.clock().now() - sys::tai_ns();
+    let vs_tai = if tai.abs() < 1_000_000_000 {
+        format!(" tai {:+.1} us", tai as f64 / 1000.0)
+    } else {
+        String::new()
+    };
+    format!(
+        "ptp {:?} {leader} syncs {} delay {:.1} us offset {:+.1} us rate {rate:+.2} ppm steps {}{vs_tai}",
+        f.state(),
+        s.syncs,
+        s.delay_ns as f64 / 1000.0,
+        s.offset_ns as f64 / 1000.0,
+        s.steps,
+    )
+}
+
 /// The MAC and netmask of the adapter that has `address`, for the status
 /// answers.
 fn adapter_of(address: Ipv4Addr) -> (Option<[u8; 6]>, Option<Ipv4Addr>) {
@@ -161,6 +198,7 @@ fn main() {
     };
     let sine = flag("--no-sine").is_none();
     let check = flag("--no-check").is_none();
+    let ptp = flag("--no-ptp").is_none();
     let trace_file = args.iter().position(|a| a == "--trace").map(|i| {
         args.remove(i);
         args.remove(i)
@@ -175,7 +213,7 @@ fn main() {
     let speed = value("--speed").unwrap_or(0);
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -187,6 +225,7 @@ fn main() {
     config.audio.tick_ns = tick_us * 1000;
     config.audio.send_delay_ns = delay_us * 1000;
     config.trace = trace_file.is_some();
+    config.ptp = ptp;
     config.link.speed_mbps = u32::try_from(speed).unwrap_or(0);
     let (mac, netmask) = adapter_of(interface);
     if let Some(mac) = mac {
@@ -207,8 +246,8 @@ fn main() {
     });
     let stop = Arc::new(AtomicBool::new(false));
     let generator = sine.then(|| {
-        let (ring, stop) = (device.tx_ring().clone(), stop.clone());
-        std::thread::spawn(move || generate(ring, delay_us * 1000, stop))
+        let (ring, stop, clock) = (device.tx_ring().clone(), stop.clone(), device.clock());
+        std::thread::spawn(move || generate(ring, delay_us * 1000, stop, clock))
     });
 
     let tables: Vec<Vec<i32>> = (1..=64).map(table).collect();
@@ -221,11 +260,15 @@ fn main() {
     let start = Instant::now();
     let mut next_report = 1;
     let latency_ns = i64::from(device.control.rx_latency_ns);
+    let clock = device.clock();
+    if let Some(e) = device.ptp_error() {
+        eprintln!("sine: no PTP: {e}");
+    }
     let stats_line = |d: &Device, c: &Check, t: u64| {
         let s = d.audio_stats();
         let ms = |frames: u64| frames as f64 * 1000.0 / f64::from(RATE);
         format!(
-            "{t:>4} s  tx {} rx {} late {} gaps {} missing {} recv_err {} send_err {}  age {:.2} ms  lag {:.2} ms (>1 ms {}, >2 ms {})  ka out {} in {}  check {} near {} wrong {} silent {} other {}",
+            "{t:>4} s  tx {} rx {} late {} gaps {} missing {} recv_err {} send_err {}  age {:.2} ms  lag {:.2} ms (>1 ms {}, >2 ms {})  ka out {} in {}  check {} near {} wrong {} silent {} other {}  {}",
             Stats::get(&s.tx_packets),
             Stats::get(&s.rx_packets),
             Stats::get(&s.late_packets),
@@ -244,6 +287,7 @@ fn main() {
             c.wrong,
             c.silent,
             c.other,
+            ptp_text(d),
         )
     };
     while start.elapsed() < Duration::from_secs(secs) {
@@ -256,8 +300,8 @@ fn main() {
                 let _ = writeln!(file, "{}", trace_line(&t, start.elapsed().as_secs_f32()));
             }
         }
-        let now = frame_of(sys::tai_ns() - latency_ns - 2_000_000, RATE);
-        if checked == 0 {
+        let now = frame_of(clock.now() - latency_ns - 2_000_000, RATE);
+        if checked == 0 || now + u64::from(RATE) < checked {
             checked = now;
         }
         for (n, slot) in device.control.rx().iter().enumerate() {
