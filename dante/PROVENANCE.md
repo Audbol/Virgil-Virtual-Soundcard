@@ -83,6 +83,7 @@ One line per file: path, author, sources used.
 | crates/dante-net/src/device.rs, crates/dante-net/examples/device.rs, `MdnsSocket::try_clone` | M3 session | none (std, socket2 docs, dante-proto) |
 | tools/arc-client.py | M3 session | `docs/protocol-facts.md` sections 3 and 7 only, written apart from the Rust codecs; Python standard library |
 | tools/control-bench.sh | M3 session | none (the bench scripts) |
+| tools/device-as-system.ps1 | M3 session | none (Windows scheduled-task commands) |
 | crates/dante-net/Cargo.toml: dev-dependency `network-interface` 2.0 (for the `device` example's MAC lookup) | M3 session | crates.io, MIT OR Apache-2.0 |
 | fuzz/fuzz_targets/{arc_device_requests,control_answer,conmon}.rs, crates/dante-proto/examples/fuzz_seeds.rs (control seeds) | M3 session | none |
 | captures/virgil-0.8.7/virgil-0.8.7-m3-bench-4ch.pcap | M3 session | tcpdump on the bench bridge during `tools/control-bench.sh 4 4`: our device and released Virgil, mDNS from Virgil only (source 6) |

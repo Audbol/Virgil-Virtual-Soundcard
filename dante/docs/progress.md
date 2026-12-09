@@ -82,7 +82,14 @@ requests for each opcode.
   `Config::with_mac`.
 - **Dante Controller on the same PC** shows "Invalid Address Configuration.
   A local non Dante interface has an ip address in same subnet as a Dante
-  interface." when our device appears, whatever its id. Not solved yet.
+  interface." when our device appears, whatever its id. In a traced run on
+  that PC (2026-12-08, `device --trace`), Dante Controller sent our device no
+  ARC or cmc request at all and did not list it. Released Virgil runs there
+  as a Windows service under LocalSystem, the account of Dante Controller's
+  own monitoring service (`conmon`, which holds 0.0.0.0:8800), so Windows
+  lets Virgil bind 8800 on the interface beside it. Our device ran as the
+  user, could not, and moved to 8801. `tools/device-as-system.ps1` runs it
+  as SYSTEM to compare. Not solved yet.
 
 ### Not done yet
 
