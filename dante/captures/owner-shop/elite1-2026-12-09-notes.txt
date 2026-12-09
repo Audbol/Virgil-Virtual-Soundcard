@@ -225,3 +225,18 @@
 # "vd-test @ 4 msec", Setting 4 msec, Peak 6.1 msec, Average 5.5 msec,
 # Late 4, Duration 00:00:38; one red bar at the right edge of a 0-4 ms axis
 # (log scale 1-100).
+#
+# Run 8, 2026-12-09 afternoon, kit 8 (commit 8ee4b1a: send delay 0, each
+# packet leaves once its last frame's time has come). Routes as in kit 6.
+# Only screenshots came back (no results zip).
+# AVIO-DAO2's Device View, Latency tab, after Clear: "vd-test @ 4 msec",
+# Setting 4 msec, Peak 6.9 msec, Average 2.7 msec, Late 14, Duration
+# 00:02:06. Bars (log scale, read from the screenshot): green from 2 to
+# about 3.3 ms (about 65, 32, 34, 14), orange about 3.3-4 ms (about 5, 8),
+# red past 4 ms (about 12).
+# Then Virgil-CSL-PI4 (released Virgil on a Pi) into AVIO-DAO2, after Clear:
+# "Virgil-CSL-PI4 @ 2 msec", Setting 2 msec, Peak 10.4 msec, Average 10.4
+# msec, Late 0, Duration 00:02:00, one red bar past 2 ms (about 140).
+# AVIO-DAO2's Status tab: AVIO-DAO2, Product Version 1.3.4, Dante Firmware
+# 4.2.4.1, Hardware 4.2.3.4, ROM/Boot 2.0.0, Sync Locked, Frequency Offset
+# 1 ppm.

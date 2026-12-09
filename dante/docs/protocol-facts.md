@@ -1271,8 +1271,29 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   4 + 0.3 ms with d = -1 ms (run 7's table). A packet after its media time
   counts as how late it came (runs 5 and 7). Within 0 and the setting is
   what the histogram's axis shows.
-* **NEEDS CAPTURE**: what Dante Controller shows for released Virgil (which
-  sends 1.3 to 1.5 ms ahead, section 5) feeding an AVIO.
+* The same tab with our flow on time (kit 8: d = 0, so each packet's first
+  frame left 0.67 to 1.67 ms after its media time, plus wake-up lag):
+  "vd-test @ 4 msec", Setting 4 msec, Peak 6.9 msec, Average 2.7 msec,
+  Late 14, Duration 00:02:06. Seven bars, read from the screenshot on its
+  log scale: green from 2 to about 3.3 ms (about 65, 32, 34 and 14 values),
+  orange from about 3.3 to 4 ms (about 5 and 8), red past 4 ms (about 12)
+  [hw] the owner's screenshot, 2026-12-09 (notes, run 8). The bars are a
+  twelfth of the setting wide. About 170 values in 126 s, and about 140
+  in 120 s below: about one a second, as often as the heartbeat's 0x8003
+  (inferred). The bucket colours read as green below about 5/6 of the
+  setting, orange up to it, red past it (inferred from one screenshot).
+* Released Virgil on a Raspberry Pi (Virgil-CSL-PI4) feeding AVIO-DAO2, the
+  same tab: "Virgil-CSL-PI4 @ 2 msec", Setting 2 msec, Peak 10.4 msec,
+  Average 10.4 msec, Late 0, Duration 00:02:00; all of about 140 values in
+  one red bar past 2 ms [hw] the owner's screenshot, 2026-12-09 (notes,
+  run 8). Read with the rule above, its packets come about 8.4 ms before
+  their media time, steadily (inferred; Elite1 cannot see that unicast
+  flow, so **NEEDS CAPTURE** to confirm).
+* AVIO-DAO2's Device View, Status tab: Manufacturer Audinate, Model Name
+  AVIO-DAO2, Product Version 1.3.4, Dante Model DAO2, Dante Firmware
+  Version 4.2.4.1, Hardware Version 4.2.3.4, ROM/Boot Version 2.0.0, Sync
+  Status Locked, Frequency Offset 1 ppm [hw] the owner's screenshot,
+  2026-12-09.
 
 ### Messages to 224.0.0.231:8702
 

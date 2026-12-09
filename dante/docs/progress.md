@@ -115,10 +115,13 @@ any times: 5,149,986 runs in 301 s on Windows, no crash.
 
 ### Not done yet
 
-- **The shop**: whether AVIO-DAO2's Latency Status turns green with our
-  packets on time (kit 8), and what it shows for released Virgil, which
-  sends ahead. Elite1's wake-up stalls (up to 137 ms) still make some
-  received packets late at 4 ms.
+- **The shop**: with our packets on time (kit 8), AVIO-DAO2's Latency tab
+  for our flow averages 2.7 ms against its 4 ms setting, mostly green; the
+  values over 4 ms (about 12 in 2 minutes, peak 6.9 ms) and 14 late
+  packets come from Elite1's wake-up stalls (up to 137 ms), which also
+  make some received packets late. Released Virgil on a Pi shows 10.4 ms
+  against 2 ms there, all red. Sending once a packet's first frame is due
+  (about 0.5 ms sooner) would move our values down; not done.
 - **Clock status for Dante Controller**: the 0x0021 clock query is still
   unanswered and the heartbeat says nothing of PTP, so Clock Status stays
   red. Needs the 0x0020 record layout (the AVIOs' and Virgil's answers are
