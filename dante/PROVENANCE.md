@@ -77,3 +77,11 @@ One line per file: path, author, sources used.
 | captures/virgil-0.8.7/virgil-0.8.7-m2-discovery.pcap | M2 session | tcpdump on the bench bridge (source 6) |
 | docs/protocol-facts.md sections 3 and 7 (controller requests, monitoring, heartbeat, notices) | M3 session | netaudio 3e802dca (`endpoint_control/{mod,monitoring}.rs`, `commands/{mod,device,settings}.rs`, `responses/device.rs`, `heartbeat*.rs`, `signal_presence.rs`, `conmon_identity.rs`, `properties.rs`); captures/virgil-0.8.7/virgil-0.8.7-m3-control-*.pcap |
 | captures/virgil-0.8.7/virgil-0.8.7-m3-control-{4,64}ch.pcap | M3 session | tcpdump on the bench bridge while a probe script sent netaudio's request layouts to released Virgil (source 6) |
+| docs/protocol-facts.md section 7 (start-up 0x0060 / 0x00C0 messages, notice bitmap), section 3 (name rules, unknown property ids) | M3 session | netaudio 3e802dca (`responses/{device,mod,conmon_common}.rs`, `spec/managed.rs`, `protocol.rs`, `endpoint_control/mod.rs`); captures/virgil-0.8.7/virgil-0.8.7-m3-*.pcap |
+| crates/dante-proto/src/arc.rs (0x1000 in Virgil's form, 0x1001, 0x1003, 0x1100-0x1102, 0x2013 / 0x3001, 0x3014, empty flow lists) and its tests | M3 session (fresh; never read Inferno, or Virgil's `third_party/` or `bridge/`) | layouts from `docs/protocol-facts.md` section 3; no code copied |
+| crates/dante-proto/src/{control,conmon}.rs and their tests | M3 session | `docs/protocol-facts.md` sections 3 and 7; tests compare with captures/virgil-0.8.7/virgil-0.8.7-m3-control-4ch.pcap; no code copied |
+| crates/dante-net/src/device.rs, crates/dante-net/examples/device.rs, `MdnsSocket::try_clone` | M3 session | none (std, socket2 docs, dante-proto) |
+| tools/arc-client.py | M3 session | `docs/protocol-facts.md` sections 3 and 7 only, written apart from the Rust codecs; Python standard library |
+| tools/control-bench.sh | M3 session | none (the bench scripts) |
+| fuzz/fuzz_targets/{arc_device_requests,control_answer,conmon}.rs, crates/dante-proto/examples/fuzz_seeds.rs (control seeds) | M3 session | none |
+| captures/virgil-0.8.7/virgil-0.8.7-m3-bench-4ch.pcap | M3 session | tcpdump on the bench bridge during `tools/control-bench.sh 4 4`: our device and released Virgil, mDNS from Virgil only (source 6) |

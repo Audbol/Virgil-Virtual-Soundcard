@@ -740,7 +740,9 @@ device id at 12 [na] `endpoint_control/monitoring.rs` (`Manager::response`,
   word 1 at 20, its control IPv4 address at 24 and port at 28 [na]
   `monitoring.rs`. Released Virgil 0.8.7 answers the same way with address
   = its own IP and port **8700**, and process 0 [vcap]
-  `virgil-0.8.7-m3-control-4ch.pcap`.
+  `virgil-0.8.7-m3-control-4ch.pcap`. It answers to the sender's port: a
+  request from an ephemeral port is answered there [vcap]
+  `virgil-0.8.7-m3-bench-4ch.pcap`.
 * 0x3010 / 0x3011 write and read status subscriptions (netaudio's endpoint
   keeps up to 8, 30 s when flag 1 is set) [na] `monitoring.rs` (`apply`,
   `heap_response`). Released Virgil 0.8.7 does not answer them, nor any other
@@ -859,7 +861,7 @@ again [vcap] `virgil-0.8.7-m3-control-{4,64}ch.pcap`:
 **Change notices**: after a receive-channel change, released Virgil 0.8.7
 sends a 35-byte message, opcode 0x0102 (netaudio lists it as unmapped [na]
 `conmon_common.rs`, `CONMON_OPCODE_UNMAPPED_0102_STATUS`) [vcap]
-`virgil-0.8.7-m3-control-4ch.pcap` and the M3 bench run of 2026-12-08:
+`virgil-0.8.7-m3-control-4ch.pcap`, `virgil-0.8.7-m3-bench-4ch.pcap`:
 
 | Offset | Size | Value |
 |---|---|---|

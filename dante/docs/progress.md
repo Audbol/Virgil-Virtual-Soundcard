@@ -3,6 +3,107 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M3: answering a controller (bench done, 2026-12-08; hardware check pending)
+
+### What works
+
+| Module | What it does |
+|---|---|
+| `dante_proto::arc` | The device-side messages, besides M1's pages: 0x1000 in Virgil's 44-byte form, 0x1001 set device name (or reset), 0x1003 device info, 0x1100 property read with rows for unknown ids, 0x1101 latency, 0x1102, 0x2013 / 0x3001 channel renames (or reset), 0x3014 clear, empty 0x2200 / 0x3200 flow lists. Each request has a parser and an encoder. 0x2010 records now carry the channel number at offset 0 too, as Virgil's do. |
+| `dante_proto::control` | A sans-IO ARC server. `Control::answer` takes a request datagram and writes the answer from the device's own state: name, channels, routes, latency. What a request changed comes out as events that say what happened (renamed, name reset, routed, unrouted, status, latency), so they can be handled at any time after. |
+| `dante_proto::conmon` | The cmc 0x1001 answer (control address = our IP and port 8700). The heartbeat every second, with records 0x8001 clock offset, 0x8002 signal presence and 0x8003 flow latency. The two start-up messages, 0x0060 Dante model and 0x00C0 make and model. Change notices carrying the receive-channel bitmap. |
+| `dante_net::device` | Binds ARC (4440), cmc (8800), the control port (8700) and mDNS on one interface. Each socket gets a small receive thread feeding one control thread. It publishes the device. A tx rename replaces only that channel's renamed chan instance; a device rename republishes everything under the new name; a latency change republishes the chan records. The `device` example runs it. |
+| `tools/arc-client.py` | A controller's checks, written from `docs/protocol-facts.md` alone, in Python, apart from the Rust codecs. It reads name, counts, info, tx pages, tx names, rx pages, properties, the cmc control address and the heartbeat. With `--write` it subscribes rx 1, renames tx 1 and rx 1, resets both, clears, and checks every step in the pages and the notices. |
+
+### Acceptance
+
+The bench run is `tools/control-bench.sh` on WSL2 Ubuntu 24.04. Released
+Virgil 0.8.7 runs in vd-b (4 × 4, clock leader) and our `device` in vd-a.
+The client runs from the other namespace against each, with `--write`. Our
+device's rx 1 is routed to Virgil's tx 1, and Virgil's rx 1 to our tx 1. The
+capture is `captures/virgil-0.8.7/virgil-0.8.7-m3-bench-4ch.pcap`.
+
+| Test | Result |
+|---|---|
+| The client against our device, 4 × 4 | **pass, 0 failed** (20 checks). Every page complete, the route and both renames show in the pages, resets restore `01`, the clear empties the route. Notices: 0 then 0x01 after the subscribe, 0x01 after the rx rename, the reset and the clear; none after the tx rename. |
+| The client against our device, 64 × 64 | **pass, 0 failed.** 64 of 64 in 0x2000 (2 pages), 0x2010 (2 pages) and 0x3000 (4 pages). |
+| The client against released Virgil 0.8.7 | **pass, 0 failed** (22 checks: the same 20, and two renames back). Its reset form gets 0xFFFF, so the client renames back explicitly, as the facts say. |
+| Virgil routes to our channel | Virgil's rx 1 on `01@vd-a` resolves through our mDNS and shows **0x0015** (flow refused; flow control is M4), as in M2. |
+| Byte for byte against Virgil's capture | Every heartbeat in the capture, the 35-byte notices, the cmc answer, our 4 × 4 0x1000 answer, and both start-up messages when given Virgil's identity. |
+| Unit tests | 72 pass, 12 of them new: `control` 7, `conmon` 5. |
+| `cargo fuzz`, 10 min per target | see below |
+
+Measured on the bench (4 × 4 run):
+
+- **Answer time**, request to reply on the bridge: ours median 103 µs, max
+  166 µs over 20 requests; Virgil's median 97 µs, max 10 ms.
+- **Traffic in 40 s:** 41 heartbeats of 360 bytes (480 at 64 × 64), 7
+  notices, the two start-up messages; 0 send errors, 0 mDNS conflicts.
+- **mDNS after a tx rename:** the renamed instance is probed 3 times and
+  announced. The reset 0.5 s later sends its goodbye (TTL 0), before the
+  second announcement.
+
+The bench found two things in Virgil's behaviour, now in the facts:
+
+- **Notices:** the last byte of a change notice is a bitmap of receive
+  channels (bit n − 1 for channel n), not a kind of change. Renaming rx 2
+  sent 0x02, rx 1 sent 0x01, clearing rx 4 sent 0x08.
+- **Start-up messages:** at start-up Virgil sends 0x0060 and 0x00C0 records,
+  the platform and product identity Dante Controller shows. netaudio's
+  parsers give their layout; we send the same, with our own names.
+
+Fuzzing:
+
+| Target | What it runs | Runs in 10 min | Result |
+|---|---|---|---|
+| `arc_device_requests` | every new request and response parser; what parses is re-encoded and read back the same | 12.5 M | no panic |
+| `control_answer` | up to four datagrams into one of four devices (4 × 4, 64 × 64, routed, 0 tx); every answer must echo the request and fit in a packet, and the pages must still read back | 0.60 M (each run clones a device and answers up to five datagrams) | no panic |
+| `conmon` | the cmc answer and the heartbeat parser | 39.1 M | no panic |
+
+Seeds: every ARC, cmc and conmon packet in the M3 captures, and our own
+requests for each opcode.
+
+### Where we differ from Virgil on purpose
+
+- **Name resets:** we reset the name to its default and answer 0x0001, as
+  netaudio's responder does. Virgil answers 0xFFFF and keeps the name.
+- **0x1001 and 0x1101:** we rename the device (and republish it) and set the
+  latency. Virgil does not answer either.
+- **0x1100:** we answer with real values (frames per packet, latencies).
+  Virgil sends 110 zero bytes.
+- **Unknown opcodes:** we answer 0x0030, as netaudio does. Virgil stays
+  silent.
+- **Pages:** rx pages hold up to 16 records (netaudio's limit; Virgil fills
+  7), and the 0x2010 table reserves 8 bytes per slot.
+- **Identity:** 0x1003 and the start-up messages carry `virgil-dante` names.
+  The platform versions and capability words are Virgil's. The device id is
+  `vd`, two zero bytes and the IPv4 address; Virgil uses its MAC.
+
+### Not done yet
+
+- **Subscription status:** a route shows 0x0001 (unresolved) until M4 sets
+  up flows.
+- **Clock status:** no PTP until M5, so Dante Controller should show our
+  clock as not synced.
+- **Status queries and cmc subscriptions:** version, interface, clock and
+  statistics queries, and cmc 0x3010 / 0x3011. Virgil answers none of them;
+  the netaudio facts are written down. A capture of Dante Controller will
+  show whether it needs them.
+- **Latency change:** it withdraws and re-probes every chan record, so the
+  channels drop out of a controller for about a second. Updating the TXT in
+  place would avoid that.
+- **Notices for rx channels above 8** carry 0 until a capture shows the
+  layout.
+- **Ctrl-C:** the `device` example has no handler, so killing it sends no
+  goodbyes; give it a run time instead.
+- **Windows:** it builds there but has not run there yet.
+
+### How to run it
+
+    sudo tools/control-bench.sh [TX] [RX]        # the acceptance run, 4 x 4 by default
+    cargo run --release -p dante-net --example device -- IFACE_IP [NAME] [TX] [RX] [SECS]
+    python3 tools/arc-client.py LOCAL_IP DEVICE_IP [--write] [--source CH@DEV | --source-from IP]
+
 ## M2: discovery (done, 2026-12-08)
 
 ### What works
