@@ -22,7 +22,7 @@ fn marked(channels: usize) -> Arc<Ring> {
     Arc::new(ring)
 }
 
-fn config(tx: Arc<Ring>, rx: Arc<Ring>, send_delay_ns: i64) -> Config {
+fn config(tx: Arc<Ring>, rx: Arc<Ring>, send_delay_ns: i64, offsets: (u64, u64)) -> Config {
     Config {
         sample_rate: 48_000,
         encoding: Encoding::Pcm24,
@@ -32,11 +32,23 @@ fn config(tx: Arc<Ring>, rx: Arc<Ring>, send_delay_ns: i64) -> Config {
         tx,
         rx,
         realtime: None,
+        tx_ring_offset: offsets.0,
+        rx_ring_offset: offsets.1,
     }
 }
 
 /// One endpoint sends three channels of `marked` in two flows to another.
 fn run(rx_latency_ns: i64, send_delay_ns: i64) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
+    run_offset(rx_latency_ns, send_delay_ns, (0, 0))
+}
+
+/// As [`run`], the sender's ring `offsets.0` frames behind the stamps and
+/// the receiver's `offsets.1` frames ahead of them.
+fn run_offset(
+    rx_latency_ns: i64,
+    send_delay_ns: i64,
+    offsets: (u64, u64),
+) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
     let tx_ring = marked(4);
     let quiet = Arc::new(Ring::new(4, FRAMES));
     let rx_ring = Arc::new(Ring::new(4, FRAMES));
@@ -49,12 +61,22 @@ fn run(rx_latency_ns: i64, send_delay_ns: i64) -> (Arc<Ring>, Arc<Ring>, Audio, 
         .collect();
     let sources: Vec<SocketAddrV4> = tx_sockets.iter().map(v4).collect();
     let sender = Audio::start(
-        config(tx_ring.clone(), quiet.clone(), send_delay_ns),
+        config(
+            tx_ring.clone(),
+            quiet.clone(),
+            send_delay_ns,
+            (offsets.0, 0),
+        ),
         tx_sockets,
         Vec::new(),
     )
     .unwrap();
-    let receiver = Audio::start(config(quiet, rx_ring.clone(), 0), Vec::new(), sockets).unwrap();
+    let receiver = Audio::start(
+        config(quiet, rx_ring.clone(), 0, (0, offsets.1)),
+        Vec::new(),
+        sockets,
+    )
+    .unwrap();
     receiver.set_plan(Plan {
         tx: Vec::new(),
         rx: vec![
@@ -161,6 +183,26 @@ fn packets_can_leave_before_their_media_time() {
     for f in now - 7_200..now - 2_400 {
         assert_eq!(rx_ring.get(f, 0), tx_ring.get(f, 0), "frame {f}");
         assert_eq!(rx_ring.get(f, 3), tx_ring.get(f, 2));
+    }
+}
+
+#[test]
+fn virgils_rings_are_offset_from_the_stamps() {
+    // As Virgil's rings (`docs/protocol-facts.md` section 5): ring frame f
+    // is stamped f + 480 (10 ms) and sent at media time f; a frame stamped
+    // w is received into ring frame w + 240.
+    let (tx_ring, rx_ring, mut sender, mut receiver) =
+        run_offset(60_000_000, -10_000_000, (480, 240));
+    let now = frame_of(sys::tai_ns(), 48_000);
+    sender.stop();
+    receiver.stop();
+    let rx = &receiver.shared().stats;
+    assert!(Stats::get(&rx.rx_packets) > 500);
+    assert_eq!(Stats::get(&rx.late_packets), 0);
+    assert_eq!(Stats::get(&rx.gaps), 0);
+    for f in now - 7_200..now - 2_400 {
+        assert_eq!(rx_ring.get(f, 0), tx_ring.get(f - 720, 0), "frame {f}");
+        assert_eq!(rx_ring.get(f, 3), tx_ring.get(f - 720, 2));
     }
 }
 

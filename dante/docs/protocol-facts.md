@@ -10,6 +10,7 @@ These are the facts a clean implementation needs. Each one names its source:
 | **[std]** | a public standard. |
 | **[vcap]** | a packet capture of released Virgil on the netns bench (PROVENANCE.md source 6). The file is in `captures/`. |
 | **[hw]** | our own device's counters or request trace, run on the owner's network. The file is in `captures/`. |
+| **[vsrc]** | Virgil's own code (Audbol/Virgil-Virtual-Soundcard at `64beaeb5`), from a sparse checkout of `src/`, `include/`, `tools/`, `tests/` and `docs/` only: how Virgil calls this library. Never `third_party/` or `bridge/`. |
 
 **NEEDS CAPTURE** marks a fact we still have to confirm on the wire.
 
@@ -588,6 +589,61 @@ Released Virgil 0.8.7 with no flows answers 44 bytes: capacity 16, count 0,
 
 Subscription status codes and their meanings are in [na] `packages/netaudio-core/src/subscription_status.rs`.
 For example, 0x0101 = dynamic, connected. Use that table verbatim; it is public domain.
+
+The table, from [na] `core/subscription_status.rs` (`decode`, `presentation`)
+at `3e802dca`. "Code" is the rx record's subscription status (offset 14),
+"severity" netaudio's word for how a controller should colour it, "label" the
+text netaudio shows (its identifier where it has no text of its own):
+
+| Code | Identifier | Severity | Label |
+|---|---|---|---|
+| 0x0000 | NONE | none | Not subscribed |
+| 0x0001 | DYNAMIC when the rx status (offset 12) is 0x0101; UNRESOLVED when it is 0; otherwise unknown | ok / error / warning | Subscribed (unicast) / Unresolved / Unknown subscription status |
+| 0x0002 | RESOLVED | progress | Resolved |
+| 0x0003 | RESOLVE_FAIL | error | Resolve failed |
+| 0x0004 | SUBSCRIBE_SELF | ok | Subscribed (self) |
+| 0x0005 | RESOLVED_NONE | error | Source not present |
+| 0x0007 | IDLE | none | Idle |
+| 0x0008 | IN_PROGRESS | progress | Establishing flow |
+| 0x0009 | DYNAMIC | ok | Subscribed (unicast) |
+| 0x000A | STATIC | ok | Subscribed (multicast) |
+| 0x000E | MANUAL | ok | Manually configured |
+| 0x000F | NO_CONNECTION | error | No connection |
+| 0x0010 | CHANNEL_FORMAT | error | Channel format mismatch |
+| 0x0011 | BUNDLE_FORMAT | error | Multicast flow format mismatch |
+| 0x0012 | NO_RX | error | No more flows (Rx) |
+| 0x0013 | RX_FAIL | error | Receiver setup failed |
+| 0x0014 | NO_TX | error | No more flows (Tx) |
+| 0x0015 | TX_FAIL | error | Transmitter setup failed |
+| 0x0016 | QOS_FAIL_RX | error | Rx bandwidth exceeded |
+| 0x0017 | QOS_FAIL_TX | error | Tx bandwidth exceeded |
+| 0x0018 | TX_REJECTED_ADDR | error | Address rejected by transmitter |
+| 0x0019 | INVALID_MSG | error | Request rejected by transmitter |
+| 0x001A | CHANNEL_LATENCY | error | Incorrect channel latencies |
+| 0x001B | CLOCK_DOMAIN | error | Clock domain mismatch |
+| 0x001C | UNSUPPORTED | error | Unsupported feature |
+| 0x001D | RX_LINK_DOWN | error | Receiver link down |
+| 0x001E | TX_LINK_DOWN | error | Transmitter link down |
+| 0x001F | DYNAMIC_PROTOCOL | error | Dynamic protocol |
+| 0x0020 | INVALID_CHANNEL | error | Invalid channel |
+| 0x0021 | TX_SCHEDULER_FAILURE | error | Tx scheduler failure |
+| 0x0022 | SUBSCRIBE_SELF_POLICY | error | Self-subscription not allowed |
+| 0x0023 | TX_NOT_READY | warning | External transmitter not ready |
+| 0x0024 | RX_NOT_READY | warning | External receiver not ready |
+| 0x0025 | TX_FANOUT_LIMIT_REACHED | error | No more unicast flows (Tx) |
+| 0x0026 | TX_CHANNEL_ENCRYPTED | error | Encryption unsupported (Rx) |
+| 0x0027 | TX_RESPONSE_UNEXPECTED | error | (identifier) |
+| 0x0040 to 0x0044 | TEMPLATE_MISMATCH_DEVICE, TEMPLATE_MISMATCH_FORMAT, TEMPLATE_MISSING_CHANNEL, TEMPLATE_MISMATCH_CONFIG, TEMPLATE_FULL | error | (identifier) |
+| 0x0045, 0x0046 | RX_UNSUPPORTED_SUB_MODE, TX_UNSUPPORTED_SUB_MODE | error | (identifier) |
+| 0x0060, 0x0061 | TX_ACCESS_CONTROL_DENIED, TX_ACCESS_CONTROL_PENDING | error | (identifier) |
+| 0x0070 to 0x0072 | HDCP_NEGOTIATION_FAILED, RX_ENCRYPTION_UNSUPPORTED, RX_TRANSPORT_UNSUPPORTED | error | (identifier) |
+| 0x00FF | SYSTEM_FAIL | error | (identifier) |
+| any other | unknown | warning | Unknown subscription status |
+
+Released Virgil's control panel colours a channel by its scan's `state`: "ok"
+green, "error" red, "none" uncoloured, anything else as a warning; it shows
+`label` when the state is not "ok" [vsrc] `src/daemon/ui/index.html`
+(`netState`, `renderNet`).
 Released Virgil 0.8.7 shows 0x0008 (netaudio: `IN_PROGRESS`) on an rx channel
 routed to its own tx channel [vcap] `virgil-0.8.7-m3-control-4ch.pcap`.
 Receiving from another Virgil, its rx records show subscription status 0x0009
@@ -862,6 +918,32 @@ in 4 s; the file keeps the first 200):
   (run 6). What its heartbeat reported meanwhile is in section 7
   (0x8003, 0x8004).
 
+### Virgil's rings (the C interface)
+
+How the sample rings Virgil lends through `vg_dante_start` line up with the
+stamps on the wire:
+
+* Transmit: ring frame `f` goes on the wire stamped `f` + the transmit
+  latency, and is sent at media time `f` + `tx_send_delay_ns`. Virgil's
+  words: "The transmit latency (how far ahead packets are stamped) is split
+  between two threads ... Packets are still stamped the transmit latency
+  ahead" and "Inferno sends frame f at media time f + tx_send_delay"; its
+  engine mixes frames [T-P, T) at tick T [vsrc] `include/virgil/config.h`
+  (`tx_send_delay_for`), `src/daemon/engine.cpp` (`tick_loop`). The send
+  delay is 2 ticks + 0.5 ms, or (transmit latency + tick) / 2 when that is
+  more, at most tick + 5 ms: 2.5 ms at a 1 ms tick and 4 ms latency [vsrc]
+  `include/virgil/config.h`. So a packet leaves the transmit latency minus
+  the send delay before its stamp (1.5 ms there), which fits released
+  Virgil sending each packet about 1.4 ms before its first frame's time
+  (above) [vcap].
+* Receive: "Inferno writes a packet at its timestamp + rx_latency (filling
+  gaps with silence up to "now")", and Virgil copies frames [T-3P, T-P)
+  out of the ring at tick T [vsrc] `src/daemon/engine.cpp` (`tick_loop`).
+  A ring indexed by the packets' stamps instead (our first try) had every
+  frame read about the receive latency too early: Virgil counted 0.72 s of
+  10 s late and the rest missing (netns bench, two Virgils on
+  virgil-dante, 2026-12-09).
+
 ## 6. Clock
 
 * Dante uses PTPv1 (IEEE 1588-2002) for its clock domain [std]. The AVIOs and
@@ -1083,6 +1165,14 @@ CAPTURE**: Dante Controller renaming a channel and changing latency.
   24440-24443 instead (Dante Controller finds them by itself)" [log]
   `C:/ProgramData/Virgil/virgild.log` on the owner's PC (runs of 2026-12-04
   and later). The log does not say which of the four serves which purpose.
+* Which serves which: Virgil's bridge header gives `alt_port` as the "First
+  of four alternative control ports (ARC, CMC, flow control, info) ...
+  Dante Controller finds them by mDNS" [vsrc] `include/virgil/dante_bridge.h`
+  (`VgDanteConfig`). With `ports = auto` Virgil passes 24440 when any of
+  4440, 8800, 4455 and 8700 is taken [vsrc] `src/daemon/engine.cpp`. So
+  24440 is ARC (the arc SRV port), 24441 the monitoring port (the cmc SRV
+  port), 24442 flow control (the chan SRV port) and 24443 the info port,
+  the 8700 of the list (our control port, given out in the 0x1001 answer).
 
 Requests and replies start with a 20-byte header: the 10-byte ARC-style header
 with protocol 0x1200, then the sender's process (u16) at 10 and its 8-byte

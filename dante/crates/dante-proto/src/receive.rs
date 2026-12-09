@@ -37,6 +37,117 @@ pub mod subscription {
     pub const NO_RX: u16 = 0x0012;
     /// The transmitter refused the flow.
     pub const TX_FAIL: u16 = 0x0015;
+
+    /// How a controller shows a subscription status
+    /// (`docs/protocol-facts.md` section 3, the table after "Subscription
+    /// status codes").
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct Description {
+        /// netaudio's identifier, as `DYNAMIC`; `unknown` for a code it
+        /// does not know.
+        pub identifier: &'static str,
+        /// `ok`, `progress`, `none`, `warning` or `error`.
+        pub severity: &'static str,
+        /// The text to show.
+        pub label: &'static str,
+    }
+
+    const fn d(
+        identifier: &'static str,
+        severity: &'static str,
+        label: &'static str,
+    ) -> Description {
+        Description {
+            identifier,
+            severity,
+            label,
+        }
+    }
+
+    const UNKNOWN: Description = d("unknown", "warning", "Unknown subscription status");
+
+    /// Describes subscription status `code` (rx record offset 14), with
+    /// the rx status word `rx_status` (offset 12: available interfaces,
+    /// then asserted ones), which only code 0x0001 depends on.
+    pub fn describe(code: u16, rx_status: u16) -> Description {
+        match code {
+            0x0000 => d("NONE", "none", "Not subscribed"),
+            0x0001 => match rx_status {
+                0x0101 => d("DYNAMIC", "ok", "Subscribed (unicast)"),
+                0x0000 => d("UNRESOLVED", "error", "Unresolved"),
+                _ => UNKNOWN,
+            },
+            0x0002 => d("RESOLVED", "progress", "Resolved"),
+            0x0003 => d("RESOLVE_FAIL", "error", "Resolve failed"),
+            0x0004 => d("SUBSCRIBE_SELF", "ok", "Subscribed (self)"),
+            0x0005 => d("RESOLVED_NONE", "error", "Source not present"),
+            0x0007 => d("IDLE", "none", "Idle"),
+            0x0008 => d("IN_PROGRESS", "progress", "Establishing flow"),
+            0x0009 => d("DYNAMIC", "ok", "Subscribed (unicast)"),
+            0x000A => d("STATIC", "ok", "Subscribed (multicast)"),
+            0x000E => d("MANUAL", "ok", "Manually configured"),
+            0x000F => d("NO_CONNECTION", "error", "No connection"),
+            0x0010 => d("CHANNEL_FORMAT", "error", "Channel format mismatch"),
+            0x0011 => d("BUNDLE_FORMAT", "error", "Multicast flow format mismatch"),
+            0x0012 => d("NO_RX", "error", "No more flows (Rx)"),
+            0x0013 => d("RX_FAIL", "error", "Receiver setup failed"),
+            0x0014 => d("NO_TX", "error", "No more flows (Tx)"),
+            0x0015 => d("TX_FAIL", "error", "Transmitter setup failed"),
+            0x0016 => d("QOS_FAIL_RX", "error", "Rx bandwidth exceeded"),
+            0x0017 => d("QOS_FAIL_TX", "error", "Tx bandwidth exceeded"),
+            0x0018 => d(
+                "TX_REJECTED_ADDR",
+                "error",
+                "Address rejected by transmitter",
+            ),
+            0x0019 => d("INVALID_MSG", "error", "Request rejected by transmitter"),
+            0x001A => d("CHANNEL_LATENCY", "error", "Incorrect channel latencies"),
+            0x001B => d("CLOCK_DOMAIN", "error", "Clock domain mismatch"),
+            0x001C => d("UNSUPPORTED", "error", "Unsupported feature"),
+            0x001D => d("RX_LINK_DOWN", "error", "Receiver link down"),
+            0x001E => d("TX_LINK_DOWN", "error", "Transmitter link down"),
+            0x001F => d("DYNAMIC_PROTOCOL", "error", "Dynamic protocol"),
+            0x0020 => d("INVALID_CHANNEL", "error", "Invalid channel"),
+            0x0021 => d("TX_SCHEDULER_FAILURE", "error", "Tx scheduler failure"),
+            0x0022 => d(
+                "SUBSCRIBE_SELF_POLICY",
+                "error",
+                "Self-subscription not allowed",
+            ),
+            0x0023 => d("TX_NOT_READY", "warning", "External transmitter not ready"),
+            0x0024 => d("RX_NOT_READY", "warning", "External receiver not ready"),
+            0x0025 => d(
+                "TX_FANOUT_LIMIT_REACHED",
+                "error",
+                "No more unicast flows (Tx)",
+            ),
+            0x0026 => d(
+                "TX_CHANNEL_ENCRYPTED",
+                "error",
+                "Encryption unsupported (Rx)",
+            ),
+            0x0027 => error("TX_RESPONSE_UNEXPECTED"),
+            0x0040 => error("TEMPLATE_MISMATCH_DEVICE"),
+            0x0041 => error("TEMPLATE_MISMATCH_FORMAT"),
+            0x0042 => error("TEMPLATE_MISSING_CHANNEL"),
+            0x0043 => error("TEMPLATE_MISMATCH_CONFIG"),
+            0x0044 => error("TEMPLATE_FULL"),
+            0x0045 => error("RX_UNSUPPORTED_SUB_MODE"),
+            0x0046 => error("TX_UNSUPPORTED_SUB_MODE"),
+            0x0060 => error("TX_ACCESS_CONTROL_DENIED"),
+            0x0061 => error("TX_ACCESS_CONTROL_PENDING"),
+            0x0070 => error("HDCP_NEGOTIATION_FAILED"),
+            0x0071 => error("RX_ENCRYPTION_UNSUPPORTED"),
+            0x0072 => error("RX_TRANSPORT_UNSUPPORTED"),
+            0x00FF => error("SYSTEM_FAIL"),
+            _ => UNKNOWN,
+        }
+    }
+
+    /// An error with no text but its identifier.
+    const fn error(identifier: &'static str) -> Description {
+        d(identifier, "error", identifier)
+    }
 }
 
 /// How long to wait for a reply before asking again, ms.

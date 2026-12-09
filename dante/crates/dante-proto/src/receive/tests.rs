@@ -323,3 +323,38 @@ fn a_new_frames_per_packet_asks_again() {
     assert_eq!(rx.flows().len(), 1);
     assert_eq!(rx.flows()[0].frames_per_packet, 16);
 }
+
+#[test]
+fn subscription_statuses_are_described_as_netaudio_does() {
+    use super::subscription::describe;
+    let row = |code, rx| {
+        let d = describe(code, rx);
+        (d.identifier, d.severity, d.label)
+    };
+    assert_eq!(row(0x0000, 0), ("NONE", "none", "Not subscribed"));
+    assert_eq!(
+        row(0x0009, 0x0101),
+        ("DYNAMIC", "ok", "Subscribed (unicast)")
+    );
+    assert_eq!(
+        row(0x0008, 0),
+        ("IN_PROGRESS", "progress", "Establishing flow")
+    );
+    assert_eq!(
+        row(0x0001, 0x0101),
+        ("DYNAMIC", "ok", "Subscribed (unicast)")
+    );
+    assert_eq!(row(0x0001, 0), ("UNRESOLVED", "error", "Unresolved"));
+    assert_eq!(row(0x0001, 0x0100).0, "unknown");
+    assert_eq!(
+        row(0x0015, 0),
+        ("TX_FAIL", "error", "Transmitter setup failed")
+    );
+    assert_eq!(row(0x0023, 0).1, "warning");
+    assert_eq!(row(0x00FF, 0), ("SYSTEM_FAIL", "error", "SYSTEM_FAIL"));
+    assert_eq!(
+        row(0x0006, 0),
+        ("unknown", "warning", "Unknown subscription status")
+    );
+    assert_eq!(row(0xFFFF, 0xFFFF).0, "unknown");
+}

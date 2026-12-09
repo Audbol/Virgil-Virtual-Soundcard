@@ -1,0 +1,835 @@
+//! The C interface Virgil calls, `include/virgil_dante.h`: one Dante device
+//! per process on [`dante_net::device::Device`], with Virgil's own sample
+//! rings and Virgil's own PTP clock.
+//!
+//! Virgil runs its PTP servo itself and publishes its estimate with
+//! `vg_dante_set_clock`, on its own monotonic clock (`mono_ns` in the
+//! config). The device's media clock reads ours ([`dante_net::sys::mono_ns`]),
+//! so the estimate is moved onto ours by the difference of the two, measured
+//! when the device starts.
+//!
+//! Every function catches panics (in builds that unwind) and answers as it
+//! would on a failure.
+
+#![deny(unsafe_op_in_unsafe_fn)]
+
+use std::ffi::{c_char, c_int, c_uint, c_void, CStr, CString};
+use std::io;
+use std::net::Ipv4Addr;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
+use std::time::Duration;
+
+use dante_net::audio::{Ring, Shared, Stats};
+use dante_net::clock::MediaClock;
+use dante_net::dante_proto::conmon::{self, Identity};
+use dante_net::dante_proto::control::{valid_channel_name, Event};
+use dante_net::dante_proto::ptp::Clock;
+use dante_net::device::{Config, Device};
+use dante_net::sys;
+
+mod scan;
+
+/// `VgDanteConfig`.
+#[repr(C)]
+pub struct VgDanteConfig {
+    pub name: *const c_char,
+    pub bind_ip: *const c_char,
+    pub sample_rate: u32,
+    pub tx_channels: u32,
+    pub rx_channels: u32,
+    pub tx_latency_ns: u32,
+    pub rx_latency_ns: u32,
+    pub tx_send_delay_ns: u32,
+    pub tx_ring: *mut i32,
+    pub tx_ring_frames: u32,
+    pub rx_ring: *mut i32,
+    pub rx_ring_frames: u32,
+    pub mono_ns: Option<unsafe extern "C" fn() -> i64>,
+    pub log: Option<unsafe extern "C" fn(c_int, *const c_char)>,
+    pub tx_names: *const *const c_char,
+    pub rx_names: *const *const c_char,
+    pub alt_port: u16,
+}
+
+/// `VgDanteRxStats`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VgDanteRxStats {
+    pub packets: u64,
+    pub late_packets: u64,
+    pub gaps: u64,
+    pub missing_samples: u64,
+    pub max_age_samples: u64,
+    pub recv_errors: u64,
+}
+
+/// `VgDanteTxStats`.
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct VgDanteTxStats {
+    pub late_wakeups: u64,
+    pub dropped_samples: u64,
+    pub max_lag_samples: u64,
+    pub clock_jumps: u64,
+    pub send_errors: u64,
+    pub max_wakeup_lag_samples: u64,
+    pub lag_over_0_5ms: u64,
+    pub lag_over_1ms: u64,
+    pub lag_over_2ms: u64,
+    pub lag_over_4ms: u64,
+    pub running_wakeups: u64,
+}
+
+type RenameFn = unsafe extern "C" fn(c_int, u32, *const c_char);
+type LogFn = unsafe extern "C" fn(c_int, *const c_char);
+
+/// How long the device thread runs between looks at the clock leader and
+/// the renames.
+const SLICE: Duration = Duration::from_millis(50);
+/// Most channels each way.
+const MAX_CHANNELS: u32 = 512;
+
+/// The rename callback. Held while it runs, so clearing it waits for a
+/// rename in flight, as Virgil expects (`src/daemon/engine.cpp`, `stop`).
+static RENAME: Mutex<Option<RenameFn>> = Mutex::new(None);
+/// Why the last start failed.
+static LAST_ERROR: Mutex<Option<CString>> = Mutex::new(None);
+/// The version `vg_dante_set_version` gave, for the next start.
+static VERSION: Mutex<Option<(u8, u8, u16)>> = Mutex::new(None);
+/// The caller's clock estimate and where it goes.
+static CLOCK: Mutex<ClockBridge> = Mutex::new(ClockBridge {
+    estimate: None,
+    offset: 0,
+    media: None,
+});
+/// The PTP leader `vg_dante_set_clock_master` gave (a PTPv1 uuid).
+static LEADER: Mutex<Option<[u8; 6]>> = Mutex::new(None);
+/// The running device's state, for the calls without a handle.
+static LIVE: Mutex<Option<Arc<Live>>> = Mutex::new(None);
+
+/// The caller's estimate `(last_sync, shift, freq_scale)` on its monotonic
+/// clock, and the running device's media clock with the difference
+/// between the caller's clock and ours.
+struct ClockBridge {
+    estimate: Option<(i64, i64, f64)>,
+    offset: i64,
+    media: Option<Arc<MediaClock>>,
+}
+
+impl ClockBridge {
+    fn publish(&self) {
+        if let (Some(media), Some(estimate)) = (&self.media, self.estimate) {
+            media.publish(to_ours(estimate, self.offset));
+        }
+    }
+}
+
+/// The caller's estimate `ptp = t + shift + (t - last_sync) * rate`, `t`
+/// on its clock, on ours, which reads `offset` less.
+fn to_ours((last_sync, shift, rate): (i64, i64, f64), offset: i64) -> Clock {
+    Clock {
+        at: last_sync.saturating_sub(offset),
+        shift: shift.saturating_add(offset),
+        rate,
+    }
+}
+
+/// What the running device shares with the calls.
+struct Live {
+    stop: AtomicBool,
+    healthy: AtomicBool,
+    audio: Arc<Shared>,
+    names: Mutex<Names>,
+}
+
+#[derive(Default)]
+struct Names {
+    tx: Vec<String>,
+    rx: Vec<String>,
+}
+
+/// What `vg_dante_start` returns.
+struct Handle {
+    live: Arc<Live>,
+    thread: Option<JoinHandle<()>>,
+}
+
+fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn guard<T>(failed: T, f: impl FnOnce() -> T) -> T {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or(failed)
+}
+
+#[derive(Clone, Copy)]
+struct Log(Option<LogFn>);
+
+impl Log {
+    fn say(self, level: c_int, text: &str) {
+        let Some(log) = self.0 else { return };
+        let text = CString::new(text.replace('\0', " ")).unwrap_or_default();
+        // SAFETY: the caller's log function takes a level and a C string.
+        unsafe { log(level, text.as_ptr()) };
+    }
+}
+
+const ERROR: c_int = 0;
+const WARNING: c_int = 1;
+const INFO: c_int = 2;
+
+/// A C string as UTF-8, or `None`.
+///
+/// # Safety
+///
+/// `text` is null or a NUL-terminated string.
+unsafe fn text<'a>(text: *const c_char) -> Option<&'a str> {
+    if text.is_null() {
+        return None;
+    }
+    // SAFETY: as the caller promises.
+    unsafe { CStr::from_ptr(text) }.to_str().ok()
+}
+
+/// Starts the Dante device. Returns an opaque handle, or NULL on failure
+/// (`vg_dante_last_error` says why).
+///
+/// # Safety
+///
+/// `config` is null or points to a `VgDanteConfig` as the header describes:
+/// its strings NUL-terminated, its rings valid until `vg_dante_stop`
+/// returns, its name arrays null or `tx_channels` / `rx_channels` entries.
+#[no_mangle]
+pub unsafe extern "C" fn vg_dante_start(config: *const VgDanteConfig) -> *mut c_void {
+    guard(std::ptr::null_mut(), || {
+        // SAFETY: as the caller promises.
+        let Some(config) = (unsafe { config.as_ref() }) else {
+            fail("no config");
+            return std::ptr::null_mut();
+        };
+        // SAFETY: as the caller promises.
+        match unsafe { start(config) } {
+            Ok(handle) => {
+                *lock(&LAST_ERROR) = None;
+                Box::into_raw(Box::new(handle)).cast()
+            }
+            Err(e) => {
+                let mut why = e.to_string();
+                // Virgil's start-up message looks for "in use"
+                // (`src/daemon/engine.cpp`).
+                if e.kind() == io::ErrorKind::AddrInUse && !why.contains("in use") {
+                    why += " (address in use)";
+                }
+                Log(config.log).say(ERROR, &format!("virgil-dante: {why}"));
+                fail(&why);
+                std::ptr::null_mut()
+            }
+        }
+    })
+}
+
+fn fail(why: &str) {
+    *lock(&LAST_ERROR) = CString::new(why.replace('\0', " ")).ok();
+}
+
+/// # Safety
+///
+/// As [`vg_dante_start`].
+unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
+    let invalid = |what: String| io::Error::new(io::ErrorKind::InvalidInput, what);
+    let log = Log(c.log);
+    let mut live_slot = lock(&LIVE);
+    if live_slot.is_some() {
+        return Err(invalid("a Dante device is already running".into()));
+    }
+    // SAFETY: as the caller promises.
+    let name = unsafe { text(c.name) }.ok_or_else(|| invalid("no device name".into()))?;
+    // SAFETY: as the caller promises.
+    let bind = unsafe { text(c.bind_ip) }.ok_or_else(|| invalid("no bind address".into()))?;
+    let interface: Ipv4Addr = bind
+        .trim()
+        .parse()
+        .map_err(|_| invalid(format!("bad bind address {bind:?}")))?;
+    let channels = |n: u32, what: &str| {
+        u16::try_from(n)
+            .ok()
+            .filter(|_| n <= MAX_CHANNELS)
+            .ok_or_else(|| invalid(format!("{n} {what} channels (at most {MAX_CHANNELS})")))
+    };
+    let tx = channels(c.tx_channels, "transmit")?;
+    let rx = channels(c.rx_channels, "receive")?;
+    // SAFETY: as the caller promises.
+    let tx_ring = unsafe { lent_ring(c.tx_ring, tx, c.tx_ring_frames, "transmit") }?;
+    // SAFETY: as the caller promises.
+    let rx_ring = unsafe { lent_ring(c.rx_ring, rx, c.rx_ring_frames, "receive") }?;
+
+    let mut config = Config::new(interface, name, tx, rx);
+    let (mac, netmask) = adapter_of(interface);
+    match mac {
+        Some(mac) => config = config.with_mac(mac),
+        None => log.say(
+            WARNING,
+            &format!("virgil-dante: no MAC found for {interface}; Dante Controller on this computer may refuse it"),
+        ),
+    }
+    if let Some(netmask) = netmask {
+        config.link.netmask = netmask.octets();
+    }
+    if c.alt_port != 0 {
+        // The header: the first of four ports, in the order ARC, CMC,
+        // flow control, info (`docs/protocol-facts.md` section 7, "Monitoring port").
+        let alt = c.alt_port;
+        if alt > u16::MAX - 3 {
+            return Err(invalid(format!("alternative port {alt} too high")));
+        }
+        config.arc_port = alt;
+        config.cmc_port = alt + 1;
+        config.flow_port = alt + 2;
+        config.control_port = alt + 3;
+    }
+    config.ptp = false;
+    config.ptp_lead = false;
+    if c.tx_latency_ns != 0 {
+        config.tx_latency_ns = c.tx_latency_ns;
+    }
+    if c.rx_latency_ns != 0 {
+        config.rx_latency_ns = c.rx_latency_ns;
+    }
+    let mut identity = Identity::virgil_dante("Virgil");
+    if let Some((major, minor, patch)) = *lock(&VERSION) {
+        identity.firmware = conmon::version(major, minor, patch);
+    }
+    config.identity = identity;
+    // SAFETY: as the caller promises.
+    config.tx_names = unsafe { names(c.tx_names, tx, true, log) };
+    // SAFETY: as the caller promises.
+    config.rx_names = unsafe { names(c.rx_names, rx, false, log) };
+
+    let media = Arc::new(MediaClock::new());
+    let settings = &mut config.audio;
+    if c.sample_rate != 0 {
+        settings.sample_rate = c.sample_rate;
+    }
+    // Virgil's rings: transmit frame f is stamped f + the transmit latency
+    // and sent at media time f + the send delay, so the stamp's send delay
+    // is their difference; a received stamp w goes to frame w + the receive
+    // latency (`docs/protocol-facts.md` section 5, "Virgil's rings").
+    let (tx_latency, rx_latency) = (config.tx_latency_ns, config.rx_latency_ns);
+    settings.tx_ring_offset = frames(tx_latency, settings.sample_rate);
+    settings.rx_ring_offset = frames(rx_latency, settings.sample_rate);
+    settings.send_delay_ns = i64::from(c.tx_send_delay_ns) - i64::from(tx_latency);
+    settings.clock = media.clone();
+    settings.tx_ring = Some(tx_ring);
+    settings.rx_ring = Some(rx_ring);
+
+    // The caller's clock estimate, on ours, before audio starts.
+    {
+        let mut clock = lock(&CLOCK);
+        clock.offset = c.mono_ns.map_or(0, |f| {
+            offset_of(|| {
+                // SAFETY: the caller's clock function takes nothing.
+                unsafe { f() }
+            })
+        });
+        clock.media = Some(media.clone());
+        clock.publish();
+    }
+
+    let ports = (
+        config.arc_port,
+        config.cmc_port,
+        config.flow_port,
+        config.control_port,
+    );
+    let mut device = match Device::start(config) {
+        Ok(device) => device,
+        Err(e) => {
+            lock(&CLOCK).media = None;
+            return Err(e);
+        }
+    };
+    device.set_clock_leader(*lock(&LEADER));
+    let live = Arc::new(Live {
+        stop: AtomicBool::new(false),
+        healthy: AtomicBool::new(true),
+        audio: device.audio_shared(),
+        names: Mutex::new(Names {
+            tx: device.control.tx().iter().map(|s| s.name.clone()).collect(),
+            rx: device.control.rx().iter().map(|s| s.name.clone()).collect(),
+        }),
+    });
+    log.say(
+        INFO,
+        &format!(
+            "virgil-dante {}: {name} on {interface}, {tx} out / {rx} in, ports ARC {} CMC {} flow {} info {}",
+            env!("CARGO_PKG_VERSION"),
+            ports.0,
+            ports.1,
+            ports.2,
+            ports.3
+        ),
+    );
+    let thread = {
+        let live = live.clone();
+        std::thread::Builder::new()
+            .name("virgil-dante".into())
+            .spawn(move || drive(device, &live, log))?
+    };
+    *live_slot = Some(live.clone());
+    Ok(Handle {
+        live,
+        thread: Some(thread),
+    })
+}
+
+/// `ns` in frames at `rate`, rounded as Virgil rounds.
+fn frames(ns: u32, rate: u32) -> u64 {
+    (u64::from(ns) * u64::from(rate) + 500_000_000) / 1_000_000_000
+}
+
+/// The caller's ring, as a [`Ring`] of `channels` channels.
+///
+/// # Safety
+///
+/// `samples` is null or points to `frames * channels` `i32`s that stay
+/// valid until the device stops.
+unsafe fn lent_ring(
+    samples: *mut i32,
+    channels: u16,
+    frames: u32,
+    what: &str,
+) -> io::Result<Arc<Ring>> {
+    if channels == 0 {
+        return Ok(Arc::new(Ring::new(0, 1)));
+    }
+    let frames = usize::try_from(frames).unwrap_or(0);
+    // SAFETY: as the caller promises.
+    unsafe { Ring::from_raw(samples, usize::from(channels), frames) }
+        .map(Arc::new)
+        .ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "the {what} ring needs memory and a power-of-two frame count, not {frames}"
+                ),
+            )
+        })
+}
+
+/// The caller's channel names, `count` of them; an empty one, or one
+/// Dante cannot carry (said in the log), is Virgil's default, `TX n` or
+/// `RX n` (released Virgil's friendly names, `docs/protocol-facts.md`
+/// section 2; Virgil saves only names that differ from them).
+///
+/// # Safety
+///
+/// `names` is null or points to `count` pointers, each null or to a
+/// NUL-terminated string.
+unsafe fn names(names: *const *const c_char, count: u16, tx: bool, log: Log) -> Vec<String> {
+    (0..usize::from(count))
+        .map(|i| {
+            let name = if names.is_null() {
+                ""
+            } else {
+                // SAFETY: as the caller promises.
+                unsafe { text(*names.add(i)) }.unwrap_or("")
+            };
+            if valid_channel_name(name) {
+                return name.to_owned();
+            }
+            if !name.is_empty() {
+                log.say(
+                    WARNING,
+                    &format!(
+                        "virgil-dante: {} channel {} keeps its default name: {name:?} is not a Dante name",
+                        if tx { "transmit" } else { "receive" },
+                        i + 1
+                    ),
+                );
+            }
+            default_name(tx, i + 1)
+        })
+        .collect()
+}
+
+/// Virgil's name for channel `n` (1-based) when none is given.
+fn default_name(tx: bool, n: usize) -> String {
+    format!("{} {n}", if tx { "TX" } else { "RX" })
+}
+
+/// The caller's clock minus ours, from the closest of a few readings.
+fn offset_of(theirs: impl Fn() -> i64) -> i64 {
+    (0..7)
+        .map(|_| {
+            let before = sys::mono_ns();
+            let t = theirs();
+            let after = sys::mono_ns();
+            (after - before, t - (before + (after - before) / 2))
+        })
+        .min_by_key(|&(spread, _)| spread)
+        .map_or(0, |(_, offset)| offset)
+}
+
+/// The MAC and netmask of the adapter that has `address`.
+fn adapter_of(address: Ipv4Addr) -> (Option<[u8; 6]>, Option<Ipv4Addr>) {
+    use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
+    let Ok(interfaces) = NetworkInterface::show() else {
+        return (None, None);
+    };
+    let Some((interface, netmask)) = interfaces.iter().find_map(|i| {
+        i.addr.iter().find_map(|a| match a {
+            Addr::V4(v4) if v4.ip == address => Some((i, v4.netmask)),
+            _ => None,
+        })
+    }) else {
+        return (None, None);
+    };
+    let mac = interface.mac_addr.as_deref().and_then(|text| {
+        let bytes: Vec<u8> = text
+            .split([':', '-'])
+            .map(|part| u8::from_str_radix(part, 16).ok())
+            .collect::<Option<_>>()?;
+        let mac: [u8; 6] = bytes.try_into().ok()?;
+        (mac != [0; 6]).then_some(mac)
+    });
+    (mac, netmask)
+}
+
+/// The device thread: runs the device, passes the clock leader on and
+/// tells the caller about renames.
+fn drive(mut device: Device, live: &Live, log: Log) {
+    let mut leader = *lock(&LEADER);
+    while !live.stop.load(Ordering::Relaxed) {
+        let now = *lock(&LEADER);
+        if now != leader {
+            device.set_clock_leader(now);
+            leader = now;
+        }
+        if let Err(e) = device.run_for(SLICE, Some(&live.stop)) {
+            log.say(ERROR, &format!("virgil-dante: the device stopped: {e}"));
+            live.healthy.store(false, Ordering::Relaxed);
+            break;
+        }
+        while let Some(event) = device.pop_event() {
+            renamed(&mut device, live, event);
+        }
+        if !device.healthy() {
+            live.healthy.store(false, Ordering::Relaxed);
+        }
+    }
+    device.shutdown();
+}
+
+fn renamed(device: &mut Device, live: &Live, event: Event) {
+    let (tx, n) = match event {
+        Event::TxName(n) => (true, n),
+        Event::RxName(n) | Event::RxNameReset(n) => (false, n),
+        _ => return,
+    };
+    let i = usize::from(n.saturating_sub(1));
+    let slot = if tx {
+        device
+            .control
+            .tx()
+            .get(i)
+            .map(|s| (s.name.clone(), s.default_name.clone()))
+    } else {
+        device
+            .control
+            .rx()
+            .get(i)
+            .map(|s| (s.name.clone(), s.default_name.clone()))
+    };
+    let Some((mut name, default)) = slot else {
+        return;
+    };
+    // Reset to the Dante default (`01`): Virgil's default instead.
+    if name == default {
+        name = default_name(tx, i + 1);
+        device.set_channel_name(tx, n, &name);
+    }
+    {
+        let mut names = lock(&live.names);
+        let list = if tx { &mut names.tx } else { &mut names.rx };
+        if let Some(slot) = list.get_mut(i) {
+            slot.clone_from(&name);
+        }
+    }
+    let rename = lock(&RENAME);
+    if let (Some(callback), Ok(name)) = (*rename, CString::new(name)) {
+        // SAFETY: the callback takes is_tx, a 0-based index and a C string.
+        unsafe { callback(c_int::from(tx), u32::from(n) - 1, name.as_ptr()) };
+    }
+}
+
+/// Software version Dante Controller shows for the device (from the next
+/// start on).
+#[no_mangle]
+pub extern "C" fn vg_dante_set_version(major: c_uint, minor: c_uint, patch: c_uint) {
+    guard((), || {
+        let clamp8 = |v: c_uint| u8::try_from(v).unwrap_or(u8::MAX);
+        *lock(&VERSION) = Some((
+            clamp8(major),
+            clamp8(minor),
+            u16::try_from(patch).unwrap_or(u16::MAX),
+        ));
+    });
+}
+
+/// Why the last `vg_dante_start` failed (NULL if unknown). Valid until the
+/// next start.
+#[no_mangle]
+pub extern "C" fn vg_dante_last_error() -> *const c_char {
+    guard(std::ptr::null(), || {
+        lock(&LAST_ERROR)
+            .as_ref()
+            .map_or(std::ptr::null(), |e| e.as_ptr())
+    })
+}
+
+/// Read-only view of the Dante network as JSON (see the header). NULL on an
+/// invalid bind address.
+///
+/// # Safety
+///
+/// `bind_ip` is null or a NUL-terminated string.
+#[no_mangle]
+pub unsafe extern "C" fn vg_dante_network_scan(bind_ip: *const c_char) -> *mut c_char {
+    guard(std::ptr::null_mut(), || {
+        // SAFETY: as the caller promises.
+        let Some(Ok(interface)) = (unsafe { text(bind_ip) }).map(|t| t.trim().parse::<Ipv4Addr>())
+        else {
+            return std::ptr::null_mut();
+        };
+        let json = scan::scan(interface).unwrap_or_else(|e| {
+            let mut out = String::from("{\"devices\":[],\"error\":");
+            scan_error(&mut out, &e);
+            out.push('}');
+            out
+        });
+        CString::new(json).map_or(std::ptr::null_mut(), CString::into_raw)
+    })
+}
+
+fn scan_error(out: &mut String, e: &str) {
+    out.push('"');
+    for c in e.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            c if u32::from(c) < 0x20 => out.push(' '),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+}
+
+/// Frees a string `vg_dante_network_scan` returned.
+///
+/// # Safety
+///
+/// `s` is null or a string `vg_dante_network_scan` returned, not yet freed.
+#[no_mangle]
+pub unsafe extern "C" fn vg_dante_free_string(s: *mut c_char) {
+    if !s.is_null() {
+        // SAFETY: as the caller promises, it came from CString::into_raw.
+        drop(unsafe { CString::from_raw(s) });
+    }
+}
+
+/// Publishes the PTP clock: `ptp_ns = t + shift + (t - last_sync) *
+/// freq_scale`, `t` being the config's `mono_ns()`.
+#[no_mangle]
+pub extern "C" fn vg_dante_set_clock(last_sync: i64, shift: i64, freq_scale: f64) {
+    guard((), || {
+        let mut clock = lock(&CLOCK);
+        clock.estimate = freq_scale
+            .is_finite()
+            .then_some((last_sync, shift, freq_scale));
+        clock.publish();
+    });
+}
+
+/// The PTP clock leader's EUI-64 identity (8 bytes), or NULL when there is
+/// none.
+///
+/// # Safety
+///
+/// `id` is null or points to 8 bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vg_dante_set_clock_master(id: *const u8) {
+    guard((), || {
+        let leader = (!id.is_null()).then(|| {
+            // SAFETY: as the caller promises.
+            let id = unsafe { std::slice::from_raw_parts(id, 8) };
+            uuid_of(id.try_into().unwrap_or([0; 8]))
+        });
+        *lock(&LEADER) = leader;
+    });
+}
+
+/// A PTPv1 uuid from the EUI-64 Virgil makes of it: bytes 3 and 4 are the
+/// `ff:fe` it puts in the middle (`src/daemon/engine.cpp`,
+/// `report_clock_master`).
+fn uuid_of(id: [u8; 8]) -> [u8; 6] {
+    [id[0], id[1], id[2], id[5], id[6], id[7]]
+}
+
+/// Called from the device thread when a channel is renamed from the
+/// network: is_tx, 0-based index, new name. NULL removes it, after any call
+/// in flight returns.
+#[no_mangle]
+pub extern "C" fn vg_dante_set_rename_callback(cb: Option<RenameFn>) {
+    guard((), || *lock(&RENAME) = cb);
+}
+
+/// Current name of a channel of the running device into `buf` (`len`
+/// bytes, NUL-terminated, cut short to fit). 0 without a device or such a
+/// channel.
+///
+/// # Safety
+///
+/// `buf` is null or has room for `len` bytes.
+#[no_mangle]
+pub unsafe extern "C" fn vg_dante_channel_name(
+    is_tx: c_int,
+    index: u32,
+    buf: *mut c_char,
+    len: u32,
+) -> c_int {
+    guard(0, || {
+        if buf.is_null() || len == 0 {
+            return 0;
+        }
+        let Some(live) = lock(&LIVE).clone() else {
+            return 0;
+        };
+        let names = lock(&live.names);
+        let list = if is_tx != 0 { &names.tx } else { &names.rx };
+        let Some(name) = usize::try_from(index).ok().and_then(|i| list.get(i)) else {
+            return 0;
+        };
+        let bytes = name.as_bytes();
+        let n = bytes.len().min(len as usize - 1);
+        // SAFETY: `buf` has room for `len` > n bytes.
+        unsafe {
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), buf.cast::<u8>(), n);
+            *buf.add(n) = 0;
+        }
+        1
+    })
+}
+
+/// Receive counters since the device started (`max_age_samples` resets
+/// per call); zeros without a device.
+///
+/// # Safety
+///
+/// `out` is null or points to a `VgDanteRxStats`.
+#[no_mangle]
+pub unsafe extern "C" fn vg_dante_rx_stats(out: *mut VgDanteRxStats) {
+    guard((), || {
+        let stats = lock(&LIVE)
+            .as_ref()
+            .map_or_else(VgDanteRxStats::default, |live| {
+                let s = &live.audio.stats;
+                VgDanteRxStats {
+                    packets: Stats::get(&s.rx_packets),
+                    late_packets: Stats::get(&s.late_packets),
+                    gaps: Stats::get(&s.gaps),
+                    missing_samples: Stats::get(&s.missing_samples),
+                    max_age_samples: s.take_max_age(),
+                    recv_errors: Stats::get(&s.recv_errors),
+                }
+            });
+        // SAFETY: as the caller promises.
+        if let Some(out) = unsafe { out.as_mut() } {
+            *out = stats;
+        }
+    });
+}
+
+/// Transmit counters since the device started (`max_lag_samples` and
+/// `max_wakeup_lag_samples` reset per call); zeros without a device.
+///
+/// # Safety
+///
+/// `out` is null or points to a `VgDanteTxStats`.
+#[no_mangle]
+pub unsafe extern "C" fn vg_dante_tx_stats(out: *mut VgDanteTxStats) {
+    guard((), || {
+        let stats = lock(&LIVE)
+            .as_ref()
+            .map_or_else(VgDanteTxStats::default, |live| {
+                let s = &live.audio.stats;
+                VgDanteTxStats {
+                    late_wakeups: Stats::get(&s.late_wakeups),
+                    dropped_samples: Stats::get(&s.dropped_samples),
+                    max_lag_samples: s.take_max_late_lag(),
+                    clock_jumps: Stats::get(&s.clock_jumps),
+                    send_errors: Stats::get(&s.send_errors),
+                    max_wakeup_lag_samples: s.take_max_wakeup_lag(),
+                    lag_over_0_5ms: Stats::get(&s.lag_over[0]),
+                    lag_over_1ms: Stats::get(&s.lag_over[1]),
+                    lag_over_2ms: Stats::get(&s.lag_over[2]),
+                    lag_over_4ms: Stats::get(&s.lag_over[3]),
+                    running_wakeups: Stats::get(&s.running_wakeups),
+                }
+            });
+        // SAFETY: as the caller promises.
+        if let Some(out) = unsafe { out.as_mut() } {
+            *out = stats;
+        }
+    });
+}
+
+/// 1 while running normally, 0 after any of its threads ended early.
+///
+/// # Safety
+///
+/// `handle` is null or a handle `vg_dante_start` returned, not yet stopped.
+#[no_mangle]
+pub unsafe extern "C" fn vg_dante_healthy(handle: *mut c_void) -> c_int {
+    guard(0, || {
+        // SAFETY: as the caller promises.
+        let Some(handle) = (unsafe { handle.cast::<Handle>().as_ref() }) else {
+            return 0;
+        };
+        let running = handle.thread.as_ref().is_some_and(|t| !t.is_finished());
+        c_int::from(running && handle.live.healthy.load(Ordering::Relaxed))
+    })
+}
+
+/// Stops the device and releases the rings: when it returns, its ports are
+/// free and the rings are no longer touched.
+///
+/// # Safety
+///
+/// `handle` is null or a handle `vg_dante_start` returned, not yet stopped.
+#[no_mangle]
+pub unsafe extern "C" fn vg_dante_stop(handle: *mut c_void) {
+    if handle.is_null() {
+        return;
+    }
+    // SAFETY: as the caller promises, it came from Box::into_raw.
+    let mut handle = unsafe { Box::from_raw(handle.cast::<Handle>()) };
+    guard((), || {
+        handle.live.stop.store(true, Ordering::Relaxed);
+        if let Some(thread) = handle.thread.take() {
+            let _ = thread.join();
+        }
+        let mut live = lock(&LIVE);
+        if live.as_ref().is_some_and(|l| Arc::ptr_eq(l, &handle.live)) {
+            *live = None;
+            lock(&CLOCK).media = None;
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests;

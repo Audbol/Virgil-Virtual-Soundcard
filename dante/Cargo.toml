@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/dante-proto", "crates/dante-net"]
+members = ["crates/dante-proto", "crates/dante-net", "crates/virgil-dante-capi"]
 
 [workspace.package]
 version = "0.0.0"

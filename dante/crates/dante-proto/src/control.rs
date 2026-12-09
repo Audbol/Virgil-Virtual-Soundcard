@@ -224,6 +224,14 @@ impl Control {
             .collect()
     }
 
+    /// Sets the latency asked of receivers of our flows, ns (4 ms at first;
+    /// Dante Controller changes it with [`Event::Latency`]); no event.
+    pub fn set_latency_ns(&mut self, ns: u32) {
+        if ns != 0 {
+            self.latency_ns = ns;
+        }
+    }
+
     /// Renames transmit channel `n` (1-based) locally; no event.
     pub fn set_tx_name(&mut self, n: u16, name: &str) -> Result<(), Error> {
         let slot = self.tx_slot(n).ok_or(Error::BadValue)?;

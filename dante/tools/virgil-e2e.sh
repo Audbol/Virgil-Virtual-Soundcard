@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# virgil-e2e.sh: two Virgil daemons built against virgil-dante
+# (tools/build-virgil) on the netns bench, A (10.77.0.1) and B (10.77.0.2,
+# Virgil's PTP leader). B's receive channels 1-2 are routed to A's transmit
+# channels 1-2 with our `route` example; Virgil's tone tool plays into A and
+# listens on B. Then tools/arc-client.py checks A as a controller would,
+# renaming two channels and back, and Virgil's control panel scans the network.
+#
+#   sudo tools/virgil-e2e.sh BUILD_DIR [SECS]
+#
+# BUILD_DIR holds virgild, virgil_tone and capi_smoke; `route` comes from
+# target/release/examples (cargo build --release -p dante-net --examples).
+# Needs tools/netns-pair.sh up. Logs go to results/virgil-e2e-<time>/.
+set -u
+build=$(cd "$1" && pwd)
+secs=${2:-10}
+ROOT=$(cd "$(dirname "$0")/.." && pwd)
+route=$ROOT/target/release/examples/route
+out=$ROOT/results/virgil-e2e-$(date +%Y%m%d-%H%M%S)
+mkdir -p "$out/home-a" "$out/home-b"
+pids=()
+cleanup() { kill "${pids[@]}" 2>/dev/null; wait 2>/dev/null; }
+trap cleanup EXIT
+
+conf() {  # name shm leader
+  cat >"$out/$1.conf" <<CONF
+[device]
+name = $1
+shm_name = $2
+sample_rate = 48000
+tx_channels = 8
+rx_channels = 8
+latency_us = 4000
+tx_latency_us = 4000
+control_port = 8480
+lock_memory = false
+[ptp]
+master_capable = $3
+CONF
+}
+conf VirgilA vd-e2e-a false
+conf VirgilB vd-e2e-b true
+HOME=$out/home-a ip netns exec vd-a "$build/virgild" -c "$out/VirgilA.conf" -i eth0 >"$out/a.log" 2>&1 &
+pids+=($!)
+HOME=$out/home-b ip netns exec vd-b "$build/virgild" -c "$out/VirgilB.conf" -i eth0 >"$out/b.log" 2>&1 &
+pids+=($!)
+
+echo "waiting for A to follow B's clock..."
+for _ in $(seq 60); do
+  grep -q "following master" "$out/a.log" 2>/dev/null && break
+  sleep 0.5
+done
+sleep 3
+grep -E "virgil-dante|ptp|follow|master|error|Error" "$out/a.log" "$out/b.log" | head -20
+
+echo "--- route B rx 1-2 <- A tx 1-2"
+ip netns exec vd-a "$route" 10.77.0.1 10.77.0.2 2 1 | tee "$out/route.log"
+
+echo "--- tone A -> B"
+VIRGIL_SHM_NAME=vd-e2e-a ip netns exec vd-a "$build/virgil_tone" play $((secs + 2)) >"$out/tone-play.log" 2>&1 &
+pids+=($!)
+sleep 1
+VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/virgil_tone" listen "$secs" | tee "$out/tone-listen.log"
+status=${PIPESTATUS[0]}
+
+echo "--- B's receive channels as A sees them"
+ip netns exec vd-a "$route" 10.77.0.1 10.77.0.2 0 | head -4
+
+echo "--- network scan from A (vg_dante_network_scan via Virgil's control panel)"
+ip netns exec vd-a curl -s http://127.0.0.1:8480/api/network >/dev/null
+sleep 4
+ip netns exec vd-a curl -s http://127.0.0.1:8480/api/network | tee "$out/network.json" | head -c 1500
+echo
+
+echo "--- a controller's checks against A, renaming tx 1 and rx 1 and back"
+ip netns exec vd-b python3 "$ROOT/tools/arc-client.py" 10.77.0.2 10.77.0.1 --write --source-from 10.77.0.2   >"$out/arc-client.log" 2>&1
+echo "arc-client exit $?: $(grep -c PASS "$out/arc-client.log") PASS, $(grep -c FAIL "$out/arc-client.log") FAIL"
+grep FAIL "$out/arc-client.log" | head -5
+sleep 1
+grep "renamed" "$out/a.log"
+
+echo "--- diagnostics"
+for ns in vd-a vd-b; do
+  ip netns exec $ns curl -s http://127.0.0.1:8480/api/diagnostics >"$out/diagnostics-$ns.json"
+  python3 - "$out/diagnostics-$ns.json" <<'PY'
+import json, sys
+d = json.load(open(sys.argv[1]))
+for e in reversed(d.get("events", [])):
+    print("  [%s] %s" % (e["kind"], e["text"]))
+print("  dropouts in the last hour:", d.get("dropouts_last_hour"))
+PY
+done
+echo "results: $out"
+exit "$status"

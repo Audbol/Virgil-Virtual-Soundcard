@@ -16,6 +16,7 @@
 //! they keep going whatever happens here.
 
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
+use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
@@ -29,22 +30,69 @@ use crate::sys::{self, Inbox, Outbox, DATAGRAM};
 const NS: i64 = 1_000_000_000;
 
 /// Interleaved 32-bit samples indexed by media frame, shared between the
-/// audio thread and the caller without locks.
+/// audio thread and the caller without locks: in memory of its own
+/// ([`Ring::new`]) or lent by the caller ([`Ring::from_raw`], as Virgil
+/// lends its rings through the C interface).
 pub struct Ring {
     channels: usize,
     mask: u64,
-    samples: Box<[AtomicI32]>,
+    /// `len` samples from here, in `_owned` or in the caller's memory.
+    samples: NonNull<AtomicI32>,
+    len: usize,
+    _owned: Option<Box<[AtomicI32]>>,
 }
+
+impl core::fmt::Debug for Ring {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.debug_struct("Ring")
+            .field("channels", &self.channels)
+            .field("frames", &self.frames())
+            .field("lent", &self._owned.is_none())
+            .finish()
+    }
+}
+
+// SAFETY: the samples are only touched as atomics, and the memory stays
+// valid as long as the ring (`Ring::new` owns it; `Ring::from_raw`'s caller
+// promises it).
+unsafe impl Send for Ring {}
+// SAFETY: as for Send.
+unsafe impl Sync for Ring {}
 
 impl Ring {
     /// A silent ring of `frames` (rounded up to a power of two) frames.
     pub fn new(channels: usize, frames: usize) -> Self {
         let frames = frames.max(1).next_power_of_two();
+        let mut owned: Box<[AtomicI32]> =
+            (0..channels * frames).map(|_| AtomicI32::new(0)).collect();
         Ring {
             channels,
             mask: frames as u64 - 1,
-            samples: (0..channels * frames).map(|_| AtomicI32::new(0)).collect(),
+            samples: NonNull::new(owned.as_mut_ptr()).unwrap_or(NonNull::dangling()),
+            len: owned.len(),
+            _owned: Some(owned),
         }
+    }
+
+    /// A ring over the caller's `frames` × `channels` interleaved samples,
+    /// or `None` when `frames` is not a power of two or `samples` is null.
+    ///
+    /// # Safety
+    ///
+    /// `samples` must point to `frames * channels` `i32`s, aligned for
+    /// `i32`, that stay valid until the ring is dropped. Others may read
+    /// and write them meanwhile, one whole aligned `i32` at a time.
+    pub unsafe fn from_raw(samples: *mut i32, channels: usize, frames: usize) -> Option<Self> {
+        if !frames.is_power_of_two() {
+            return None;
+        }
+        Some(Ring {
+            channels,
+            mask: frames as u64 - 1,
+            samples: NonNull::new(samples.cast::<AtomicI32>())?,
+            len: channels.checked_mul(frames)?,
+            _owned: None,
+        })
     }
 
     /// Channels per frame.
@@ -58,7 +106,10 @@ impl Ring {
     }
 
     fn at(&self, frame: u64, channel: usize) -> &AtomicI32 {
-        &self.samples[(frame & self.mask) as usize * self.channels + channel]
+        let i = (frame & self.mask) as usize * self.channels + channel;
+        assert!(i < self.len, "sample {i} of a ring of {}", self.len);
+        // SAFETY: `i` is in the ring, whose samples are valid atomics.
+        unsafe { &*self.samples.as_ptr().add(i) }
     }
 
     /// The sample of `channel` (0-based) at media frame `frame`.
@@ -143,6 +194,15 @@ pub struct Config {
     pub rx: Arc<Ring>,
     /// `SCHED_FIFO` priority to ask for, if any.
     pub realtime: Option<i32>,
+    /// The transmit ring's frame `f` goes out stamped `f` + this many
+    /// frames; 0 when the ring is indexed by the stamps. Virgil's rings are
+    /// stamped its transmit latency ahead (`docs/protocol-facts.md`
+    /// section 5, "Virgil's rings").
+    pub tx_ring_offset: u64,
+    /// A received frame stamped `w` goes into the receive ring at `w` +
+    /// this many frames; 0 when the ring is indexed by the stamps (Virgil:
+    /// its receive latency).
+    pub rx_ring_offset: u64,
 }
 
 /// Counters, as `VgDanteRxStats` and `VgDanteTxStats` have them, updated
@@ -177,6 +237,9 @@ pub struct Stats {
     pub send_errors: AtomicU64,
     /// Worst wake-up lag, frames (since [`Stats::take_max_wakeup_lag`]).
     pub max_wakeup_lag_samples: AtomicU64,
+    /// Worst lag of a wake-up too late to send in time, frames (since
+    /// [`Stats::take_max_late_lag`]).
+    pub max_late_lag_samples: AtomicU64,
     /// Wake-ups later than 0.5, 1, 2 and 4 ms.
     pub lag_over: [AtomicU64; 4],
     /// Wake-ups with a transmit flow running.
@@ -194,6 +257,11 @@ impl Stats {
     /// The worst wake-up lag since the last call, frames.
     pub fn take_max_wakeup_lag(&self) -> u64 {
         self.max_wakeup_lag_samples.swap(0, Ordering::Relaxed)
+    }
+
+    /// The worst lag of a late wake-up since the last call, frames.
+    pub fn take_max_late_lag(&self) -> u64 {
+        self.max_late_lag_samples.swap(0, Ordering::Relaxed)
     }
 
     /// A counter's value.
@@ -279,6 +347,17 @@ impl Audio {
     /// Counters and sources.
     pub fn shared(&self) -> &Shared {
         &self.shared
+    }
+
+    /// Whether the audio thread runs (false once stopped, or after it ended
+    /// early).
+    pub fn running(&self) -> bool {
+        self.thread.as_ref().is_some_and(|t| !t.is_finished())
+    }
+
+    /// The counters and sources, to read from other threads.
+    pub fn shared_handle(&self) -> Arc<Shared> {
+        self.shared.clone()
     }
 
     /// Frames go out at their media time + `ns` from the next tick on.
@@ -371,6 +450,7 @@ struct Local {
     clock_jumps: u64,
     send_errors: u64,
     max_lag: u64,
+    max_late_lag: u64,
     lag_over: [u64; 4],
     running: u64,
     wakeups: u64,
@@ -540,7 +620,8 @@ impl State {
         let ring = self.config.rx.clone();
         // Silence the frames half a ring ahead, so a frame no packet
         // filled plays as silence rather than old audio.
-        let ahead = now_frame + ring.frames() / 2;
+        let offset = self.config.rx_ring_offset;
+        let ahead = now_frame + offset + ring.frames() / 2;
         if self.cleared == 0 || ahead < self.cleared || ahead - self.cleared > ring.frames() {
             self.cleared = ahead;
         }
@@ -612,7 +693,11 @@ impl State {
                     for (k, frame) in scratch.chunks_exact(slots).enumerate() {
                         for (s, &channel) in flow.channels.iter().enumerate() {
                             if channel != 0 && usize::from(channel) <= ring.channels() {
-                                ring.set(first + k as u64, usize::from(channel) - 1, frame[s]);
+                                ring.set(
+                                    first + offset + k as u64,
+                                    usize::from(channel) - 1,
+                                    frame[s],
+                                );
                             }
                         }
                     }
@@ -648,6 +733,7 @@ impl State {
                 Some(next) if due > next + max_lag => {
                     // Woke too late for these frames to be of use.
                     self.local.late_wakeups += 1;
+                    self.local.max_late_lag = self.local.max_late_lag.max(due - next);
                     let skip = (due - next) / fpp * fpp;
                     self.local.dropped += skip;
                     next + skip
@@ -683,7 +769,10 @@ impl State {
                 for (k, frame) in scratch.chunks_exact_mut(slots).enumerate() {
                     for (s, &channel) in flow.slots.iter().enumerate() {
                         frame[s] = if channel != 0 && usize::from(channel) <= ring.channels() {
-                            ring.get(next + k as u64, usize::from(channel) - 1)
+                            ring.get(
+                                (next + k as u64).wrapping_sub(self.config.tx_ring_offset),
+                                usize::from(channel) - 1,
+                            )
                         } else {
                             0
                         };
@@ -738,8 +827,11 @@ impl State {
         s.max_age_samples.fetch_max(l.max_age, Ordering::Relaxed);
         s.max_wakeup_lag_samples
             .fetch_max(l.max_lag, Ordering::Relaxed);
+        s.max_late_lag_samples
+            .fetch_max(l.max_late_lag, Ordering::Relaxed);
         l.max_age = 0;
         l.max_lag = 0;
+        l.max_late_lag = 0;
     }
 }
 

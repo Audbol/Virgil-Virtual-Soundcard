@@ -78,6 +78,21 @@ pub struct AudioSettings {
     pub clock: Arc<MediaClock>,
     /// `SCHED_FIFO` priority for the audio thread, if allowed.
     pub realtime: Option<i32>,
+    /// The transmit ring's frame `f` goes out stamped `f` + this many
+    /// frames; 0 when the ring is indexed by the stamps. Virgil's rings are
+    /// stamped its transmit latency ahead (`docs/protocol-facts.md`
+    /// section 5, "Virgil's rings").
+    pub tx_ring_offset: u64,
+    /// A received frame stamped `w` goes into the receive ring at `w` +
+    /// this many frames; 0 when the ring is indexed by the stamps (Virgil:
+    /// its receive latency).
+    pub rx_ring_offset: u64,
+    /// The transmit ring to use instead of one of the device's own: the
+    /// caller's memory ([`Ring::from_raw`]). It must have `tx` channels.
+    pub tx_ring: Option<Arc<Ring>>,
+    /// The receive ring to use instead of one of the device's own, with
+    /// `rx` channels.
+    pub rx_ring: Option<Arc<Ring>>,
 }
 
 impl Default for AudioSettings {
@@ -92,6 +107,10 @@ impl Default for AudioSettings {
             max_tx_flows: 32,
             clock: Arc::new(MediaClock::new()),
             realtime: Some(60),
+            tx_ring: None,
+            rx_ring: None,
+            tx_ring_offset: 0,
+            rx_ring_offset: 0,
         }
     }
 }
@@ -138,6 +157,18 @@ pub struct Config {
     /// AVIO) has been heard for [`PTP_LISTEN`]: our media clock's time goes
     /// out four times a second and Delay_Req are answered. With `ptp` only.
     pub ptp_lead: bool,
+    /// Latency asked of the receivers of our flows, ns (Dante Controller
+    /// may change it).
+    pub tx_latency_ns: u32,
+    /// Our receive latency, ns.
+    pub rx_latency_ns: u32,
+    /// What the make-and-model answer says: names and our version.
+    pub identity: conmon::Identity,
+    /// Transmit channel names to start with, from channel 1; an empty or
+    /// missing one keeps the default (`01`, `02`, ...).
+    pub tx_names: Vec<String>,
+    /// Receive channel names to start with, likewise.
+    pub rx_names: Vec<String>,
 }
 
 /// Ethernet (14), IPv4 (20) and UDP (8) headers around a datagram's payload.
@@ -171,6 +202,11 @@ impl Config {
             trace: false,
             ptp: true,
             ptp_lead: false,
+            tx_latency_ns: 4_000_000,
+            rx_latency_ns: 4_000_000,
+            identity: conmon::Identity::virgil_dante("virgil-dante"),
+            tx_names: Vec::new(),
+            rx_names: Vec::new(),
         }
     }
 }
@@ -301,6 +337,9 @@ pub struct Device {
     traces: VecDeque<Trace>,
     ptp: Option<Ptp>,
     ptp_error: Option<String>,
+    /// The PTP leader the caller follows when it runs PTP itself
+    /// ([`Device::set_clock_leader`]).
+    external_leader: Option<[u8; 6]>,
     /// When the traffic was last counted ([`Device::now`] ms) and the
     /// Ethernet bytes of the media packets sent and received so far then.
     traffic: Option<(u64, u64, u64)>,
@@ -498,8 +537,26 @@ impl Device {
     /// Binds every socket, publishes the device and starts the heartbeat.
     pub fn start(config: Config) -> io::Result<Self> {
         let invalid = |what: String| io::Error::new(io::ErrorKind::InvalidInput, what);
-        let control = Control::new(&config.name, config.id, config.tx, config.rx)
+        let mut control = Control::new(&config.name, config.id, config.tx, config.rx)
             .map_err(|_| invalid(format!("bad device name {:?}", config.name)))?;
+        for (n, name) in (1..).zip(&config.tx_names) {
+            if !name.is_empty() && control.set_tx_name(n, name).is_err() {
+                return Err(invalid(format!(
+                    "bad name {name:?} for transmit channel {n}"
+                )));
+            }
+        }
+        for (n, name) in (1..).zip(&config.rx_names) {
+            if !name.is_empty() && control.set_rx_name(n, name).is_err() {
+                return Err(invalid(format!(
+                    "bad name {name:?} for receive channel {n}"
+                )));
+            }
+        }
+        control.set_latency_ns(config.tx_latency_ns);
+        if config.rx_latency_ns != 0 {
+            control.rx_latency_ns = config.rx_latency_ns;
+        }
         let mut config = config;
         let mdns = MdnsSocket::bind(config.interface).map_err(|e| {
             io::Error::new(
@@ -626,8 +683,19 @@ impl Device {
         threads.push(keepalives_in(tx_clones, to, stop.clone())?);
 
         let settings = &config.audio;
-        let tx_ring = Arc::new(Ring::new(usize::from(config.tx), settings.ring_frames));
-        let rx_ring = Arc::new(Ring::new(usize::from(config.rx), settings.ring_frames));
+        let ring = |lent: &Option<Arc<Ring>>, channels: u16| match lent {
+            Some(ring) if ring.channels() == usize::from(channels) => Ok(ring.clone()),
+            Some(ring) => Err(invalid(format!(
+                "a ring of {} channels for {channels}",
+                ring.channels()
+            ))),
+            None => Ok(Arc::new(Ring::new(
+                usize::from(channels),
+                settings.ring_frames,
+            ))),
+        };
+        let tx_ring = ring(&settings.tx_ring, config.tx)?;
+        let rx_ring = ring(&settings.rx_ring, config.rx)?;
         let audio = Audio::start(
             audio::Config {
                 sample_rate: settings.sample_rate,
@@ -638,6 +706,8 @@ impl Device {
                 tx: tx_ring.clone(),
                 rx: rx_ring.clone(),
                 realtime: settings.realtime,
+                tx_ring_offset: settings.tx_ring_offset,
+                rx_ring_offset: settings.rx_ring_offset,
             },
             tx_sockets,
             rx_sockets,
@@ -663,7 +733,7 @@ impl Device {
         let seed = u64::from(u32::from(config.interface)) ^ u64::from(std::process::id());
         let responder = Responder::new(control.name(), config.interface.octets(), seed)
             .map_err(|e| invalid(format!("mDNS name: {e}")))?;
-        let mut monitor = Monitor::new(config.id, 0);
+        let mut monitor = Monitor::with_identity(config.id, 0, config.identity.clone());
         monitor.set_link(config.link);
         let mut device = Device {
             monitor,
@@ -694,6 +764,7 @@ impl Device {
             traces: VecDeque::new(),
             ptp,
             ptp_error,
+            external_leader: None,
             traffic: None,
             epoch: Instant::now(),
             seed,
@@ -717,6 +788,63 @@ impl Device {
     /// The audio thread's counters.
     pub fn audio_stats(&self) -> &audio::Stats {
         &self.audio.shared().stats
+    }
+
+    /// Whether every thread of the device still runs: false after one ended
+    /// early, on an error or a panic.
+    pub fn healthy(&self) -> bool {
+        self.audio.running() && self.threads.iter().all(|t| !t.is_finished())
+    }
+
+    /// The audio thread's counters and sources, to read from other threads.
+    pub fn audio_shared(&self) -> Arc<audio::Shared> {
+        self.audio.shared_handle()
+    }
+
+    /// Names transmit (`tx`) or receive channel `n` (1-based) here, as a
+    /// configuration does; a controller is not told. False for a bad
+    /// channel or name.
+    pub fn set_channel_name(&mut self, tx: bool, n: u16, name: &str) -> bool {
+        if tx {
+            if self.control.set_tx_name(n, name).is_err() {
+                return false;
+            }
+            let now = self.now();
+            self.republish_channel(n, false, now);
+            true
+        } else {
+            self.control.set_rx_name(n, name).is_ok()
+        }
+    }
+
+    /// The PTP leader's uuid when the caller runs PTP itself ([`Config::ptp`]
+    /// off), as Virgil does through `vg_dante_set_clock_master`; `None`
+    /// while there is none. The monitor then reports the clock as locked to
+    /// it (or as leading, when it is our own uuid), at the rate the caller
+    /// publishes to [`AudioSettings::clock`].
+    pub fn set_clock_leader(&mut self, leader: Option<[u8; 6]>) {
+        self.external_leader = leader;
+    }
+
+    fn external_clock_status(&self) -> Option<ClockStatus> {
+        let leader = self.external_leader?;
+        let uuid = ptp_uuid(&self.config);
+        let rate = self.config.audio.clock.get().map_or(0.0, |c| c.rate);
+        Some(ClockStatus {
+            state: if leader == uuid {
+                ClockState::Leading
+            } else {
+                ClockState::Locked
+            },
+            uuid,
+            master: leader,
+            grandmaster: leader,
+            frequency_ppb: if leader == uuid {
+                0
+            } else {
+                (rate * 1e9).round() as i32
+            },
+        })
     }
 
     /// Once a second, gives the monitor the bytes per second sent and
@@ -922,7 +1050,9 @@ impl Device {
     /// What the monitor reports about the clock: the follower's state, its
     /// leader and how much faster the leader runs; or that we lead.
     fn clock_status(&self) -> Option<ClockStatus> {
-        let p = self.ptp.as_ref()?;
+        let Some(p) = self.ptp.as_ref() else {
+            return self.external_clock_status();
+        };
         if p.leading() {
             let uuid = ptp_uuid(&self.config);
             return Some(ClockStatus {

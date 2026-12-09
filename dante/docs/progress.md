@@ -3,6 +3,86 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M6: C interface and the Virgil swap (bench done, 2026-12-09)
+
+### What works
+
+- `crates/virgil-dante-capi` (library name `virgil_dante`; staticlib, cdylib
+  and rlib) implements all 16 functions of `include/virgil_dante.h`: start
+  and stop, version, last error, the clock (`vg_dante_set_clock`,
+  `vg_dante_set_clock_master`), renames (callback and `channel_name`),
+  receive and transmit counters, health, `alt_port` and the network scan.
+- Virgil runs its own PTP servo; the device does not (`Config::ptp` off). The
+  estimate Virgil publishes is on its own monotonic clock, so the crate
+  measures the difference to ours when the device starts (the closest of 7
+  readings) and moves every estimate by it. The leader Virgil names is
+  reported in the clock answer: locked to it, or leading when it is our own
+  uuid.
+- Virgil's rings are used in place (`Ring::from_raw`), with the offsets its
+  engine expects: transmit frame f is stamped f + the transmit latency and
+  sent at f + the send delay; a received stamp w goes to frame w + the
+  receive latency (`docs/protocol-facts.md` section 5, "Virgil's rings").
+- Channel names: Virgil's, else `TX n` / `RX n` as released Virgil names
+  them; a reset to the Dante default comes back as `RX n` too, since Virgil
+  saves only names that differ from its defaults.
+- `alt_port` P: ARC on P, the monitoring port on P+1, flow control on P+2,
+  the info (control) port on P+3.
+- The scan browses arc and cmc for 2.5 s, then reads each device's counts
+  and receive channels over ARC, and describes each subscription as
+  netaudio does (`receive::subscription::describe`), which is what Virgil's
+  control panel colours.
+- `tools/build-virgil/CMakeLists.txt` builds Virgil's daemon, its unit and
+  loopback tests, its tone tool and our C smoke test (`capi_smoke.c`) from a
+  sparse checkout of Virgil (64beaeb5, 0.8.8) against the crate. It stands
+  in for Virgil's own build, whose `cmake/` brings its bridge in.
+- `tools/virgil-e2e.sh`: two such daemons on the netns bench, a tone from A
+  to B, a controller's checks with renames, the scan, Virgil's diagnostics.
+
+### Acceptance
+
+| Check | Result |
+|---|---|
+| Virgil's `virgil_unit_tests`, `virgil_loopback_test`, our `capi_smoke` | **pass on Windows (MSVC, VS 18 cmake) and Linux (WSL, g++)** |
+| Two Virgil 0.8.8 daemons on virgil-dante, bench, tone A → B 10 s | **10 of 10 s carried the tone** (1 kHz, RMS 0.354 as sent), no dropouts either side; a second run 9 of 10 (one 6 ms gap: A's sending thread woke 6.5 ms late once, a WSL stall Virgil's own diagnostics named) |
+| Click offset A → B | **384 frames = 8 ms**, the transmit latency plus the receive latency, as Virgil's model has it |
+| Virgil's PTP through the interface | A followed B within 4 s; B led ("Virgil is now the clock leader") |
+| Routing with our `route`, status B rx 1-2 | 0x0009 (subscribed, unicast) |
+| `tools/arc-client.py --write` against Virgil A | **20 PASS, 0 FAIL**; Virgil logged each rename ("transmit channel 1 renamed to "arc-client-tx" from the network") and the way back |
+| Virgil's control panel network scan (bench) | both daemons, their channels, B's two subscriptions "ok" |
+| `capi_smoke 192.168.1.65 6 24440` on the owner's home network | device up on 24440-24443; the scan found the household PC (Audinate DvsWin, 8 × 8), Virgil-household-PC (released Virgil) and itself |
+
+The first two-daemon run indexed Virgil's rings by the stamps: B got the
+packets but Virgil found them all late or missing (every frame read about the
+receive latency too early); our `sine` as the receiver showed A's packets
+5.2 ms old against a 4 ms latency. Virgil's own comments give the two offsets
+above; with them every check passed.
+
+### Before and after (audio path)
+
+The rings now index through a pointer, owned or lent (`Ring::from_raw`), with
+the same bounds check as before. `tools/audio-bench.sh pair 8 45`, HEAD
+against the working tree, WSL:
+
+| | Before | After |
+|---|---|---|
+| CPU per device | 4.4 % | 4.3 % |
+| Wrong samples | 0 | 0 |
+| Late / gaps (vd-a, vd-b) | 27 / 8, 1 / 8 | 3 / 4, 2 / 2 |
+
+The late packets in both runs come with the VM's wake-ups over 1 ms late (10
+of them in vd-a before, 9 in vd-b after), not with the ring.
+
+### Not done yet
+
+- A test build for the owner's shop (AVIOs, the Tesira FORTÉ DAN; a RedNet
+  elsewhere) and a Windows run of the daemon on a real network.
+- Dante Controller changing the latency does not move the ring offsets
+  (they keep the latencies Virgil started with).
+- The clock answer says Locked as soon as Virgil names a leader; Virgil does
+  not say how settled its servo is.
+- The version Virgil sets goes into the make-and-model answer; which field
+  Dante Controller shows as the software version is not checked.
+
 ## M5: PTP (follower and leader built, 2026-12-09)
 
 ### What works
