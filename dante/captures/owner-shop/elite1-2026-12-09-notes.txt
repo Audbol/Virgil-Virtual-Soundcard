@@ -194,3 +194,28 @@
 # time (no late packets in run 5, when ours came up to 3.6 ms after it),
 # and its latency figure rose when ours came earlier. What the figure is,
 # and what Dante Controller turns red on, kit 7 is to show.
+
+# ---------------------------------------------------------------------------
+# Run 7, 2026-12-09 14:42 local, kit 7 (commit 6571837, run.cmd fixed): sine
+# --sweep 60 stepped the send delay -3, -1, 0, +1, +2, +3 ms, a minute each,
+# from the start (sine.log's first line: start 1796845390.059 s since 1970,
+# which lines its seconds up with pktmon's times).
+# Kept: elite1-2026-12-09-run7-dao2-heartbeats.pcapng.
+#
+# Routes: AVIO-DAO2 took one flow of two channels from vd-test (01 -> CH1,
+# 02 -> CH2; asked at 0.94 s, an 88-byte request), stopped at 845.6 s when
+# the owner unrouted it. The reference routes (a Virgil Pi, then AVIOAI2,
+# into CH2) were not made, so heartbeat entry 1 stayed 0. A Tesira FORTE
+# DAN (TesiraForte03952694-DAN, a follower) joined the network.
+# Dante Controller: AVIOAO2 Latency Status red while fed by vd-test (taken
+# in a -3 ms minute), grey after the unroute; vd-test's Sync still red.
+#
+# Per step, AVIO-DAO2's 0x8003 entry 0 (median per minute) and new late
+# packets (0x8004 growth):
+#   -3 ms  279 / 283 / 279 samples   late 2 / 1299 / 191
+#   -1 ms  199 / 199 / 195           late 11 / 0 / 7
+#    0     156 / 126 / 156 (min 96)  late 53 / 6 / 0
+#   +1 ms  192 / 176                 late 168 / 40
+#   +2 ms  216 / 216                 late 1114 / 716
+#   +3 ms  278 / 272                 late 73,664 / 74,828 (of ~90,000)
+# Counters (end, 900 s): sent 1,252,970, received 2,259,041, late 11,678.

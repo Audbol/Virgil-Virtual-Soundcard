@@ -1232,9 +1232,35 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   Dante Controller showed its Latency Status red in runs 5 and 6 (its own
   latency 1 ms) [hw] notes. The figure grows as our packets come earlier,
   and almost no packet was late though many came more than 1 ms after their
-  media time (run 5). **NEEDS CAPTURE**: what 0x8003 measures, and what
-  turns the Latency Status green (kit 7 steps our timing and routes a
-  released Virgil and an AVIO to the same receiver).
+  media time (run 5).
+* Run 7 stepped our send timing a minute at a time (frames sent at media
+  time + d; with 32 frames a packet and a 1 ms tick its first frame leaves
+  d + 0.67 to d + 1.67 ms after its media time, plus wake-up lag; measured
+  for d = -3 ms in run 6 and on the bench). AVIO-DAO2's 0x8003 entry 0
+  and the growth of its 0x8004 entry 0, per minute, two or three minutes
+  per step [cap]
+  `captures/owner-shop/elite1-2026-12-09-run7-dao2-heartbeats.pcapng`,
+  steps from our log [hw] notes (run 7):
+
+  | d | 0x8003, samples (median per minute) | New late packets per minute (of 90,000) |
+  |---|---|---|
+  | -3 ms | 279, 283, 279 (5.8 ms) | 2, 1299, 191 |
+  | -1 ms | 199, 199, 195 (4.1 ms) | 11, 0, 7 |
+  | 0 | 156, 126, 156 (2.6-3.3 ms; single heartbeats down to 96) | 53, 6, 0 |
+  | +1 ms | 192, 176 (3.7-4.0 ms) | 168, 40 |
+  | +2 ms | 216, 216 (4.5 ms) | 1114, 716 |
+  | +3 ms | 278, 272 (5.7-5.8 ms) | 73,664, 74,828 |
+
+  So the AVIO took packets up to about 3.7-4 ms after their media time and
+  dropped later ones: it played our flow about 4 ms late, the
+  `latency_ns` our transmit channels advertise (section 2), not its own
+  1 ms. Its 0x8003 figure is lowest with d near 0 and grows about 1 ms
+  per ms either way: with the latest arrival when packets come late, and
+  as the packets come earlier than that. Dante Controller showed the
+  Latency Status red with d = -3 ms and grey once the flow was gone [hw]
+  notes. **NEEDS CAPTURE**: Dante Controller's own view of it (AVIO-DAO2's
+  Device View, Latency tab) and what it shows for a released Virgil
+  feeding the same AVIO.
 
 ### Messages to 224.0.0.231:8702
 
