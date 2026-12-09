@@ -53,6 +53,8 @@ pub struct Config {
     /// Where heartbeats and notices come from, and the control address the
     /// cmc port gives out (8700).
     pub control_port: u16,
+    /// Keeps every request received, for [`Device::pop_trace`].
+    pub trace: bool,
 }
 
 impl Config {
@@ -70,6 +72,7 @@ impl Config {
             arc_port: arc::PORT,
             cmc_port: conmon::CMC_PORT,
             control_port: conmon::CONTROL_PORT,
+            trace: false,
         }
     }
 }
@@ -103,6 +106,19 @@ pub struct Stats {
     pub send_errors: u64,
 }
 
+/// A request the device received, kept when [`Config::trace`] is set.
+#[derive(Clone, Debug)]
+pub struct Trace {
+    /// `"arc"`, `"cmc"` or `"mdns"` (queries only).
+    pub socket: &'static str,
+    /// Who sent it.
+    pub from: SocketAddr,
+    /// The datagram.
+    pub request: Vec<u8>,
+    /// The answer sent to the sender, if one was (never for mDNS).
+    pub answer: Option<Vec<u8>>,
+}
+
 enum Incoming {
     Mdns(Vec<u8>, Endpoint),
     Arc(Vec<u8>, SocketAddr),
@@ -129,9 +145,13 @@ pub struct Device {
     stop: Arc<AtomicBool>,
     threads: Vec<JoinHandle<()>>,
     events: VecDeque<Event>,
+    traces: VecDeque<Trace>,
     epoch: Instant,
     seed: u64,
 }
+
+/// Requests kept for [`Device::pop_trace`] before new ones are dropped.
+const MAX_TRACES: usize = 4096;
 
 /// How many ports after the cmc port to try when it is taken.
 const CMC_FALLBACKS: u16 = 9;
@@ -161,7 +181,7 @@ fn udp(what: &str, address: Ipv4Addr, port: u16, share: bool) -> io::Result<UdpS
     };
     bind().map_err(|e| {
         let hint = if port_taken(&e) {
-            " Another program holds it: quit Virgil, Dante Virtual Soundcard or              another Dante device on this computer."
+            " Another program holds it: quit Virgil, Dante Virtual Soundcard or another Dante device on this computer."
         } else {
             ""
         };
@@ -304,6 +324,7 @@ impl Device {
             stop,
             threads,
             events: VecDeque::new(),
+            traces: VecDeque::new(),
             epoch: Instant::now(),
             seed,
         };
@@ -324,6 +345,28 @@ impl Device {
     /// The next change a controller made, for logging.
     pub fn pop_event(&mut self) -> Option<Event> {
         self.events.pop_front()
+    }
+
+    /// The next request received, when [`Config::trace`] is set.
+    pub fn pop_trace(&mut self) -> Option<Trace> {
+        self.traces.pop_front()
+    }
+
+    fn trace(
+        &mut self,
+        socket: &'static str,
+        from: SocketAddr,
+        request: &[u8],
+        answer: Option<&[u8]>,
+    ) {
+        if self.config.trace && self.traces.len() < MAX_TRACES {
+            self.traces.push_back(Trace {
+                socket,
+                from,
+                request: request.to_vec(),
+                answer: answer.map(<[u8]>::to_vec),
+            });
+        }
     }
 
     /// Publishes everything with a fresh responder (at start and after the
@@ -461,14 +504,24 @@ impl Device {
     fn handle(&mut self, incoming: Incoming, now: u64) -> io::Result<()> {
         let mut out = [0u8; arc::MAX_PACKET];
         match incoming {
-            Incoming::Mdns(packet, from) => self.responder.handle(now, &packet, from),
+            Incoming::Mdns(packet, from) => {
+                self.responder.handle(now, &packet, from);
+                let query =
+                    dante_proto::dns::Message::parse(&packet).is_ok_and(|m| !m.is_response());
+                if query {
+                    let address = SocketAddr::from((from.address, from.port));
+                    self.trace("mdns", address, &packet, None);
+                }
+            }
             Incoming::Arc(packet, from) => {
                 self.stats.arc_in += 1;
-                if let Some(n) = self.control.answer(&packet, &mut out) {
+                let answer = self.control.answer(&packet, &mut out);
+                if let Some(n) = answer {
                     if Self::send(&self.arc, &out[..n], from, &mut self.stats.send_errors) {
                         self.stats.arc_out += 1;
                     }
                 }
+                self.trace("arc", from, &packet, answer.map(|n| &out[..n]));
                 self.on_events(now)?;
             }
             Incoming::Cmc(packet, from) => {
@@ -486,6 +539,7 @@ impl Device {
                         self.stats.cmc_out += 1;
                     }
                 }
+                self.trace("cmc", from, &packet, answer.map(|n| &out[..n]));
             }
         }
         self.flush();

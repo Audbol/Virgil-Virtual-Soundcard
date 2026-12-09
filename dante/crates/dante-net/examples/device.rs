@@ -2,18 +2,67 @@
 //! heartbeats, change notices and mDNS. No audio yet. A bench tool, not part
 //! of the library.
 //!
-//!   device IFACE_IP [NAME] [TX] [RX] [SECS]
+//!   device [--trace] IFACE_IP [NAME] [TX] [RX] [SECS]
 //!
 //! NAME defaults to `vd-<last octet of IFACE_IP>`, TX and RX to 4, SECS to
 //! 0 (run until killed). Prints every change a controller makes, and at the
-//! end the counters.
+//! end the counters. `--trace` also prints every request received: ARC and
+//! cmc requests with the answer's result, mDNS questions.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
 
-use dante_net::device::{Config, Device};
+use dante_net::device::{Config, Device, Trace};
 use dante_proto::control::Event;
 use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
+
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn word(bytes: &[u8], at: usize) -> u16 {
+    bytes
+        .get(at..at + 2)
+        .map_or(0, |w| u16::from_be_bytes([w[0], w[1]]))
+}
+
+/// One line per request: who, what, and the answer's result.
+fn describe_trace(t: &Trace) -> String {
+    let r = &t.request;
+    match t.socket {
+        "mdns" => {
+            let questions = dante_proto::dns::Message::parse(r)
+                .map(|m| {
+                    m.questions()
+                        .map(|q| format!("{} type {}", q.name, q.qtype))
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                })
+                .unwrap_or_default();
+            format!("mdns from {}: {questions}", t.from)
+        }
+        socket => {
+            // ARC and cmc share the 10-byte header: protocol at 0, opcode
+            // at 6, result at 8.
+            let result = t.answer.as_ref().map_or("no answer".into(), |a| {
+                format!("answered {:#06x}, {} bytes", word(a, 8), a.len())
+            });
+            format!(
+                "{socket} from {}: protocol {:#06x} opcode {:#06x}, {} bytes, {result}
+           {}",
+                t.from,
+                word(r, 0),
+                word(r, 6),
+                r.len(),
+                hex(r)
+            )
+        }
+    }
+}
 
 /// The MAC of the adapter that holds `address`.
 fn mac_of(address: Ipv4Addr) -> Option<[u8; 6]> {
@@ -58,9 +107,11 @@ fn describe(device: &Device, event: Event) -> String {
 }
 
 fn run() -> Result<(), String> {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let trace = args.iter().any(|a| a == "--trace");
+    args.retain(|a| a != "--trace");
     let Some(interface) = args.first() else {
-        return Err("usage: device IFACE_IP [NAME] [TX] [RX] [SECS]".into());
+        return Err("usage: device [--trace] IFACE_IP [NAME] [TX] [RX] [SECS]".into());
     };
     let interface: Ipv4Addr = interface
         .parse()
@@ -79,10 +130,11 @@ fn run() -> Result<(), String> {
     let secs = number(4, 0)?;
 
     let mut config = Config::new(interface, &name, tx, rx);
+    config.trace = trace;
     match mac_of(interface) {
         Some(mac) => config = config.with_mac(mac),
         None => eprintln!(
-            "device: no MAC found for {interface}; the id is made from the address,              which Dante Controller on this computer may refuse"
+            "device: no MAC found for {interface}; the id is made from the address, which Dante Controller on this computer may refuse"
         ),
     }
     let mut device = Device::start(config).map_err(|e| e.to_string())?;
@@ -111,6 +163,13 @@ fn run() -> Result<(), String> {
         device
             .run_for(Duration::from_millis(250), None)
             .map_err(|e| e.to_string())?;
+        while let Some(t) = device.pop_trace() {
+            println!(
+                "{:7.2} s  {}",
+                start.elapsed().as_secs_f32(),
+                describe_trace(&t)
+            );
+        }
         while let Some(event) = device.pop_event() {
             println!(
                 "{:7.2} s  {}",
