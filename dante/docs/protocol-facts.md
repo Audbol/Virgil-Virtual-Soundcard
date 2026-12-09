@@ -350,7 +350,10 @@ Released Virgil 0.8.7 answers 99 bytes [vcap]: offsets 10–15 zero; 16 →
   10-byte header**. Answered 0x0022 there, it ran the same sequence once more
   and then sent nothing further. Its monitoring (cmc) request 0x1001 came from
   process 0x2614 with id `e0d55ee2391b0000`, that PC's MAC + `0000` [cap]
-  `captures/owner-pc/dante-controller-requests-2026-12-08.txt`.
+  `captures/owner-pc/dante-controller-requests-2026-12-08.txt`. Answered
+  instead as released Virgil answers (0x0001, 120 bytes), the same reader
+  (now process 0x73cc) ended its sequence at 0x1100 and did not retry [cap]
+  (same file).
 
 ### 0x2013 and 0x3001 set channel names
 

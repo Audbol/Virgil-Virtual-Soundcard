@@ -40,3 +40,38 @@
            27 29 00 10 00 1b 32 00 00 00 00 01 00 01 00 40
  135.99 s  arc from 192.168.1.65:51617: protocol 0x2729 opcode 0x1100, 10 bytes, answered 0x0022, 10 bytes
            27 29 00 0a 00 1c 11 00 00 00
+
+# Later the same night, after the fix: the same reader against vd-fix (same id), which now
+# answers a bare 0x1100 with success and 110 zero bytes.
+ 515.48 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x1000, 10 bytes, answered 0x0001, 44 bytes
+           27 29 00 0a 00 02 10 00 00 00
+ 515.73 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x1002, 10 bytes, answered 0x0001, 17 bytes
+           27 29 00 0a 00 04 10 02 00 00
+ 515.73 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x1102, 10 bytes, answered 0x0001, 12 bytes
+           27 29 00 0a 00 06 11 02 00 00
+ 515.98 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x2000, 16 bytes, answered 0x0001, 75 bytes
+           27 29 00 10 00 08 20 00 00 00 00 01 00 01 00 04
+ 515.98 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x2010, 16 bytes, answered 0x0001, 59 bytes
+           27 29 00 10 00 0a 20 10 00 00 00 01 00 01 00 08
+ 515.98 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x2200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 0c 22 00 00 00 00 01 00 01 00 40
+ 516.24 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x1000, 10 bytes, answered 0x0001, 44 bytes
+           27 29 00 0a 00 0e 10 00 00 00
+ 516.24 s  cmc from 192.168.1.65:49159: protocol 0x1200 opcode 0x1001, 20 bytes, answered 0x0001, 32 bytes
+           12 00 00 14 00 01 10 01 00 00 73 cc e0 d5 5e e2 39 1b 00 00
+ 516.24 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x1002, 10 bytes, answered 0x0001, 17 bytes
+           27 29 00 0a 00 10 10 02 00 00
+ 516.49 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x1102, 10 bytes, answered 0x0001, 12 bytes
+           27 29 00 0a 00 12 11 02 00 00
+ 516.49 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x2000, 16 bytes, answered 0x0001, 75 bytes
+           27 29 00 10 00 14 20 00 00 00 00 01 00 01 00 04
+ 516.49 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x2010, 16 bytes, answered 0x0001, 59 bytes
+           27 29 00 10 00 16 20 10 00 00 00 01 00 01 00 08
+ 516.74 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x2200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 17 22 00 00 00 00 01 00 01 00 40
+ 516.74 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x3000, 16 bytes, answered 0x0001, 123 bytes
+           27 29 00 10 00 18 30 00 00 00 00 01 00 01 00 04
+ 516.99 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x3200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 19 32 00 00 00 00 01 00 01 00 40
+ 516.99 s  arc from 192.168.1.65:49157: protocol 0x2729 opcode 0x1100, 10 bytes, answered 0x0001, 120 bytes
+           27 29 00 0a 00 1a 11 00 00 00
