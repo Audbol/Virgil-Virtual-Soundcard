@@ -1258,9 +1258,21 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   per ms either way: with the latest arrival when packets come late, and
   as the packets come earlier than that. Dante Controller showed the
   Latency Status red with d = -3 ms and grey once the flow was gone [hw]
-  notes. **NEEDS CAPTURE**: Dante Controller's own view of it (AVIO-DAO2's
-  Device View, Latency tab) and what it shows for a released Virgil
-  feeding the same AVIO.
+  notes.
+* Dante Controller's Device View of AVIO-DAO2, Latency tab, while our flow
+  came with d = -3 ms (each packet 1.0 to 2.3 ms before its media time):
+  a histogram titled "vd-test @ 4 msec", Setting 4 msec, Peak 6.1 msec,
+  Average 5.5 msec, Late 4, Duration 00:00:38, one red bar at the right
+  edge of an axis from 0 to 4 ms [hw] the owner's screenshot, 2026-12-09
+  (notes, run 7). So the receiver took the flow's latency from our
+  transmitter (4 ms; its own setting is 1 ms), 0x8003 is the latency Dante
+  Controller shows, and a packet that arrives before its media time counts
+  as the setting plus how early it came: about 4 + 1.7 = 5.7 ms here, and
+  4 + 0.3 ms with d = -1 ms (run 7's table). A packet after its media time
+  counts as how late it came (runs 5 and 7). Within 0 and the setting is
+  what the histogram's axis shows.
+* **NEEDS CAPTURE**: what Dante Controller shows for released Virgil (which
+  sends 1.3 to 1.5 ms ahead, section 5) feeding an AVIO.
 
 ### Messages to 224.0.0.231:8702
 

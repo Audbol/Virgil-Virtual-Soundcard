@@ -89,6 +89,25 @@ The send delay now lives in an atomic the audio thread reads each tick;
 the bench run above, repeated with it: packets 1.39 to 2.30 ms ahead (median
 1.96), Virgil got every sample right, 0 late, 0 gaps.
 
+### Back to sending on time (run 7)
+
+Kit 7 stepped the send delay from -3 to +3 ms. AVIO-DAO2 played our flow
+4 ms after its media time (our advertised latency, not its own 1 ms) and
+dropped packets later than that. Its flow latency figure was lowest with
+no send delay and grew about 1 ms per ms either way. Dante Controller's
+Latency tab for it, with our packets 1.0 to 2.3 ms early: setting 4 ms,
+peak 6.1 ms, average 5.5 ms. So an AVIO counts a packet that comes early
+as its setting plus how early it came, which is over the setting, red
+(`docs/protocol-facts.md` section 7). `send_delay_ns` defaults to 0 again:
+a packet leaves once its last frame's time has come, so none comes early,
+whatever the packet size. Bench, as above:
+
+| | Before (-3 ms) | After (default, 0) |
+|---|---|---|
+| First frame's media time minus send time | +1.42 to +2.31 ms (median +1.96) | **-1.61 to -0.69 ms (median -1.04)** |
+| What Virgil received (ALSA, 10 s) | every sample right | every sample right |
+| Our late / gaps (45 s) | 0 / 0 | 0 / 0 |
+
 ### Fuzzing
 
 `fuzz/fuzz_targets/ptp.rs`: the parser, and a follower fed any messages at
@@ -96,9 +115,9 @@ any times: 5,149,986 runs in 301 s on Windows, no crash.
 
 ### Not done yet
 
-- **The shop**: whether AVIO-DAO2 takes our packets sent ahead (kit 6);
-  how the AVIO stamps its own packets (kit 6 records them, with PTP in the
-  same file). Elite1's wake-up stalls (up to 137 ms) still make some
+- **The shop**: whether AVIO-DAO2's Latency Status turns green with our
+  packets on time (kit 8), and what it shows for released Virgil, which
+  sends ahead. Elite1's wake-up stalls (up to 137 ms) still make some
   received packets late at 4 ms.
 - **Clock status for Dante Controller**: the 0x0021 clock query is still
   unanswered and the heartbeat says nothing of PTP, so Clock Status stays

@@ -29,8 +29,8 @@
 //! The device follows the network's PTP leader (`--no-ptp`: TAI instead) and
 //! the status line shows the follower; on the bench, where released Virgil
 //! leads with TAI, `tai` is how far our media clock is from it.
-//! `--delay US` sends each frame at its media time + US (default -3000: ahead
-//! of it, as the device does). `--sweep SECS` steps it through -3, -1, 0,
+//! `--delay US` sends each frame at its media time + US (default 0, as the
+//! device does; negative sends ahead). `--sweep SECS` steps it through -3, -1, 0,
 //! +1, +2 and +3 ms, SECS seconds each, round and round: to see how a
 //! receiver reports the timing (its heartbeat's flow latency).
 

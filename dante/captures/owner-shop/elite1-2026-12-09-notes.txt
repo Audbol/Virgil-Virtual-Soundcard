@@ -219,3 +219,9 @@
 #   +2 ms  216 / 216                 late 1114 / 716
 #   +3 ms  278 / 272                 late 73,664 / 74,828 (of ~90,000)
 # Counters (end, 900 s): sent 1,252,970, received 2,259,041, late 11,678.
+#
+# After run 7 (the owner's screenshot, vd-test feeding AVIO-DAO2 with the
+# kit 6/7 default of -3 ms): AVIO-DAO2's Device View, Latency tab:
+# "vd-test @ 4 msec", Setting 4 msec, Peak 6.1 msec, Average 5.5 msec,
+# Late 4, Duration 00:00:38; one red bar at the right edge of a 0-4 ms axis
+# (log scale 1-100).
