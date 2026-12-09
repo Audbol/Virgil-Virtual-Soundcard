@@ -89,6 +89,11 @@ requests for each opcode.
   adapter, the only one in 192.168.1.0/24; the PC also has Tailscale, NordVPN
   and Bluetooth adapters. So the M3 hardware check waits for Dante
   Controller to work there (or on another PC).
+- **FlowPatch sees it.** FlowPatch (the owner's controller) on the same PC
+  lists vd-test online as 4x4, model virgil-dante, beside the household PC (Dante
+  Virtual Soundcard) and Virgil-household-PC, and its routing check finds no
+  problems (2026-12-08). Our trace shows it reading 0x1000, 0x2000, 0x2010
+  and 0x3000, then polling 0x3000 every 4 s; every answer was 0x0001.
 - **On that PC our device is discovered:** DanteDiscovery lists vd-test and
   resolves it (host `vd-test.local.`, port 4440, the TXT records). Dante
   Controller's monitoring service holds 8800 and 8700 there, so the device
