@@ -240,3 +240,10 @@
 # AVIO-DAO2's Status tab: AVIO-DAO2, Product Version 1.3.4, Dante Firmware
 # 4.2.4.1, Hardware 4.2.3.4, ROM/Boot 2.0.0, Sync Locked, Frequency Offset
 # 1 ppm.
+#
+# Run 7, clock: every device's 0x0020 answer (to 224.0.0.231:8702) came
+# 29 times in the 15 minutes, every 15-48 s (192.168.8.102, a new device,
+# 87). vd-test was asked 0x0021 119 times, 64 bytes each: from
+# 192.168.8.227 (Elite1's own Dante software) UDP 9710 (3), 50709 (4) and
+# 52167 (56), and from 192.168.8.245 UDP 54387 (56); first at 1.27, 3.27,
+# 6.27 s, then bursts about 0.7 s apart about every 43 s. Unanswered.

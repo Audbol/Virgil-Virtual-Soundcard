@@ -1130,6 +1130,56 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
   [hw] (same notes, run 3).
 * Its interface and clock queries had the bodies in the table, with
   revision 0x073A [cap] (same file, the last run).
+* **The clock answer (0x0020)**, offsets from the body (packet offset 24),
+  names from netaudio's parser [na] `responses/clock.rs`
+  (`parse_ptp_clock_status`): record version at 0, 0x0020 at 2, u32
+  congestion delay in µs at 4, u16 clock state at 8 (0 none, 1 passive,
+  2 undisciplined, 3 disciplined), u16 servo state at 10 (0 faulty, 1
+  reset, 2 synchronizing, 3 synchronized, 4 unknown, 5 delay reset, 6
+  none), u16 clock source at 12, u8 preferred leader at 14, u8 stratum at
+  15, i32 frequency offset in ppb at 16, then the PTPv1 uuids: the
+  device's at 20, its master's at 28, the grandmaster's at 36 (6 bytes
+  each). netaudio's endpoint writes 3 and 3 when its clock is usable,
+  else 2 and 6, stratum 255 before it has a PTP data set, and more records
+  from 44 [na] `monitoring.rs` (`clock_status`).
+* What the shop's devices answered, following AVIO-DAI2 [cap]
+  `captures/owner-shop/elite1-2026-12-09-run2.pcapng`:
+
+  | | Released Virgil (two Pis, one PC) | AVIO followers | AVIO-DAI2, the leader |
+  |---|---|---|---|
+  | Length, record version | 144 bytes, 0x072A | 220 bytes, 0x0738 | 220 bytes, 0x0738 |
+  | Congestion delay at 4 | 0 | 0 | 0 |
+  | Clock, servo state at 8, 10 | 3, 3 | 3, 3 | 2, 6 |
+  | Source at 12, preferred at 14 | 0, 0 | 0, 0 | 0, 1 |
+  | Stratum at 15 | 0x9F (159) | 0x9F | 0x9D (157) |
+  | Frequency offset at 16, ppb | -2750, -26, +17129 | +1131, +8600 | 0 |
+  | At 20 | its MAC | its MAC | its MAC |
+  | At 28 and 36 | the leader's MAC as an EUI-64 (`00 1d c1 ff fe 61 b6 ac`), 8 bytes each | the leader's MAC, 6 bytes, then 2 zero bytes | its own MAC, the same way |
+  | From 44 | zeros | more records (not decoded) | the same |
+
+  Dante Controller's Clock Status showed all of them with Sync green, the
+  AVIOs' Primary v1 Multicast as Leader or Follower, Virgil's as N/A, and
+  "Primary Leader Clocks: AVIOAI2-61b6ac, Unknown Device*" [hw] the
+  owner's screenshot, 2026-12-09 (run 7). AVIO-DAO2's Status tab showed
+  Frequency Offset 1 ppm (run 8). Our device did not answer 0x0021, and
+  its Sync was red (runs 3 to 8). **NEEDS CAPTURE**: the sign of the
+  frequency offset against the leader, and what an AVIO answers before it
+  has locked.
+* How often: in run 7 (15 minutes) every device on the shop network sent a
+  clock answer every 15 to 48 s, 29 each; our device was asked 0x0021 119
+  times (64-byte queries), by Dante software on Elite1 itself (from UDP
+  9710, 50709 and 52167) and by Virgil-CSL-PI4 (released Virgil on a Pi,
+  192.168.8.245), in bursts about 0.7 s apart repeated about every 43 s
+  [cap] run 7's recording and our request log (not kept; the counts are in
+  `captures/owner-shop/elite1-2026-12-09-notes.txt`, run 7). So a device's
+  clock answer is asked for again within a minute; an answer given before
+  the lock is soon replaced.
+* The heartbeat's 0x8001 record carries the clock frequency offset: i32 ppb
+  after a 4-byte extension [na] `heartbeat_clock.rs`. In run 2 each
+  device's 0x8001 agreed with its clock answer: AVIO-DAO2 +1127 to +1153,
+  AVIOUSBC +8594 to +8619, the leader 0, the Pis -1282 to -809 and +17440
+  to +17633, the PC -26; released Virgil's record was 16 bytes, the
+  AVIOs' 28 (16 more zero bytes) [cap] (same file).
 * The answer is an 8702 message with the device's own next sequence number
   (not the query's), sent to 224.0.0.231:8702 and to each status subscriber;
   netaudio's endpoint answers the version query at once and the others 100

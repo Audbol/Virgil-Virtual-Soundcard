@@ -61,6 +61,8 @@ pub mod opcode {
     pub const NOTICE: u16 = 0x0102;
     /// Interface status: link speed, MAC and addresses.
     pub const INTERFACE: u16 = 0x0011;
+    /// Clock status: PTP state, frequency offset, uuids.
+    pub const CLOCK: u16 = 0x0020;
 }
 
 /// The record version netaudio's endpoint writes in its status answers
@@ -72,6 +74,13 @@ pub const STATUS_DELAY: u64 = 100;
 /// Answers waiting for their time; more queries than this are dropped.
 const PENDING_LIMIT: usize = 16;
 const INTERFACE_LEN: usize = 96;
+/// Released Virgil's clock answer: 144 bytes [cap].
+const CLOCK_LEN: usize = 144;
+/// The stratum the shop's followers reported, AVIOs and released Virgil
+/// alike [cap].
+const FOLLOWER_STRATUM: u8 = 159;
+/// netaudio's endpoint's stratum without a PTP data set [na].
+const NO_STRATUM: u8 = 255;
 
 /// What a status query on the control port asks for
 /// (`docs/protocol-facts.md` section 7, "Status queries and their answers").
@@ -83,7 +92,7 @@ pub enum Query {
     MakeModel,
     /// 0x0013, answered with 0x0011.
     Interface,
-    /// 0x0021 (0x0020); not answered yet.
+    /// 0x0021, answered with 0x0020.
     Clock,
     /// 0x0041 (0x0040); not answered yet.
     Statistics,
@@ -253,6 +262,35 @@ pub fn answer_monitoring(
     w.finish().ok()
 }
 
+/// How far a device's PTP follower is.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ClockState {
+    /// No leader.
+    #[default]
+    Listening,
+    /// Following a leader, not locked yet.
+    Locking,
+    /// Locked to its leader.
+    Locked,
+}
+
+/// What a device says about its clock: the 0x0020 answer and the
+/// heartbeat's frequency offset (`docs/protocol-facts.md` section 7, "The
+/// clock answer").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ClockStatus {
+    /// How far its follower is.
+    pub state: ClockState,
+    /// Its own PTPv1 uuid.
+    pub uuid: [u8; 6],
+    /// The uuid of the clock it follows, zero without one.
+    pub master: [u8; 6],
+    /// The grandmaster's uuid, zero without one.
+    pub grandmaster: [u8; 6],
+    /// Frequency offset, ppb.
+    pub frequency_ppb: i32,
+}
+
 /// Where a [`Monitor`] packet goes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Group {
@@ -271,10 +309,11 @@ pub struct Monitor {
     process: u16,
     identity: Identity,
     link: Option<Link>,
+    clock: Option<ClockStatus>,
     sequence: u16,
     started: bool,
     next_heartbeat: Option<u64>,
-    pending: VecDeque<u64>,
+    pending: VecDeque<(u64, Query)>,
     out: VecDeque<(Group, Vec<u8>)>,
 }
 
@@ -292,6 +331,7 @@ impl Monitor {
             process,
             identity,
             link: None,
+            clock: None,
             sequence: 0,
             started: false,
             next_heartbeat: Some(0),
@@ -306,10 +346,17 @@ impl Monitor {
         self.link = Some(link);
     }
 
+    /// Sets the clock the 0x0020 answer and the heartbeat report. Without
+    /// one, clock queries are not answered and the heartbeat says 0 ppb.
+    pub fn set_clock(&mut self, clock: ClockStatus) {
+        self.clock = Some(clock);
+    }
+
     /// Takes a status query that came in at `now` and returns whether it
     /// will be answered: the Dante model and make-and-model at once, the
-    /// interface [`STATUS_DELAY`] later. Clock and statistics queries are
-    /// not answered yet, nor anything after [`Monitor::stop`].
+    /// interface and the clock [`STATUS_DELAY`] later (with the link and
+    /// clock set by then). Statistics queries are not answered yet, nor
+    /// anything after [`Monitor::stop`].
     pub fn on_query(&mut self, now: u64, query: Query) -> bool {
         if self.next_heartbeat.is_none() {
             return false;
@@ -317,11 +364,18 @@ impl Monitor {
         let packet = match query {
             Query::DanteModel => self.dante_model(),
             Query::MakeModel => self.make_model(),
-            Query::Interface if self.link.is_some() && self.pending.len() < PENDING_LIMIT => {
-                self.pending.push_back(now + STATUS_DELAY);
+            Query::Interface | Query::Clock => {
+                let known = match query {
+                    Query::Interface => self.link.is_some(),
+                    _ => self.clock.is_some(),
+                };
+                if !known || self.pending.len() >= PENDING_LIMIT {
+                    return false;
+                }
+                self.pending.push_back((now + STATUS_DELAY, query));
                 return true;
             }
-            Query::Interface | Query::Clock | Query::Statistics => return false,
+            Query::Statistics => return false,
         };
         self.out.push_back((Group::Status, packet));
         true
@@ -344,20 +398,26 @@ impl Monitor {
 
     /// When [`Monitor::poll`] next has something to do.
     pub fn next_timeout(&self) -> Option<u64> {
-        match (self.next_heartbeat, self.pending.front()) {
-            (Some(heartbeat), Some(&answer)) => Some(heartbeat.min(answer)),
-            (heartbeat, answer) => heartbeat.or(answer.copied()),
+        let answer = self.pending.front().map(|&(at, _)| at);
+        match (self.next_heartbeat, answer) {
+            (Some(heartbeat), Some(answer)) => Some(heartbeat.min(answer)),
+            (heartbeat, answer) => heartbeat.or(answer),
         }
     }
 
-    /// Queues a heartbeat and the interface answers that are due.
+    /// Queues a heartbeat and the interface and clock answers that are due.
     pub fn poll(&mut self, now: u64, control: &Control) {
-        while self.pending.front().is_some_and(|&at| now >= at) {
-            self.pending.pop_front();
-            if let Some(link) = self.link {
-                let packet = self.interface(&link);
-                self.out.push_back((Group::Status, packet));
+        while let Some(&(at, query)) = self.pending.front() {
+            if now < at {
+                break;
             }
+            self.pending.pop_front();
+            let packet = match (query, self.link, self.clock) {
+                (Query::Interface, Some(link), _) => self.interface(&link),
+                (Query::Clock, _, Some(clock)) => self.clock(&clock),
+                _ => continue,
+            };
+            self.out.push_back((Group::Status, packet));
         }
         if !self.started && self.next_heartbeat.is_some() {
             self.started = true;
@@ -444,8 +504,10 @@ impl Monitor {
             at += size;
             Ok(start)
         };
-        // 0x8001: clock frequency offset, 0 ppb.
-        record(&mut w, 0x8001, 16)?;
+        // 0x8001: clock frequency offset, ppb (0 without a clock).
+        let start = record(&mut w, 0x8001, 16)?;
+        let ppb = self.clock.map_or(0, |c| c.frequency_ppb);
+        w.put_u32(start + 12, ppb as u32)?;
         // 0x8002: signal presence, no signal on any channel.
         let start = record(&mut w, 0x8002, presence)?;
         w.put_u16(start + 12, tx)?;
@@ -506,6 +568,30 @@ impl Monitor {
         put(&mut buf, 60, &link.gateway);
         put(&mut buf, 64, &24u16.to_be_bytes());
         put(&mut buf, 66, &48u16.to_be_bytes());
+        buf
+    }
+
+    /// Builds the next 0x0020 (clock) message: released Virgil's length and
+    /// record version, with the uuids 6 bytes each as the AVIOs and
+    /// netaudio's endpoint write them, and the states netaudio's endpoint
+    /// writes (`docs/protocol-facts.md` section 7, "The clock answer").
+    pub fn clock(&mut self, clock: &ClockStatus) -> Vec<u8> {
+        let mut buf = self.message(CLOCK_LEN, opcode::CLOCK);
+        let r = 24;
+        // Clock state (2 undisciplined, 3 disciplined), servo state (2
+        // synchronizing, 3 synchronized, 6 none) and stratum.
+        let (clock_state, servo, stratum) = match clock.state {
+            ClockState::Listening => (2u16, 6u16, NO_STRATUM),
+            ClockState::Locking => (2, 2, NO_STRATUM),
+            ClockState::Locked => (3, 3, FOLLOWER_STRATUM),
+        };
+        put(&mut buf, r + 8, &clock_state.to_be_bytes());
+        put(&mut buf, r + 10, &servo.to_be_bytes());
+        buf[r + 15] = stratum;
+        put(&mut buf, r + 16, &clock.frequency_ppb.to_be_bytes());
+        put(&mut buf, r + 20, &clock.uuid);
+        put(&mut buf, r + 28, &clock.master);
+        put(&mut buf, r + 36, &clock.grandmaster);
         buf
     }
 

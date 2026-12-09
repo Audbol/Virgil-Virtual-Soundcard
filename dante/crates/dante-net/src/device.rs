@@ -21,7 +21,7 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dante_proto::arc;
-use dante_proto::conmon::{self, Group, Link, Monitor};
+use dante_proto::conmon::{self, ClockState, ClockStatus, Group, Link, Monitor};
 use dante_proto::control::{Control, Event};
 use dante_proto::discovery::{self, ChanInfo, TxChannel};
 use dante_proto::flow;
@@ -838,6 +838,25 @@ impl Device {
         self.ptp.as_ref().map(|p| &p.follower)
     }
 
+    /// What the monitor reports about the clock: the follower's state, its
+    /// leader and how much faster the leader runs.
+    fn clock_status(&self) -> Option<ClockStatus> {
+        let f = &self.ptp.as_ref()?.follower;
+        let state = match f.state() {
+            ptp::State::Listening => ClockState::Listening,
+            ptp::State::Locking => ClockState::Locking,
+            ptp::State::Locked => ClockState::Locked,
+        };
+        let leader = f.leader();
+        Some(ClockStatus {
+            state,
+            uuid: ptp_uuid(&self.config),
+            master: leader.map_or([0; 6], |l| l.source.uuid),
+            grandmaster: leader.map_or([0; 6], |l| l.grandmaster.uuid),
+            frequency_ppb: f.clock().map_or(0, |c| (c.rate * 1e9).round() as i32),
+        })
+    }
+
     /// Why the device does not follow PTP although it was asked to.
     pub fn ptp_error(&self) -> Option<&str> {
         self.ptp_error.as_deref()
@@ -1168,6 +1187,9 @@ impl Device {
             let now = self.now();
             self.responder.poll(now);
             self.browser.poll(now);
+            if let Some(clock) = self.clock_status() {
+                self.monitor.set_clock(clock);
+            }
             self.monitor.poll(now, &self.control);
             self.flows(now);
             self.ptp_poll();
