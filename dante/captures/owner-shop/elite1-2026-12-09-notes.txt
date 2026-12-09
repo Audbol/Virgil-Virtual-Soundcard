@@ -1,0 +1,36 @@
+# The owner's shop network, PC Elite1 (192.168.8.227), 2026-12-09 11:20 local:
+# tools/hardware-check.ps1 running the `sine` example as vd-test (8 x 8), released
+# Virgil's service on Elite1 stopped for the run. Other devices: AVIOAI2-61b6ac
+# (192.168.8.181, PTP leader), AVIOAO2-2fc3a0 (.206), AVIOUSBC-559db3 (.103),
+# Virgil-CSL-PI3 (.176), Virgil-CSL-PI4 (.245), Virgil-cslyoga3-ThinkPad-Yoga-1
+# (.200), Dante Via on Elite1 ("Elite1", ARC 24440). Routes made by the owner in
+# Dante Controller and Sidecar. The capture elite1-2026-12-09-avio.pcapng keeps,
+# from pktmon's NIC capture: every flow-control (4455) packet to or from vd-test,
+# the AVIO's mDNS packets, and the first PTP packets of each kind per sender.
+# pktmon logged some packets twice.
+#
+# vd-test's counters (sine.log), seconds since it started; the capture's clock
+# is about 20 s ahead (vd-test's first flow request, sent at sine 184.8 s, is at
+# capture 204.82 s):
+#   151 s  first packets sent to Virgil-CSL-PI4 (it asked for vd-test 01-02 at 170.13)
+#   184 s  first packets from Virgil-CSL-PI4: all late, max age 1796676320511 ms
+#   193-202 s  recv_err rises 192 -> 18202, about 3000 a second, while vd-test
+#          has a flow from the AVIO (asked at capture 214.51 and 218.72, 32 frames
+#          per packet); none counted as received or late; no keepalives sent
+#          (they go to a media source port, learned from the first accepted packet)
+#   199 s  late stops at 20797 (Virgil-CSL-PI4's flow stopped at 218.72)
+#   151-480 s  packets sent to Virgil-CSL-PI4 at about 1490 a second (32 frames
+#          per packet), its keepalives heard 4 a second throughout
+#   wake-up lag on Elite1: >1 ms about 30 times a second, >2 ms about 10, worst
+#          121 ms in one second
+#
+# Lines of sine.log (columns: tx rx late gaps missing recv_err ... age ... ka out in):
+ 151 s  tx 3448 rx 0 late 0 gaps 0 missing 0 recv_err 0 send_err 0  age 0.00 ms  lag 7.25 ms (>1 ms 4717, >2 ms 2033)  ka out 0 in 9  check 0 near 0 wrong 0 silent 0 other 0
+ 184 s  tx 51338 rx 0 late 1137 gaps 0 missing 0 recv_err 0 send_err 0  age 1796676320511.27 ms  lag 14.88 ms (>1 ms 5474, >2 ms 2289)  ka out 3 in 141  check 0 near 0 wrong 0 silent 0 other 31328
+ 187 s  tx 55685 rx 0 late 5612 gaps 0 missing 0 recv_err 0 send_err 0  age 1796676320506.06 ms  lag 6.90 ms (>1 ms 5567, >2 ms 2307)  ka out 14 in 153  check 0 near 0 wrong 0 silent 0 other 224142
+ 190 s  tx 60141 rx 0 late 10110 gaps 0 missing 0 recv_err 0 send_err 0  age 1796676320501.62 ms  lag 1.65 ms (>1 ms 5609, >2 ms 2314)  ka out 26 in 165  check 0 near 0 wrong 0 silent 0 other 512032
+ 193 s  tx 64465 rx 0 late 14583 gaps 0 missing 0 recv_err 192 send_err 0  age 1796676320517.67 ms  lag 18.50 ms (>1 ms 5699, >2 ms 2337)  ka out 38 in 177  check 0 near 0 wrong 0 silent 0 other 80014
+ 196 s  tx 68704 rx 0 late 19083 gaps 0 missing 0 recv_err 9040 send_err 0  age 1796676320512.00 ms  lag 12.50 ms (>1 ms 5789, >2 ms 2370)  ka out 50 in 189  check 0 near 0 wrong 0 silent 0 other 1087
+ 199 s  tx 73116 rx 0 late 20797 gaps 0 missing 0 recv_err 14612 send_err 0  age 0.00 ms  lag 5.27 ms (>1 ms 5840, >2 ms 2380)  ka out 54 in 201  check 0 near 0 wrong 0 silent 0 other 1364334
+ 202 s  tx 77594 rx 0 late 20797 gaps 0 missing 0 recv_err 18202 send_err 0  age 0.00 ms  lag 1.60 ms (>1 ms 5872, >2 ms 2385)  ka out 54 in 213  check 0 near 0 wrong 0 silent 0 other 1652074
+ 205 s  tx 82086 rx 0 late 20797 gaps 0 missing 0 recv_err 18202 send_err 0  age 0.00 ms  lag 3.69 ms (>1 ms 5917, >2 ms 2389)  ka out 54 in 225  check 0 near 0 wrong 0 silent 0 other 1940752

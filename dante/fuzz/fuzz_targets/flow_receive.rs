@@ -44,6 +44,7 @@ fuzz_target!(|data: &[u8]| {
                 address: [10, 0, 0, 2 + (byte >> 7)],
                 port: 4455,
                 channel: u16::from(byte & 0x0F),
+                frames_per_packet: (byte & 0x10 != 0).then_some(u16::from(byte & 0x0F) * 4),
             };
             rx.locate(&channel, device, Some(location));
         }

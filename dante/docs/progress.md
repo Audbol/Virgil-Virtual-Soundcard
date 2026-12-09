@@ -91,6 +91,22 @@ lookup per datagram and wins most of that back.
   packets that are not ours to fix. A real Linux machine is needed to judge
   drops properly.
 
+### Hardware check at the owner's shop (2026-12-09)
+
+`tools/hardware-check.ps1` ran the `sine` example as vd-test on the PC Elite1,
+with released Virgil's service stopped, on a network of AVIOs and released
+Virgil on Raspberry Pis; routes made in Dante Controller and Sidecar.
+Captures and counters are in `captures/owner-shop/`.
+
+| What | Result |
+|---|---|
+| A released Virgil (Raspberry Pi) receiving from vd-test | **flow up for 5.5 minutes**: it asked for vd-test 01–02, vd-test sent about 1490 packets a second, its keepalives arrived 4 a second throughout. |
+| vd-test receiving from released Virgil (Pi) | flow up, every packet late: media time on that network is the AVIO's PTP time (about 43.6 h), vd-test's is UTC + 37 s. Needs M5. |
+| vd-test receiving from an AVIO | **flow refused in practice**: the AVIO accepted the request for 32 frames per packet but sends 16 (it advertises `fpp=16,16`); vd-test dropped every packet, so it learned no source port, sent no keepalives, and the AVIO dropped the flow. **Fixed:** the receiver now asks for the advertised frames per packet. |
+| PTP | an AVIO leads: PTPv1, `_DFLT`, 4 Syncs a second; recorded for M5. |
+| Dante Controller | sees vd-test and routes to and from it; its Device Config tab stays on "Retrieving model information" and says it cannot read the device latency. The kit now logs controller requests (`sine --trace`) to find what goes unanswered. |
+| Windows timing on Elite1 | the audio thread woke more than 1 ms late about 30 times a second and more than 2 ms late about 10 times a second, worst 121 ms. Elite1 is known to stall; Windows audio timing is not an M4 target. |
+
 ### Not done yet
 
 - **Multicast flows**, and receiving more than one flow's worth from a

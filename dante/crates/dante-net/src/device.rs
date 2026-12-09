@@ -615,7 +615,7 @@ impl Device {
                     socket: self.rx_ports.iter().position(|p| *p == f.port)?,
                     source: f.address.into(),
                     channels: f.rx.clone(),
-                    frames_per_packet: self.config.audio.frames_per_packet,
+                    frames_per_packet: f.frames_per_packet,
                 })
             })
             .collect();
@@ -645,12 +645,17 @@ impl Device {
                 continue;
             };
             let instance = self.browser.instance(&name);
-            let id = instance.txt().and_then(|t| ChanInfo::parse(&t).id);
+            let info = instance.txt().map(|t| ChanInfo::parse(&t));
+            let id = info.as_ref().and_then(|i| i.id);
             let location = match (instance.address, instance.port, id) {
                 (Some(address), Some(port), Some(channel)) => Some(Location {
                     address,
                     port,
                     channel,
+                    frames_per_packet: info
+                        .as_ref()
+                        .and_then(|i| i.fpp.as_ref())
+                        .map(|f| f.default),
                 }),
                 _ => None,
             };

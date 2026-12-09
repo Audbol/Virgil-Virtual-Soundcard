@@ -23,6 +23,7 @@ fn at(address: [u8; 4], channel: u16) -> Option<Location> {
         address,
         port: 4455,
         channel,
+        frames_per_packet: None,
     })
 }
 
@@ -259,4 +260,66 @@ fn a_flow_given_up_while_asking_is_stopped_when_answered() {
     assert!(rx.on_reply(403, B, &out[..n]));
     assert!((1..=3).all(|n| rx.status(n) == subscription::DYNAMIC));
     assert_eq!(tx.flows()[0].slots, [1, 2, 3]);
+}
+
+fn avio(frames_per_packet: Option<u16>) -> Option<Location> {
+    Some(Location {
+        address: B,
+        port: 4455,
+        channel: 1,
+        frames_per_packet,
+    })
+}
+
+/// An AVIO advertises `fpp=16,16` and sends 16 frames per packet whatever
+/// is asked (`docs/protocol-facts.md` section 4): ask for what is
+/// advertised when a flow can carry it, else for the configured number.
+#[test]
+fn asks_for_the_advertised_frames_per_packet() {
+    let asked = |advertised: Option<u16>| {
+        let mut rx = Receiver::new(config(1, &[5000]));
+        rx.set_route(1, Some(("CH1", "avio")));
+        rx.locate("CH1", "avio", avio(advertised));
+        settle(&mut rx, 0);
+        let requests = sent(&mut rx);
+        assert_eq!(requests.len(), 1);
+        AllocateRequest::parse(&requests[0].2)
+            .unwrap()
+            .frames_per_packet
+    };
+    assert_eq!(asked(Some(16)), 16);
+    assert_eq!(asked(Some(3)), 3);
+    assert_eq!(asked(Some(48)), 48);
+    assert_eq!(asked(None), 32);
+    // Below ceil(48 kHz × 62.5 µs) = 3, or above 48: the configured number.
+    assert_eq!(asked(Some(2)), 32);
+    assert_eq!(asked(Some(0)), 32);
+    assert_eq!(asked(Some(49)), 32);
+}
+
+/// A transmitter that starts advertising another number has its flow
+/// asked for again with it.
+#[test]
+fn a_new_frames_per_packet_asks_again() {
+    let mut rx = Receiver::new(config(1, &[5000, 5001]));
+    rx.set_route(1, Some(("CH1", "avio")));
+    rx.locate("CH1", "avio", avio(None));
+    let now = settle(&mut rx, 0);
+    let first = sent(&mut rx);
+    assert_eq!(
+        AllocateRequest::parse(&first[0].2)
+            .unwrap()
+            .frames_per_packet,
+        32
+    );
+    rx.locate("CH1", "avio", avio(Some(16)));
+    settle(&mut rx, now + 1);
+    let asks: Vec<u16> = sent(&mut rx)
+        .iter()
+        .filter_map(|(_, _, bytes)| AllocateRequest::parse(bytes).ok())
+        .map(|request| request.frames_per_packet)
+        .collect();
+    assert_eq!(asks, [16]);
+    assert_eq!(rx.flows().len(), 1);
+    assert_eq!(rx.flows()[0].frames_per_packet, 16);
 }

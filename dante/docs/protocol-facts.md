@@ -9,6 +9,7 @@ These are the facts a clean implementation needs. Each one names its source:
 | **[log]** | a Virgil log or diagnostic report from a real setup. |
 | **[std]** | a public standard. |
 | **[vcap]** | a packet capture of released Virgil on the netns bench (PROVENANCE.md source 6). The file is in `captures/`. |
+| **[hw]** | our own device's counters or request trace, run on the owner's network. The file is in `captures/`. |
 
 **NEEDS CAPTURE** marks a fact we still have to confirm on the wire.
 
@@ -738,6 +739,22 @@ From the field:
 * **NEEDS CAPTURE**: a full 0x0100 request/response pair from Dante Controller to
   a RedNet and an AVIO, annotated byte by byte. We have this only for the
   RedNet → Virgil direction.
+* **An Audinate AVIO sends its own frames per packet.** An AVIO (chan TXT
+  `mf=Audinate`, `model=DAI2`) advertises `fpp=16,16`, `latency_ns=1000000`,
+  `rate=48000`, `enc=24`, `nchan=2` and `pcm=3 e` [cap]
+  `captures/owner-shop/elite1-2026-12-09-avio.pcapng`. Asked by our receiver
+  for one, then two channels at 32 frames per packet, it answered each with
+  24 bytes, result 0x0001: flow id 1 at 10, a generation at 12 (`05 fa c2 53`,
+  then `05 fa c2 54`), one interface, outcome 1, extension pointer 0, then two
+  more bytes, `70 05` [cap] (same file). Our receiver then counted about 3000
+  datagrams a second from it that were not 32 frames of the flow's slots, the
+  rate of 16-frame packets at 48 kHz, and none it could use [hw]
+  `captures/owner-shop/elite1-2026-12-09-notes.txt`. So a receiver should ask
+  for the frames per packet the transmitter advertises.
+  **NEEDS CAPTURE**: the AVIO's media, to see the 16 frames on the wire.
+* Asked to stop that first flow 4.2 s after its reply, with no keepalive sent
+  to it meanwhile, the AVIO answered header-only, result 0x0103 (netaudio:
+  stale generation) [cap] (same file).
 
 ## 5. Media packets
 
@@ -785,9 +802,18 @@ in 4 s; the file keeps the first 200):
 * As a receiver, released Virgil also accepted eight flows (64 channels)
   sent from one source port, in three runs out of three [bench,
   2026-12-09].
-* The seconds field is the capture time plus 37 s: PTP time is TAI. The
-  bench's kernel has a TAI offset of 37 s (`CLOCK_TAI` − `CLOCK_REALTIME` in
-  the bench VM, 2026-12-09), so there `CLOCK_TAI` is Virgil's media clock.
+* On the bench, with released Virgil as PTP leader, the seconds field is the
+  capture time plus 37 s: PTP time is TAI there. The bench's kernel has a TAI
+  offset of 37 s (`CLOCK_TAI` − `CLOCK_REALTIME` in the bench VM,
+  2026-12-09), so there `CLOCK_TAI` is Virgil's media clock. PTP time is not
+  TAI everywhere (section 6).
+* **Media time is PTP time.** On the owner's shop network, where an AVIO led
+  PTP at about 156,969 s (section 6), our receiver, its clock at UTC + 37 s,
+  found every packet from released Virgil (on a Raspberry Pi, following that
+  leader) 1,796,676,320.5 s old: the capture's time minus the leader's PTP
+  time (1,796,676,283.5 s), plus 37 s [cap]
+  `captures/owner-shop/elite1-2026-12-09-avio.pcapng`, [hw]
+  `captures/owner-shop/elite1-2026-12-09-notes.txt`.
 * Each packet leaves 1.26 to 1.48 ms (median 1.44 ms) before the media time
   of its first frame.
 * Its payload is not all zeros: samples of 0, 1 and −1 (`ff ff ff`), with no
@@ -800,6 +826,17 @@ in 4 s; the file keeps the first 200):
   domain, subdomain ("_DFLT") and stratum fields.
 * Conmon heartbeat on 224.0.0.233:8708 carries clock status that Dante Controller
   shows as "Sync Status" [na] `packages/netaudio-core/src/heartbeat_clock.rs`.
+* On the owner's shop network an AVIO was PTP leader, read with the IEEE
+  1588-2002 message layouts [std]: PTPv1 (version 1 in the first word), subdomain `_DFLT`, a 124-byte Sync to 224.0.1.129:319 four
+  times a second, each followed by a 52-byte Follow_Up to 224.0.1.129:320.
+  The other devices (AVIOs and released Virgil) sent 124-byte Delay_Req to
+  224.0.1.129:319, and the leader answered with 60-byte Delay_Resp to
+  224.0.1.129:320 [cap] `captures/owner-shop/elite1-2026-12-09-avio.pcapng`
+  (the first of each kind per sender).
+* Its Follow_Up precise origin timestamps read about 156,969 s (43.6 h) when
+  the capturing PC's clock read 2026-12-09 16:20:53 UTC, and its Sync's
+  current UTC offset was 0 [cap] (same file). PTP time there is not TAI or
+  UTC, so a device on that network has to take its media time from PTP.
 
 ## 7. What Dante Controller needs to show a device
 

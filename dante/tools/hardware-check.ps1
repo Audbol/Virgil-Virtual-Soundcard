@@ -17,6 +17,9 @@ What it records: UDP 319/320 (PTP), 4440, 4455, 5353, 8700, 8702, 8708,
 sample of the packets to and from vd-sine's own UDP ports (the audio),
 128 bytes of each.
 
+vd-sine also writes every request a controller sends it, with what it
+answered, to requests.txt.
+
 Files expected next to it: vd-sine.exe and vd-discover.exe (release builds
 of the `sine` and `discover` examples).
 #>
@@ -255,17 +258,20 @@ try {
     $secs = [int][Math]::Round($Minutes * 60)
     $sineOut = Join-Path $out 'sine.log'
     $sineErr = Join-Path $out 'sine-errors.log'
+    $requests = Join-Path $out 'requests.txt'
     Say ''
     Say "Starting the test device '$Name' on $ip with $Tx transmit and $Rx receive channels for $Minutes minutes."
     Say 'In Dante Controller (on this or any computer on this network):'
     Say "  1. Wait for $Name to show up; it can take a few minutes."
     Say "  2. Route a few of ${Name}'s transmit channels (01, 02, ...) to another device's receive channels."
     Say "  3. Route another device's transmit channels to ${Name}'s receive channels."
-    Say '  4. Note what Dante Controller shows for those routes; screenshots of the routing'
+    Say "  4. Open ${Name}'s Device View and click each tab (Status, Device Config,"
+    Say '     Network Config) once, so vd-test logs what Dante Controller asks.'
+    Say '  5. Note what Dante Controller shows for those routes; screenshots of the routing'
     Say "     view and of ${Name}'s Device View help."
     Say 'Press Q to stop early (the results are kept).'
     Say ''
-    $proc = Start-Process -FilePath $sine -ArgumentList $ip, $Name, $Tx, $Rx, $secs -NoNewWindow -PassThru `
+    $proc = Start-Process -FilePath $sine -ArgumentList '--trace', "`"$requests`"", $ip, $Name, $Tx, $Rx, $secs -NoNewWindow -PassThru `
         -RedirectStandardOutput $sineOut -RedirectStandardError $sineErr
     $start = Get-Date
     $sample = [Math]::Min(20, [Math]::Max(5, [int]($secs / 3)))

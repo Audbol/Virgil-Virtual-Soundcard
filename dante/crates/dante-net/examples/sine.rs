@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] IFACE_IP NAME TX RX SECS
+//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--trace FILE] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -20,15 +20,20 @@
 //! checked, off by one 24-bit step (released Virgil dithers what it
 //! sends), wrong and silent. `--no-sine` sends silence and `--no-check`
 //! skips the comparison, to measure the library's own CPU use.
+//! `--trace FILE` writes every request a controller sends (ARC, cmc, the
+//! control port and flow control; not mDNS) to FILE with our answer's
+//! result, to find what a controller asks that goes unanswered.
 
+use std::io::Write;
 use std::net::Ipv4Addr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use dante_net::audio::{frame_of, Ring, Stats};
-use dante_net::device::{Config, Device};
+use dante_net::device::{Config, Device, Trace};
 use dante_net::sys;
+use dante_proto::conmon::{self, Query};
 use dante_proto::receive::subscription;
 
 const RATE: u32 = 48_000;
@@ -45,6 +50,33 @@ fn table(k: usize) -> Vec<i32> {
             ((x * 0.5 * 8_388_607.0).round() as i32) << 8
         })
         .collect()
+}
+
+/// One request for `--trace`: when, which socket, who, what we answered,
+/// and its bytes.
+fn trace_line(t: &Trace, at: f32) -> String {
+    let word = |b: &[u8], i: usize| {
+        b.get(i..i + 2)
+            .map_or(0, |w| u16::from_be_bytes([w[0], w[1]]))
+    };
+    let answer = match (t.socket, &t.answer) {
+        ("control", _) => match conmon::parse_query(&t.request) {
+            Some(q @ (Query::Clock | Query::Statistics)) => format!("{q:?}, not answered"),
+            Some(q) => format!("{q:?}, answered on 8702"),
+            None => "not a status query, not answered".into(),
+        },
+        (_, Some(a)) => format!("answered {:#06x}, {} bytes", word(a, 8), a.len()),
+        (_, None) => "not answered".into(),
+    };
+    let bytes: Vec<String> = t.request.iter().map(|b| format!("{b:02x}")).collect();
+    format!(
+        "{at:8.2} s  {} from {}: {} bytes, {answer}
+           {}",
+        t.socket,
+        t.from,
+        t.request.len(),
+        bytes.join(" ")
+    )
 }
 
 fn generate(ring: Arc<Ring>, delay_ns: i64, stop: Arc<AtomicBool>) {
@@ -100,6 +132,10 @@ fn main() {
     };
     let sine = flag("--no-sine").is_none();
     let check = flag("--no-check").is_none();
+    let trace_file = args.iter().position(|a| a == "--trace").map(|i| {
+        args.remove(i);
+        args.remove(i)
+    });
     let mut value = |name: &str| -> Option<i64> {
         let i = args.iter().position(|a| a == name)?;
         args.remove(i);
@@ -109,7 +145,7 @@ fn main() {
     let delay_us = value("--delay").unwrap_or(0);
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--trace FILE] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -120,6 +156,13 @@ fn main() {
     let mut config = Config::new(interface, &args[1], tx, rx);
     config.audio.tick_ns = tick_us * 1000;
     config.audio.send_delay_ns = delay_us * 1000;
+    config.trace = trace_file.is_some();
+    let mut trace = trace_file.map(|path| {
+        std::fs::File::create(&path).unwrap_or_else(|e| {
+            eprintln!("sine: {path}: {e}");
+            std::process::exit(1);
+        })
+    });
     let mut device = Device::start(config).unwrap_or_else(|e| {
         eprintln!("sine: {e}");
         std::process::exit(1);
@@ -169,6 +212,11 @@ fn main() {
         if device.run_for(Duration::from_millis(10), None).is_err() || !device.audio_running() {
             eprintln!("sine: device stopped");
             break;
+        }
+        while let Some(t) = device.pop_trace() {
+            if let (Some(file), false) = (trace.as_mut(), t.socket == "mdns") {
+                let _ = writeln!(file, "{}", trace_line(&t, start.elapsed().as_secs_f32()));
+            }
         }
         let now = frame_of(sys::tai_ns() - latency_ns - 2_000_000, RATE);
         if checked == 0 {

@@ -103,8 +103,9 @@ pub struct RxFlow {
     pub source: Ipv4Addr,
     /// The receive channel (1-based) for each slot; 0 drops the slot.
     pub channels: Vec<u16>,
-    /// Frames per packet asked for; packets of another size are someone
-    /// else's (a stale flow still arriving on this port) and are dropped.
+    /// Frames per packet asked for (the transmitter's advertised number
+    /// when it has one); packets of another size are someone else's (a
+    /// stale flow still arriving on this port) and are dropped.
     pub frames_per_packet: u16,
 }
 

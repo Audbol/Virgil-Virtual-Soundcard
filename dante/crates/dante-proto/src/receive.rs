@@ -17,7 +17,8 @@ use alloc::string::String;
 use alloc::vec::Vec;
 
 use crate::flow::{self, Allocate, AllocateReply, Endpoint, StopRequest};
-use crate::media::Encoding;
+use crate::media::{self, Encoding};
+use crate::transmit;
 
 /// Subscription status codes a 0x3000 page shows [na]
 /// `subscription_status.rs`.
@@ -65,7 +66,8 @@ pub struct Config {
     pub sample_rate: u32,
     /// Sample width.
     pub encoding: Encoding,
-    /// Frames per packet to ask for (released Virgil asks 32 [vcap]).
+    /// Frames per packet to ask for when the transmitter advertises none
+    /// that fits (released Virgil asks 32 [vcap]).
     pub frames_per_packet: u16,
     /// Most channels in one flow (released Virgil asks 8 [vcap]).
     pub slots: u16,
@@ -82,6 +84,10 @@ pub struct Location {
     pub port: u16,
     /// The channel's number on the device (the chan TXT `id`).
     pub channel: u16,
+    /// The transmitter's frames per packet, the default of its chan TXT
+    /// `fpp`, when it advertises one: an Audinate AVIO advertises `16,16`
+    /// and sends 16 whatever is asked (`docs/protocol-facts.md` section 4).
+    pub frames_per_packet: Option<u16>,
 }
 
 /// Where a flow is in its setup.
@@ -117,6 +123,10 @@ pub struct Flow {
     pub rx: Vec<u16>,
     /// Our media port for this flow.
     pub port: u16,
+    /// Frames per packet asked for: the transmitter's, when it advertises
+    /// a number a flow of [`Config::slots`] slots can carry, else
+    /// [`Config::frames_per_packet`].
+    pub frames_per_packet: u16,
     /// Our name for the flow (`<n>_0`, as Virgil names its flows [vcap]).
     pub name: String,
     /// Where it is.
@@ -317,6 +327,7 @@ impl Receiver {
                     slots: alloc::vec![location.channel],
                     rx: alloc::vec![n],
                     port: 0,
+                    frames_per_packet: self.frames_per_packet(location.frames_per_packet),
                     name: String::new(),
                     state: State::Waiting(now),
                 }),
@@ -332,6 +343,7 @@ impl Receiver {
                     && w.control_port == flow.control_port
                     && w.slots == flow.slots
                     && w.rx == flow.rx
+                    && w.frames_per_packet == flow.frames_per_packet
             });
             match i {
                 Some(i) => {
@@ -373,6 +385,22 @@ impl Receiver {
         }
     }
 
+    /// What to ask a transmitter advertising `advertised` for: that, when
+    /// it is within what a flow of up to [`Config::slots`] slots can carry
+    /// (`ceil(rate × 62.5 µs)` to `min(48, (1472 − 9) / (slots × bytes))`,
+    /// the transmitter's own limits in `docs/protocol-facts.md` section 4),
+    /// else the configured number.
+    fn frames_per_packet(&self, advertised: Option<u16>) -> u16 {
+        let minimum = (u64::from(self.config.sample_rate) * 62_500).div_ceil(1_000_000_000);
+        let frame = usize::from(self.config.slots.max(1)) * self.config.encoding.bytes();
+        let maximum = ((transmit::MAX_PAYLOAD - media::HEADER_LEN) / frame)
+            .min(usize::from(transmit::MAX_FRAMES_PER_PACKET));
+        match advertised {
+            Some(f) if u64::from(f) >= minimum.max(1) && usize::from(f) <= maximum => f,
+            _ => self.config.frames_per_packet,
+        }
+    }
+
     fn set_status(&mut self, flow: usize, status: u16) {
         for &n in &self.flows[flow].rx {
             if let Some(s) = self.status.get_mut(usize::from(n).wrapping_sub(1)) {
@@ -397,7 +425,7 @@ impl Receiver {
             flow_name: &flow.name,
             sample_rate: self.config.sample_rate,
             bits: self.config.encoding.bits(),
-            frames_per_packet: self.config.frames_per_packet,
+            frames_per_packet: flow.frames_per_packet,
             slots: &flow.slots,
             endpoints: &[endpoint],
         };
