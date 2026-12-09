@@ -96,7 +96,10 @@ requests for each opcode.
   layout.
 - **Ctrl-C:** the `device` example has no handler, so killing it sends no
   goodbyes; give it a run time instead.
-- **Windows:** it builds there but has not run there yet.
+- **Windows:** it runs there, next to Dante Controller. Dante Controller's
+  monitoring service holds 8800 on its own computer, so the device moves its
+  cmc port to 8801 and publishes that. Whether Dante Controller follows the
+  published port is part of the hardware check.
 
 ### How to run it
 
