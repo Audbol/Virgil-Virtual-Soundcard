@@ -75,3 +75,5 @@ One line per file: path, author, sources used.
 | fuzz/fuzz_targets/{dns_message,mdns_handle}.rs, crates/dante-proto/examples/fuzz_seeds.rs (mDNS seeds) | M2 session | none |
 | tools/discovery-bench.sh | M2 session | none (the bench scripts) |
 | captures/virgil-0.8.7/virgil-0.8.7-m2-discovery.pcap | M2 session | tcpdump on the bench bridge (source 6) |
+| docs/protocol-facts.md sections 3 and 7 (controller requests, monitoring, heartbeat, notices) | M3 session | netaudio 3e802dca (`endpoint_control/{mod,monitoring}.rs`, `commands/{mod,device,settings}.rs`, `responses/device.rs`, `heartbeat*.rs`, `signal_presence.rs`, `conmon_identity.rs`, `properties.rs`); captures/virgil-0.8.7/virgil-0.8.7-m3-control-*.pcap |
+| captures/virgil-0.8.7/virgil-0.8.7-m3-control-{4,64}ch.pcap | M3 session | tcpdump on the bench bridge while a probe script sent netaudio's request layouts to released Virgil (source 6) |

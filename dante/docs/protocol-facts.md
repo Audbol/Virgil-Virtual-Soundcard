@@ -221,13 +221,33 @@ Requests with protocol 0x2809/0x280C/0x280F must be answered with the same id
 | 0x1000 | channel counts (layout below) | [na] `core/parser.rs`, `endpoint_control/mod.rs` |
 | 0x1001 | set device name | [na] `protocol.rs` |
 | 0x1002 | device name | [na] `native_audio/endpoint_control/mod.rs` |
+| 0x1003 | device info (layout below) | [na] `commands/mod.rs`, `responses/device.rs` (`parse_device_info`) |
+| 0x1100 | device settings / property read | [na] `commands/mod.rs`, `endpoint_control/mod.rs` (`properties`) |
+| 0x1101 | set device settings (latency) | [na] `commands/settings.rs` (`build_set_latency_for_protocol`) |
 | 0x1102 | property directory | [na] same |
 | 0x2000 | tx channels, paged (layout below) | [na] `core/parser.rs`, `core/parser/audio.rs` |
 | 0x2010 | tx friendly names, paged (layout below) | [na] `core/parser.rs` |
+| 0x2013 | set tx channel name | [na] `commands/mod.rs`, `commands/device.rs` |
 | 0x2200 | transmit (multicast) flow operations. **NEEDS CAPTURE**: 0x2201/0x2202 bodies | [na] `endpoint_control/mod.rs` |
+| 0x2204 | tx flow labels | [na] `commands/mod.rs` |
 | 0x3000 | rx channels, paged (layout below) | [na] `core/parser.rs` |
+| 0x3001 | set rx channel name | [na] `commands/mod.rs`, `commands/device.rs` |
 | 0x3010 | subscribe (route) | [na] `endpoint_control/mod.rs`; [cap] Tio |
 | 0x3014 | clear receiver | [na] same |
+| 0x3200 | receive flows, paged | [na] `endpoint_control/mod.rs` (`flows`) |
+| 0x3300 | receiver port ranges | [na] `commands/mod.rs` |
+
+netaudio's request builders write the 8-byte header (protocol, length,
+sequence, opcode) and then a payload whose first two bytes are the result
+field, 0 [na] `protocol.rs` (`build_control_packet_for_protocol`). So in the
+layouts below, offsets count from the start of the packet as usual.
+
+What released Virgil 0.8.7 answers [vcap]
+`captures/virgil-0.8.7/virgil-0.8.7-m3-control-{4,64}ch.pcap`:
+
+* Every opcode in the table except 0x1001, 0x1101 and 0x2204. Those three, and
+  an unknown opcode (0x1234), get no answer at all.
+* It answers protocol ids 0x27FF, 0x2729 and 0x2809 alike and echoes the id.
 
 ### 0x1000 channel counts
 
@@ -246,12 +266,103 @@ responder sends 56 bytes [na] `endpoint_control/mod.rs` (`capabilities`).
 | 24 | receive flows (same) |
 | 30 | network interface count (protocol id ≥ 0x2600; netaudio sends 1) |
 
+Released Virgil 0.8.7 answers 44 bytes [vcap] `virgil-0.8.7-m3-control-{4,64}ch.pcap`:
+
+| Offset | 4 tx × 4 rx | 64 × 64 | So |
+|---|---|---|---|
+| 10 | 0x0030 | 0x0030 | constant |
+| 12, 14 | 4, 4 | 64, 64 | tx and rx channel counts |
+| 16 | 4 | 4 | constant |
+| 18 | 4 | 8 | `min(tx count, 8)` |
+| 20 | 8 | 8 | constant |
+| 22, 24 | 64, 64 | 64, 64 | constant |
+| 26 | 8 | 128 | tx + rx count |
+| 28, 30 | 1, 1 | 1, 1 | constant |
+| 32–43 | zero | zero | |
+
 ### 0x1002 device name
 
 The response carries the name at offset 10, NUL-terminated. netaudio's parser
 rejects bytes after the NUL [na] `core/responses/device.rs`
 (`parse_device_name`), and its responder sends exactly `11 + name length` bytes
 [na] `endpoint_control/mod.rs`.
+
+### 0x1001 set device name
+
+The request carries the new name, NUL-terminated, at offset 10; a request of
+just the header (name absent) resets it [na] `protocol.rs`
+(`build_set_device_name`), `commands/device.rs` (`build_reset_name`). Released
+Virgil 0.8.7 sends no answer and keeps its name [vcap].
+
+### 0x1003 device info
+
+A request is the 10-byte header. In the response, these words are pointers to
+NUL-terminated strings, from the start of the packet [na] `responses/device.rs`
+(`parse_device_info`):
+
+| Offset | Field |
+|---|---|
+| 16 | model code (required) |
+| 18 | port (0 = none) |
+| 22 | model name |
+| 24 | display name |
+
+Released Virgil 0.8.7 answers 99 bytes [vcap]: offsets 10–15 zero; 16 →
+`Inferno-AoIP`; 18 → `:705`; 20 zero; 22 → the device name; 24 →
+`Virgil-<device id as 16 hex digits>`; 26 → the device name again; then zeros,
+0x2729 at 40, 0x1102 at 44, and the strings from offset 48.
+
+### 0x1100 property read, 0x1102 property directory, 0x1101 latency
+
+* 0x1100 request: byte 10 = 0, byte 11 = count n, then n 16-bit property ids;
+  length exactly `12 + 2n` (0x0022 if shorter, 0x0023 if longer). The reply
+  has n at bytes 10 and 11 and a 4-byte row per id at 12: the id, then a
+  16-bit value, or for a 32-bit value or a clock domain a pointer to it in the
+  heap [na] `endpoint_control/mod.rs` (`properties`).
+* Property ids [na] `native_audio/properties.rs`: 0x0210 default frames per
+  packet, 0x0211 unicast frames per packet, 0x0213 / 0x0214 minimum / maximum
+  frames per packet, 0x0310 receive frames per packet, 0x8205 unicast
+  latency (ns, u32), 0x8301 receive latency (ns, u32), 0x8021 clock domain.
+* 0x1102 request is the 10-byte header; netaudio's responder answers the
+  header and 2 zero bytes [na].
+* 0x1101 sets the latency: the result word, a 22-byte preamble
+  `05 04 82 05 00 20 02 11 00 04 83 01 00 24 03 10 00 04 83 02 83 06`, then the
+  latency in ns (u32) twice [na] `commands/mod.rs` (`LATENCY_SET_PREAMBLE`),
+  `commands/settings.rs`.
+* Released Virgil 0.8.7 answers any 0x1100 with 120 bytes: result 0x0001 and
+  110 zero bytes; 0x1102 with 104 bytes, result 0x0001 and zeros. It does not
+  answer 0x1101 [vcap].
+
+### 0x2013 and 0x3001 set channel names
+
+[na] `commands/device.rs` (`channel_name_payload`):
+
+| Offset | 0x3001 rx | 0x2013 tx |
+|---|---|---|
+| 10 | 0x02 | 0x02 |
+| 11 | 0x01 | 0x01 |
+| 12 | rx channel (u16) | 0 (u16) |
+| 14 | name pointer = 20 | tx channel (u16) |
+| 16 | 4 zero bytes | name pointer = 24 |
+| 18 | | 6 zero bytes |
+| 20 / 24 | name, NUL-terminated | name |
+
+To reset a name to its default, netaudio sends the same request without the
+name (the pointer points to the end of the packet) [na]
+`build_reset_channel_name`.
+
+Released Virgil 0.8.7 [vcap]:
+
+* Answers a tx rename with 12 bytes: result 0x0001 and two zero bytes; an rx
+  rename with the 10-byte header, result 0x0001. The new names show in 0x2010
+  and 0x3000 pages.
+* Answers the reset form (no name) with result 0xFFFF, for both, and keeps the
+  name.
+
+### 0x3300 receiver port ranges
+
+The request is a range request. Released Virgil 0.8.7 answers 18 bytes:
+result 0x0001, then 0x3800, 0x38FD, 0x38FE, 0x38FF [vcap]. Not decoded.
 
 ### Range requests (0x2000, 0x2010, 0x3000)
 
@@ -347,6 +458,13 @@ tx friendly-name record, 6 bytes [na] `core/parser.rs` (`TX_FRIENDLY_RECORD_*`):
   Its parser accepts that, and with count > 0 takes the records at a 6-byte
   stride and the names anywhere after them [na] `parse_tx_friendly_page`.
   **NEEDS CAPTURE**: a 0x2010 response with names from a real device.
+* Released Virgil 0.8.7 answers 0x2010 with a record for every channel in the
+  range, its names included: capacity = count = the channels on the page (at
+  most 32, result 0x8112 when more follow), each record's offset 0 = its
+  channel number too, then 4 zero bytes and the names back to back [vcap]
+  `virgil-0.8.7-m3-control-{4,64}ch.pcap`.
+* In Virgil's pages a tx record's flags are 0x0007 and an rx record's 0x0006
+  [vcap] same.
 
 Format descriptor, 4-byte aligned [na] `core/parser/audio.rs` (`availability`),
 `endpoint_control/mod.rs` (`format_descriptor`):
@@ -415,8 +533,27 @@ and its responder [na] `core/native_audio/endpoint_control/mod.rs` (`route`,
   0x27FF) and answers each with the 10-byte header and result 0x0001 [vcap]
   `virgil-0.8.7-control-64ch.pcap`.
 
+### 0x3014 clear receiver
+
+Request, exactly 16 bytes: byte 10 = 0, byte 11 = 1, a zero word at 12, the rx
+channel (nonzero) at 14. Shorter or longer gets 0x0022 or 0x0023. It clears
+the channel's route like a 0x3010 record with both pointers 0 [na]
+`endpoint_control/mod.rs` (`clear_receiver`). Released Virgil 0.8.7 answers
+the 10-byte header with 0x0001, and the rx record loses its names and status
+[vcap] `virgil-0.8.7-m3-control-4ch.pcap`.
+
+### 0x2200 and 0x3200 flow lists
+
+A range request over flow numbers. The reply has capacity `min(flow count,
+16)` at byte 10, the number of flows at 11, then a 2-byte pointer per slot to
+each flow's record in the heap [na] `endpoint_control/mod.rs` (`flows`).
+Released Virgil 0.8.7 with no flows answers 44 bytes: capacity 16, count 0,
+16 zero pointers [vcap]. Flow records are for M4.
+
 Subscription status codes and their meanings are in [na] `packages/netaudio-core/src/subscription_status.rs`.
 For example, 0x0101 = dynamic, connected. Use that table verbatim; it is public domain.
+Released Virgil 0.8.7 shows 0x0008 (netaudio: `IN_PROGRESS`) on an rx channel
+routed to its own tx channel [vcap] `virgil-0.8.7-m3-control-4ch.pcap`.
 
 ## 4. Flow control (UDP 4455)
 
@@ -562,22 +699,113 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 
 ## 7. What Dante Controller needs to show a device
 
-**TO DO**: fill this section in from netaudio before milestone M3. It covers:
+No capture of Dante Controller itself yet. What follows is what released
+Virgil does (a device Dante Controller is known to show) and what netaudio's
+own endpoint does. **NEEDS CAPTURE**: Dante Controller showing a device,
+renaming a channel and changing latency.
 
-- the cmc/conmon identity fields Dante Controller checks before it shows a
-  device's details;
-- device info and version queries;
-- channel renames and latency changes.
+### Identity
 
-Places to look:
+* The device id is 8 bytes. Released Virgil 0.8.7 uses its interface's MAC
+  address followed by two zero bytes (MAC `02:df:fb:4f:cd:49` → id
+  `02dffb4fcd490000`). The same id appears as the cmc TXT `id` (16 hex
+  digits), in heartbeats and notices at offset 8, in the monitoring reply at
+  offset 12, and in the 0x1003 display name `Virgil-<id>` [vcap]
+  `virgil-0.8.7-m3-control-4ch.pcap`.
+* netaudio identifies a device by the cmc TXT `id` (exactly 16 hex digits,
+  compared in lower case) and `process` (decimal, up to 5 digits) [na]
+  `conmon_identity.rs` (`source_identifier`, `from_properties`). Virgil's
+  process is 0 [vcap].
 
-- `packages/netaudio-endpoint/src/simulated.rs`
-- `packages/netaudio-core/src/native_audio/endpoint_control/`
-- `packages/netaudio-core/src/conmon_identity.rs`
-- `packages/netaudio-core/src/device_identity.rs`
+### Monitoring port (the cmc SRV port; 8800 on Virgil)
 
-**NEEDS CAPTURE**: Dante Controller renaming a channel, and changing latency, on a
-real device.
+Requests and replies start with a 20-byte header: the 10-byte ARC-style header
+with protocol 0x1200, then the sender's process (u16) at 10 and its 8-byte
+device id at 12 [na] `endpoint_control/monitoring.rs` (`Manager::response`,
+`answer`).
+
+* 0x1001, control address. Request: the 20-byte header alone. netaudio's
+  reply (32 bytes, result 0x0001): its own process and id at 10 and 12, the
+  word 1 at 20, its control IPv4 address at 24 and port at 28 [na]
+  `monitoring.rs`. Released Virgil 0.8.7 answers the same way with address
+  = its own IP and port **8700**, and process 0 [vcap]
+  `virgil-0.8.7-m3-control-4ch.pcap`.
+* 0x3010 / 0x3011 write and read status subscriptions (netaudio's endpoint
+  keeps up to 8, 30 s when flag 1 is set) [na] `monitoring.rs` (`apply`,
+  `heap_response`). Released Virgil 0.8.7 does not answer them, nor any other
+  monitoring opcode [vcap].
+* Status queries: packets that start `0xFFFF`, length, sequence, process (u16),
+  device id (8), `Audinate`, then a revision (0x073E, 0x073A, or 0x0731 for
+  version) and an operation: 0x0061 version, 0x0013 interface, 0x0021 clock,
+  0x0041 statistics. netaudio's endpoint answers each with a status message
+  (operation 0x0060, 0x0011, 0x0020, 0x0040) wrapped the same way, sent to
+  224.0.0.231:8702 and to its subscribers, 100 ms later (version at once)
+  [na] `monitoring.rs` (`StatusQuery`, `answer_status_query`, `publication`).
+  The message layouts are in that file. Released Virgil 0.8.7 answers none of
+  them on 8800 [vcap].
+
+### Heartbeat (224.0.0.233:8708)
+
+Released Virgil 0.8.7 multicasts a heartbeat from UDP port 8700 to
+224.0.0.233:8708 about once a second, from start-up on [vcap]
+`virgil-0.8.7-m3-control-{4,64}ch.pcap`.
+
+Header, 32 bytes [na] `heartbeat.rs` (`HEARTBEAT_PROTOCOL`,
+`HEARTBEAT_HEADER_SIZE`, the id at 8); values [vcap]:
+
+| Offset | Size | Value |
+|---|---|---|
+| 0 | 2 | 0xFFFE |
+| 2 | 2 | total length |
+| 4 | 2 | sequence, +1 per message (shared with the 8702 notices) |
+| 6 | 2 | process, 0 |
+| 8 | 8 | device id |
+| 16 | 8 | `Audinate` |
+| 24 | 8 | 0x0008, 0x0001, 0x1000, 0x0000 |
+
+Then records, each: length (u16, a multiple of 4, the whole record), type
+(u16), extension length (u16), payload length (u16), then the extension (whose
+first word is the message's sequence) and the payload [na] `heartbeat.rs`
+(`parse_heartbeat_records`, `monitoring_payload`). Virgil sends three:
+
+* 0x8001, 16 bytes: extension 4 (sequence, 0), payload 4: the clock frequency
+  offset in parts per billion (i32), 0 on Virgil [na] `heartbeat_clock.rs`;
+  [vcap].
+* 0x8002, signal presence: extension 4, then tx count (u16) at 12, first tx
+  index at 14, rx count at 16, first rx index at 18, offset of the level bytes
+  at 20 (0x18), a zero word at 22, then one level byte per tx and per rx
+  channel, padded to 4 bytes [na] `signal_presence.rs`. Virgil sends 0xFF for
+  every channel (no signal) [vcap]: 32 bytes with 4 × 4 channels, 152 with 64
+  × 64.
+* 0x8003, flow latency: extension 4, then a count (u16) at 12, first index at
+  14, entries offset at 16 (0x18), the sample rate (u32) at 20, then count
+  u32 entries, latency in samples per receive flow [na]
+  `heartbeat_connection_health.rs`. Virgil: count 64 (its receive flows), 48000,
+  all entries 0; 280 bytes [vcap].
+
+So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
+
+### Change notices (224.0.0.231:8702)
+
+After a channel rename or a routing change, released Virgil 0.8.7 multicasts a
+35-byte message from port 8700 to 224.0.0.231:8702 [vcap]
+`virgil-0.8.7-m3-control-4ch.pcap`:
+
+| Offset | Size | Value |
+|---|---|---|
+| 0 | 2 | 0xFFFF |
+| 2 | 2 | 35 |
+| 4 | 2 | sequence (the heartbeat counter) |
+| 6 | 2 | process, 0 |
+| 8 | 8 | device id |
+| 16 | 8 | `Audinate` |
+| 24 | 2 | 0x072A |
+| 26 | 2 | 0x0102 |
+| 28 | 4 | 0 |
+| 32 | 2 | 0x0001 |
+| 34 | 1 | 0x02 after an rx rename; 0x00 after an rx rename reset or a subscribe; 0x08 when a subscription's state changed afterwards, and after a clear |
+
+A tx rename sent no notice. Not decoded further; netaudio does not parse it.
 
 ## 8. Performance facts measured in Virgil
 
