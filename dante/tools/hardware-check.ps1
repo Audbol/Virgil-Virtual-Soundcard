@@ -271,7 +271,14 @@ try {
     Say "     view and of ${Name}'s Device View help."
     Say 'Press Q to stop early (the results are kept).'
     Say ''
-    $proc = Start-Process -FilePath $sine -ArgumentList '--trace', "`"$requests`"", $ip, $Name, $Tx, $Rx, $secs -NoNewWindow -PassThru `
+    # The adapter's link speed in Mbit/s, which vd-test reports to Dante Controller.
+    $speed = 0
+    $ifIndex = (Get-NetIPAddress -IPAddress $ip -ErrorAction SilentlyContinue | Select-Object -First 1).InterfaceIndex
+    if ($ifIndex) {
+        $adapter = Get-NetAdapter -InterfaceIndex $ifIndex -ErrorAction SilentlyContinue
+        if ($adapter -and $adapter.Speed) { $speed = [int64]($adapter.Speed / 1000000) }
+    }
+    $proc = Start-Process -FilePath $sine -ArgumentList '--trace', "`"$requests`"", '--speed', $speed, $ip, $Name, $Tx, $Rx, $secs -NoNewWindow -PassThru `
         -RedirectStandardOutput $sineOut -RedirectStandardError $sineErr
     $start = Get-Date
     $sample = [Math]::Min(20, [Math]::Max(5, [int]($secs / 3)))

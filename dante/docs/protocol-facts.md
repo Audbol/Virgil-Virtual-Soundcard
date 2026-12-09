@@ -994,6 +994,21 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
   Config tab stayed on "Retrieving model information" [hw]
   `captures/owner-shop/elite1-2026-12-09-notes.txt` (run 2; the owner's
   screenshots). So answer whatever the revision.
+* With those answered (any revision), Dante Controller on that PC showed
+  our device in its routing grid both ways and in Device Info with model
+  name, Dante version and address. Our interface answer then carried link
+  speed 0 and a zero MAC and netmask: Device Info's Primary Link Speed and
+  Network Status's Primary Status read "Unavailable" and the Status tab's
+  MAC 00:00:00:00:00:00 [hw] `captures/owner-shop/elite1-2026-12-09-notes.txt`
+  (run 3). Released Virgil's interface answers there carried 1000 and 10 at
+  offset 36, which Device Info showed as 1Gbps and 10Mbps, an AVIO's 100
+  (100Mbps); each carried its MAC, netmask 255.255.255.0 and the router's
+  address in both the DNS and the gateway words [cap]
+  `captures/owner-shop/elite1-2026-12-09-run2.pcapng`.
+* With 0x0021 unanswered, Clock Status showed Sync red and Device Config's
+  Clocking box stayed on "Retrieving model information"; its sample rate
+  and encoding boxes said the device does not support configuring them
+  [hw] (same notes, run 3).
 * Its interface and clock queries had the bodies in the table, with
   revision 0x073A [cap] (same file, the last run).
 * The answer is an 8702 message with the device's own next sequence number

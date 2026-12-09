@@ -71,3 +71,33 @@
 # Device Info then showed vd-test with no model, versions or address, Clock
 # Status showed Sync red, and its Device Config tab stayed on "Retrieving model
 # information" with "Cannot retrieve Device Latency" (the owner's screenshots).
+
+# ---------------------------------------------------------------------------
+# Run 3, 2026-12-09 12:17 local, after commit 883683e (status queries of any
+# revision answered). No capture kept from it: our own answers only.
+#
+# vd-test's counters (console.txt): the flow from AVIOAI2 ran all 3:45 (late
+# about 3000 a second, no PTP yet), AVIOAO2's flow from vd-test too
+# (keepalives heard 768).
+#   00:15  sent 20672, received 0 (late 0); keepalives sent 0, heard 48
+#   01:00  sent 87349, received 0 (late 128266); keepalives sent 171, heard 202
+#   03:45  sent 330455, received 0 (late 623287); keepalives sent 830, heard 768
+#
+# Requests on the control port (requests.txt): 0x0061, 0x00C1 and 0x0013 once
+# each from 192.168.8.227, all answered; 0x0021 (clock) 27 times from
+# 192.168.8.227 (1.30-230.80 s) and 16 times from 192.168.8.245 (Virgil-CSL-PI4,
+# which also sent ARC requests with protocol 0x27ff), not answered. Dante
+# Controller's ARC 0x3300 was answered 0x0030, every other ARC request 0x0001.
+#
+# What Dante Controller showed (the owner's screenshots): vd-test in the
+# routing grid as transmitter and receiver (its receive row with the green
+# subscription tick); Device Info model "virgil-dante", Dante version 4.1.6.2,
+# address 192.168.8.227, Primary Link Speed "Unavailable", product version
+# blank (as for the three released Virgil devices); Clock Status Sync red,
+# clock source Dante; Network Status primary "Unavailable", latency 4 msec;
+# Device View Status: manufacturer, model and Dante model "virgil-dante",
+# firmware 4.1.6.2, hardware 4.1.3.1, ROM/boot 1.0.0, Unmuted, Sync Disabled,
+# MAC 00:00:00:00:00:00; Device Config: sample rate and encoding "This device
+# does not support ... configuration", latency 4.0 msec (greyed), and the
+# Clocking box (Unicast Delay Requests) "Retrieving model information - please
+# wait..". Elite1's own Dante Via device still had no routing row.

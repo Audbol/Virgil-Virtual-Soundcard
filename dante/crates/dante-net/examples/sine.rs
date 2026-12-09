@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--trace FILE] IFACE_IP NAME TX RX SECS
+//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -23,6 +23,9 @@
 //! `--trace FILE` writes every request a controller sends (ARC, cmc, the
 //! control port and flow control; not mDNS) to FILE with our answer's
 //! result, to find what a controller asks that goes unanswered.
+//! The interface status answer carries the adapter's MAC and netmask and
+//! `--speed` (Mbit/s; 0 shows as "Unavailable" in Dante Controller). The
+//! device id stays the one made from the address.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -35,6 +38,7 @@ use dante_net::device::{Config, Device, Trace};
 use dante_net::sys;
 use dante_proto::conmon::{self, Query};
 use dante_proto::receive::subscription;
+use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
 
 const RATE: u32 = 48_000;
 /// How far ahead of the media clock the generator writes.
@@ -123,6 +127,31 @@ struct Check {
     other: u64,
 }
 
+/// The MAC and netmask of the adapter that has `address`, for the status
+/// answers.
+fn adapter_of(address: Ipv4Addr) -> (Option<[u8; 6]>, Option<Ipv4Addr>) {
+    let Ok(interfaces) = NetworkInterface::show() else {
+        return (None, None);
+    };
+    let Some((interface, netmask)) = interfaces.iter().find_map(|i| {
+        i.addr.iter().find_map(|a| match a {
+            Addr::V4(v4) if v4.ip == address => Some((i, v4.netmask)),
+            _ => None,
+        })
+    }) else {
+        return (None, None);
+    };
+    let mac = interface.mac_addr.as_deref().and_then(|text| {
+        let bytes: Vec<u8> = text
+            .split([':', '-'])
+            .map(|part| u8::from_str_radix(part, 16).ok())
+            .collect::<Option<_>>()?;
+        let mac: [u8; 6] = bytes.try_into().ok()?;
+        (mac != [0; 6]).then_some(mac)
+    });
+    (mac, netmask)
+}
+
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let mut flag = |name: &str| {
@@ -143,9 +172,10 @@ fn main() {
     };
     let tick_us = value("--tick").unwrap_or(1000);
     let delay_us = value("--delay").unwrap_or(0);
+    let speed = value("--speed").unwrap_or(0);
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--trace FILE] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -157,6 +187,14 @@ fn main() {
     config.audio.tick_ns = tick_us * 1000;
     config.audio.send_delay_ns = delay_us * 1000;
     config.trace = trace_file.is_some();
+    config.link.speed_mbps = u32::try_from(speed).unwrap_or(0);
+    let (mac, netmask) = adapter_of(interface);
+    if let Some(mac) = mac {
+        config.link.mac = mac;
+    }
+    if let Some(netmask) = netmask {
+        config.link.netmask = netmask.octets();
+    }
     let mut trace = trace_file.map(|path| {
         std::fs::File::create(&path).unwrap_or_else(|e| {
             eprintln!("sine: {path}: {e}");
