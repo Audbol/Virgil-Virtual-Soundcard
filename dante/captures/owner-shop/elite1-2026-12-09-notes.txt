@@ -34,3 +34,40 @@
  199 s  tx 73116 rx 0 late 20797 gaps 0 missing 0 recv_err 14612 send_err 0  age 0.00 ms  lag 5.27 ms (>1 ms 5840, >2 ms 2380)  ka out 54 in 201  check 0 near 0 wrong 0 silent 0 other 1364334
  202 s  tx 77594 rx 0 late 20797 gaps 0 missing 0 recv_err 18202 send_err 0  age 0.00 ms  lag 1.60 ms (>1 ms 5872, >2 ms 2385)  ka out 54 in 213  check 0 near 0 wrong 0 silent 0 other 1652074
  205 s  tx 82086 rx 0 late 20797 gaps 0 missing 0 recv_err 18202 send_err 0  age 0.00 ms  lag 3.69 ms (>1 ms 5917, >2 ms 2389)  ka out 54 in 225  check 0 near 0 wrong 0 silent 0 other 1940752
+
+# ---------------------------------------------------------------------------
+# Run 2, 2026-12-09 11:53 local, after commit ba31601 (the receiver asks for the
+# advertised frames per packet) with sine --trace. Stopped with Q at 3:35.
+# elite1-2026-12-09-run2.pcapng: every flow-control packet to or from vd-test,
+# and the first two status queries and answers (8700/8702) of each kind per
+# sender and receiver. elite1-2026-12-09-run2-keepalives.pcapng: from the
+# audio sample near the end, the first 12 datagrams AVIOAO2 sent from its media
+# port to vd-test (UDP length 8: no payload) and 4 of vd-test's media packets
+# to it (pktmon kept 128 bytes of each); 69 of those empty datagrams came in
+# the 20.02 s sample.
+#
+# vd-test's counters every 15 s (console.txt): late rose about 2950 a second
+# from 1:00 to 3:30 while its flow from AVIOAI2 (asked for 16 frames per
+# packet) ran, with keepalives sent 4 a second; gaps 0; received 0 (all late:
+# no PTP yet). AVIOAO2 asked vd-test for a flow at capture 98.80 s and kept it.
+#   00:45  sent 64013, received 0 (late 0); keepalives sent 0, heard 173
+#   01:00  sent 86390, received 0 (late 19343); keepalives sent 26, heard 232
+#   02:00  sent 183752, received 0 (late 186193); keepalives sent 248, heard 469
+#   03:30  sent 314803, received 0 (late 456187); keepalives sent 607, heard 778
+#
+# Requests vd-test received (sine --trace, requests.txt), by kind: count,
+# first and last second, socket, sender, protocol or revision, opcode:
+#   144  0.98-237.04 arc     192.168.8.227 0x27ff 0x3000 answered 0x0001
+#    18  8.97-233.04 arc     192.168.8.227 0x27ff 0x1000, 0x2000, 0x2010 answered
+#     4 53.25- 93.71 arc     192.168.8.227 0x27ff 0x3010 answered; 2 x 0x3014 answered
+#     2  1.20-106.11 cmc     192.168.8.227 0x1200 0x1001 answered 0x0001
+#    50  1.20-236.71 control 192.168.8.227:9710  revision 0x0734 operation 0x0061, not answered
+#    16 46.85-179.46 control 192.168.8.227:63843 revision 0x0734 operation 0x0021, not answered
+#    11 106.1-109.42 control 192.168.8.227:62567 revision 0x0735 operation 0x0061, not answered
+#     2 104.99-106.9 arc     192.168.8.227 0x2729 0x1000 0x1002 0x1102 0x2000 0x2010 0x2200
+#                            0x3000 0x3200 0x1100, all answered 0x0001
+# (0x2729 is Dante Controller's protocol id, as on the owner's PC; 0x27ff is another
+# controller on Elite1, probably Sidecar, whose panel showed vd-test.) Dante Controller's
+# Device Info then showed vd-test with no model, versions or address, Clock
+# Status showed Sync red, and its Device Config tab stayed on "Retrieving model
+# information" with "Cannot retrieve Device Latency" (the owner's screenshots).

@@ -89,8 +89,11 @@ pub enum Query {
     Statistics,
 }
 
-/// The status query in `packet`, if it is one with a revision netaudio
-/// accepts for its operation. The body after the operation is not checked.
+/// The status query in `packet`, of any revision: netaudio accepts 0x0731,
+/// 0x073A and 0x073E, Dante software on the owner's shop PC asked with
+/// 0x0734 and 0x0735, and released Virgil and the AVIOs there answered
+/// those with their usual records (`docs/protocol-facts.md` section 7).
+/// The body after the operation is not checked.
 pub fn parse_query(packet: &[u8]) -> Option<Query> {
     if packet.len() < 28
         || u16_at(packet, 0)? != MANUFACTURER
@@ -99,15 +102,12 @@ pub fn parse_query(packet: &[u8]) -> Option<Query> {
     {
         return None;
     }
-    let revision = u16_at(packet, 24)?;
-    let current = matches!(revision, 0x073E | 0x073A);
-    let identity = current || revision == 0x0731;
     match u16_at(packet, 26)? {
-        0x0061 if identity => Some(Query::DanteModel),
-        0x00C1 if identity => Some(Query::MakeModel),
-        0x0013 if current => Some(Query::Interface),
-        0x0021 if current => Some(Query::Clock),
-        0x0041 if current => Some(Query::Statistics),
+        0x0061 => Some(Query::DanteModel),
+        0x00C1 => Some(Query::MakeModel),
+        0x0013 => Some(Query::Interface),
+        0x0021 => Some(Query::Clock),
+        0x0041 => Some(Query::Statistics),
         _ => None,
     }
 }

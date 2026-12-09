@@ -752,6 +752,22 @@ From the field:
   `captures/owner-shop/elite1-2026-12-09-notes.txt`. So a receiver should ask
   for the frames per packet the transmitter advertises.
   **NEEDS CAPTURE**: the AVIO's media, to see the 16 frames on the wire.
+  Asked for 16, it sent about 2950 datagrams a second that our receiver
+  parsed as 16 frames of the flow's slots, for 2.5 minutes, while our
+  keepalives (`13 37`) kept the flow up [hw]
+  `captures/owner-shop/elite1-2026-12-09-notes.txt` (run 2); it answered
+  stops of its current flows header-only with 0x0001 [cap]
+  `captures/owner-shop/elite1-2026-12-09-run2.pcapng`.
+* **An AVIO asking for a flow** (AVIO-DAO2, as receiver of our transmitter)
+  sent 88 bytes: one interface, two slots (tx channel 1 and an empty slot),
+  the block pointer right after the slots, a block whose first byte is 14
+  (words, where netaudio writes 10), then 0x0002, 32 frames per packet and
+  the flow-name pointer, then more bytes (`00 03` among zeros) before its
+  host name (`AVIOAO2-2fc3a0`), its flow name (`1`) and the endpoint
+  `08 02 <its media port> <its address>` on an 8-byte boundary. It took our
+  24-byte reply (flow id 2, generation 2) and 1.7 s later sent a 0x0102
+  remap of that flow with slots 1 and 2 [cap]
+  `captures/owner-shop/elite1-2026-12-09-run2.pcapng`.
 * Asked to stop that first flow 4.2 s after its reply, with no keepalive sent
   to it meanwhile, the AVIO answered header-only, result 0x0103 (netaudio:
   stale generation) [cap] (same file).
@@ -776,6 +792,9 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 
 * **Reverse keepalive**: the receiver sends `KEEPALIVE\0` (10 bytes) back to the
   sender. An empty datagram is also accepted [na] `native_audio/mod.rs`.
+* An AVIO receiving a flow sends the empty form: a UDP datagram with no
+  payload from its media port to the flow's source port, 69 in 20.02 s
+  [cap] `captures/owner-shop/elite1-2026-12-09-run2-keepalives.pcapng`.
 * netaudio's transmitter expects a keepalive within 2 s, with a 5 s grace period
   at start [na] `packages/netaudio-endpoint/src/virtual_endpoint/transmit.rs`.
   It counts only keepalives whose source address and port are the flow's
@@ -947,9 +966,9 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
 
 | Operation | Revisions | Body | Answer |
 |---|---|---|---|
-| 0x0061 Dante model | 0x073E, 0x073A, 0x0731 | 8 bytes: u32 0 at 4 | 0x0060 |
-| 0x0013 interface | 0x073E, 0x073A | 16 bytes: u32 100 at 4, then 8 zero bytes | 0x0011 |
-| 0x0021 clock | 0x073E, 0x073A | 68 bytes: u32 100 at 4, zero words at 8 and 32, zeros from 40 | 0x0020 |
+| 0x0061 Dante model | 0x073E, 0x073A, 0x0731; 0x0734, 0x0735 [cap] | 8 bytes: u32 0 at 4 | 0x0060 |
+| 0x0013 interface | 0x073E, 0x073A; 0x0734 (16-byte body), 0x0735 (8-byte body) [cap] | 16 bytes: u32 100 at 4, then 8 zero bytes | 0x0011 |
+| 0x0021 clock | 0x073E, 0x073A; 0x0734, 0x0735 (40-byte body) [cap] | 68 bytes: u32 100 at 4, zero words at 8 and 32, zeros from 40 | 0x0020 |
 | 0x0041 statistics | 0x073E, 0x073A | 8 bytes: u32 100 at 4 | 0x0040 |
 
 * 0x00C1 asks for make and model: netaudio's `MakeModel` command sends body
@@ -957,6 +976,24 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
   `commands/settings.rs` (`build_make_model`, beside `build_dante_model`
   with 0x0061), `spec/managed.rs` (response opcodes 0x0060 and 0x00C0).
   Dante's monitoring service sent `0x073A, 0x00C1, u32 0` [cap] (see above).
+* **The revision varies with the asker; the answer does not.** Dante software
+  on the owner's shop PC (Dante Controller and Dante Via installed) asked
+  every device with revision 0x0734 (from UDP 9710 and 63843) and 0x0735
+  (from another port): 0x0061, 0x00C1, 0x0013 and 0x0021 of every device,
+  and of the AVIOs only also 0x0075, 0x0077, 0x0081, 0x0083, 0x1006, 0x1008
+  and 0x100A. Released Virgil (record version 0x072A) answered 0x0061,
+  0x00C1, 0x0013 and 0x0021 of both revisions with 0x0060 (232 bytes),
+  0x00C0 (368), 0x0011 (96) and 0x0020 (144); the AVIOs (0x0738) with
+  0x0060 (280), 0x00C0 (368), 0x0011 (96) and 0x0020 (220), and their other
+  answers were 0x0070, 0x0078, 0x0080, 0x0082, 0x1007, 0x1009 and 0x100B;
+  all to 224.0.0.231:8702 [cap]
+  `captures/owner-shop/elite1-2026-12-09-run2.pcapng`.
+* Our device, answering only 0x0731, 0x073A and 0x073E then, was asked
+  0x0061 61 times in 4 minutes and nothing else on the control port; Dante
+  Controller showed it with no model, versions or address and its Device
+  Config tab stayed on "Retrieving model information" [hw]
+  `captures/owner-shop/elite1-2026-12-09-notes.txt` (run 2; the owner's
+  screenshots). So answer whatever the revision.
 * Its interface and clock queries had the bodies in the table, with
   revision 0x073A [cap] (same file, the last run).
 * The answer is an 8702 message with the device's own next sequence number
