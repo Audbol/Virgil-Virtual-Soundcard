@@ -89,6 +89,15 @@ requests for each opcode.
   adapter, the only one in 192.168.1.0/24; the PC also has Tailscale, NordVPN
   and Bluetooth adapters. So the M3 hardware check waits for Dante
   Controller to work there (or on another PC).
+- **Dante Controller read it once, then gave up** (before the fix below): a
+  controller on that PC, most likely Dante Controller, read vd-test with
+  protocol 0x2729 and ended with a bare 0x1100, which we refused as too short
+  (0x0022, netaudio's rule); it retried once and stopped. We now answer a
+  bare 0x1100 as released Virgil does (success, 110 zero bytes).
+- **FlowPatch holds Dante's 8702** (and the PTP ports 319/320) while it
+  runs, so Dante Controller's monitoring service cannot bind 8702 until
+  FlowPatch closes. Ruled out as the cause of the dialog: it stays after a
+  restart of that service with FlowPatch closed.
 - **FlowPatch sees it.** FlowPatch (the owner's controller) on the same PC
   lists vd-test online as 4x4, model virgil-dante, beside the household PC (Dante
   Virtual Soundcard) and Virgil-household-PC, and its routing check finds no
