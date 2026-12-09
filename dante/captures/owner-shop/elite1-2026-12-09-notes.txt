@@ -247,3 +247,19 @@
 # 192.168.8.227 (Elite1's own Dante software) UDP 9710 (3), 50709 (4) and
 # 52167 (56), and from 192.168.8.245 UDP 54387 (56); first at 1.27, 3.27,
 # 6.27 s, then bursts about 0.7 s apart about every 43 s. Unanswered.
+#
+# Run 9, 2026-12-09 late afternoon, kit 9 (commit d7ae40b: the clock answer
+# 0x0020). Only screenshots came back.
+# Clock Status: vd-test Sync GREEN, Clock Source Dante, Primary/Secondary v1
+# and v2 Multicast N/A, Preferred Leader and Enable Sync To External
+# unticked. Header: "Primary Leader Clocks: AVIOAI2-61b6ac, Unknown Device*"
+# (as before). All other devices as in run 7.
+# vd-test's Device View, Status: Manufacturer virgil-dante, Model Name
+# virgil-dante, Dante Model virgil-dante, Firmware 4.1.6.2, Hardware 4.1.3.1,
+# ROM/Boot 1.0.0; Mute Status Unmuted, Sync Status Locked, External Word
+# Clock No, Preferred No, Frequency Offset 23 ppm; interface P, 1G,
+# 192.168.8.227, AC:E2:D3:16:38:24, Tx/Rx Utilization N/A, Errors N/A.
+# Device Config: Sample Rate, Pull-up and Encoding "This device does not
+# support ... configuration"; Clocking: Unicast Delay Requests, "This
+# device does not support Unicast Delay Requests configuration"; Device
+# Latency 4.0 msec (greyed); Reboot and Factory Reset greyed.

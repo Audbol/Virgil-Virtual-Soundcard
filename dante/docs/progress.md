@@ -124,6 +124,11 @@ once a second: 2 and 2 for the first 2 s, then 3 and 3, stratum 159,
 master and grandmaster Virgil's uuid, -1850 to +434 ppb (both on one
 host).
 
+Kit 9 at the shop (run 9): Dante Controller's Clock Status showed our
+Sync **green** for the first time, the Status tab "Sync Status: Locked"
+and "Frequency Offset: 23 ppm", and Device Config's Clocking box loaded
+(it had stayed on "Retrieving model information").
+
 ### Fuzzing
 
 `fuzz/fuzz_targets/ptp.rs`: the parser, and a follower fed any messages at
@@ -138,10 +143,11 @@ any times: 5,149,986 runs in 301 s on Windows, no crash.
   make some received packets late. Released Virgil on a Pi shows 10.4 ms
   against 2 ms there, all red. Sending once a packet's first frame is due
   (about 0.5 ms sooner) would move our values down; not done.
-- **Clock status at the shop**: whether Dante Controller's Clock Status
-  shows our Sync green with the clock answer (kit 9).
-- Kernel receive timestamps (`SO_TIMESTAMPNS` on Linux, `SIO_TIMESTAMPING`
-  on Windows), a PTP leader of our own, and `vg_dante_set_clock_master`.
+- **A PTP leader of our own** and `vg_dante_set_clock_master` (the rest of
+  M5); kernel receive timestamps (`SO_TIMESTAMPNS` on Linux,
+  `SIO_TIMESTAMPING` on Windows).
+- The statistics answer (0x0041): Dante Controller's Status tab shows our
+  Tx and Rx utilization and errors as N/A.
 
 ### How to run it
 

@@ -1162,9 +1162,23 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
   "Primary Leader Clocks: AVIOAI2-61b6ac, Unknown Device*" [hw] the
   owner's screenshot, 2026-12-09 (run 7). AVIO-DAO2's Status tab showed
   Frequency Offset 1 ppm (run 8). Our device did not answer 0x0021, and
-  its Sync was red (runs 3 to 8). **NEEDS CAPTURE**: the sign of the
-  frequency offset against the leader, and what an AVIO answers before it
-  has locked.
+  its Sync was red (runs 3 to 8). **NEEDS CAPTURE**: which sign an AVIO
+  gives its frequency offset against the leader, and what it answers
+  before it has locked.
+* With our clock answer (kit 9: 3 and 3, stratum 159, our MAC, the leader's
+  uuid as master and grandmaster, 6 bytes each, +20 to +25 ppm), Dante
+  Controller showed our device's Sync green, Clock Source Dante, Primary
+  and Secondary v1 and v2 Multicast N/A (as for released Virgil),
+  Preferred Leader and Enable Sync To External unticked; the header still
+  read "Primary Leader Clocks: AVIOAI2-61b6ac, Unknown Device*". Its Device
+  View, Status tab: Mute Status Unmuted, Sync Status Locked, External Word
+  Clock No, Preferred No, Frequency Offset 23 ppm. Device Config, Clocking:
+  "Unicast Delay Requests", "This device does not support Unicast Delay
+  Requests configuration" (before: "Retrieving model information"); Device
+  Latency 4.0 msec, greyed. The Status tab's Tx and Rx Utilization and
+  Errors read N/A (statistics, 0x0041, unanswered; an AVIO's showed
+  5 Kbps, 3 Mbps and 0) [hw] the owner's screenshots, 2026-12-09 (notes,
+  run 9).
 * How often: in run 7 (15 minutes) every device on the shop network sent a
   clock answer every 15 to 48 s, 29 each; our device was asked 0x0021 119
   times (64-byte queries), by Dante software on Elite1 itself (from UDP
