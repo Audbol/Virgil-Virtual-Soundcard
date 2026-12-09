@@ -106,3 +106,4 @@ One line per file: path, author, sources used.
 | crates/dante-net/Cargo.toml: `libc` 0.2 on Linux | M4 session | crates.io, MIT OR Apache-2.0 |
 | crates/dante-net/examples/sine.rs | M4 session | none |
 | tools/audio-bench.sh, tools/alsa_sine.py | M4 session | none (the bench scripts; Python's ctypes on libasound, documented ALSA calls); Virgil's `setup-alsa.sh` from its Linux release asset is run, not read |
+| tools/hardware-check.ps1 | M4 session | none (the hardware-check kit's script: runs the `sine` and `discover` examples, records with Windows' pktmon, documented cmdlets only) |
