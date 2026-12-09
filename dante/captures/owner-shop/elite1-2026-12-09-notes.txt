@@ -101,3 +101,20 @@
 # does not support ... configuration", latency 4.0 msec (greyed), and the
 # Clocking box (Unicast Delay Requests) "Retrieving model information - please
 # wait..". Elite1's own Dante Via device still had no routing row.
+
+# ---------------------------------------------------------------------------
+# Run 4, 2026-12-09 12:30 local, after commit 358a39c (sine reports the
+# adapter's MAC, netmask and --speed). No capture kept.
+#
+# vd-test's interface answer (from control.pcapng): link speed 1000, MAC
+# ac:e2:d3:16:38:24 (Elite1's Intel I219-LM "Ethernet"), address
+# 192.168.8.227, netmask 255.255.255.0. Dante Controller then showed vd-test's
+# Primary Link Speed and Primary Status as 1Gbps (the owner's screenshots).
+# Device Config unchanged (Clocking box "Retrieving model information"); the
+# Transmit tab listed channels 01-08 with no multicast flows.
+#
+# Counters: 05:16  sent 464144, received 0 (late 853408); keepalives sent
+# 1135, heard 1077. Requests: as in run 3; the clock query 0x0021 asked 39
+# times by 192.168.8.227 and 24 by 192.168.8.245, not answered; ARC 0x3300
+# answered 0x0030. (The trace's one "flow from 192.168.8.181, not answered"
+# in runs 3 and 4 is the AVIO's reply to our own flow request.)
