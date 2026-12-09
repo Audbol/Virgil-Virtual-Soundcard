@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
+//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -26,8 +26,9 @@
 //! The interface status answer carries the adapter's MAC and netmask and
 //! `--speed` (Mbit/s; 0 shows as "Unavailable" in Dante Controller). The
 //! device id stays the one made from the address.
-//! The device follows the network's PTP leader (`--no-ptp`: TAI instead) and
-//! the status line shows the follower; on the bench, where released Virgil
+//! The device follows the network's PTP leader (`--no-ptp`: TAI instead;
+//! `--ptp-lead`: it leads, as released Virgil does, when no better leader
+//! is heard for 3 s) and the status line shows the follower or the leader; on the bench, where released Virgil
 //! leads with TAI, `tai` is how far our media clock is from it.
 //! `--delay US` sends each frame at its media time + US (default 0, as the
 //! device does; negative sends ahead). `--sweep SECS` steps it through -3, -1, 0,
@@ -146,6 +147,17 @@ fn ptp_text(d: &Device) -> String {
     let Some(f) = d.ptp() else {
         return "ptp off".into();
     };
+    if let Some(lead) = d.ptp_lead().filter(|_| d.ptp_leading()) {
+        let s = lead.stats();
+        let u = lead.leader().source.uuid;
+        return format!(
+            "ptp Leading {:02x}{:02x}{:02x}{:02x}{:02x}{:02x} syncs {} delay 0.0 us offset +0.0 us rate +0.00 ppm steps {} answered {}",
+            u[0], u[1], u[2], u[3], u[4], u[5],
+            s.syncs,
+            f.stats().steps,
+            s.delay_resps,
+        );
+    }
     let s = f.stats();
     let leader = f.leader().map_or("none".into(), |l| {
         let u = l.source.uuid;
@@ -206,6 +218,7 @@ fn main() {
     let sine = flag("--no-sine").is_none();
     let check = flag("--no-check").is_none();
     let ptp = flag("--no-ptp").is_none();
+    let ptp_lead = flag("--ptp-lead").is_some();
     let trace_file = args.iter().position(|a| a == "--trace").map(|i| {
         args.remove(i);
         args.remove(i)
@@ -221,7 +234,7 @@ fn main() {
     let speed = value("--speed").unwrap_or(0);
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -243,6 +256,7 @@ fn main() {
     .min(config.audio.send_delay_ns);
     config.trace = trace_file.is_some();
     config.ptp = ptp;
+    config.ptp_lead = ptp_lead;
     config.link.speed_mbps = u32::try_from(speed).unwrap_or(0);
     let (mac, netmask) = adapter_of(interface);
     if let Some(mac) = mac {

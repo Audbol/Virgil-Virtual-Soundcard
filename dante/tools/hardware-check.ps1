@@ -34,6 +34,9 @@ param(
     # Step vd-test's send timing (-3, -1, 0, +1, +2, +3 ms against the media
     # time) every this many seconds, to see how receivers report it.
     [int]$Sweep = 0,
+    # vd-test may lead PTP (as released Virgil does) when no better leader
+    # is heard; with an AVIO on the network it keeps following the AVIO.
+    [switch]$PtpLead,
     # No questions and no Explorer window: for running it over SSH.
     [switch]$Unattended
 )
@@ -302,6 +305,7 @@ try {
     }
     $sineArgs = @('--trace', "`"$requests`"", '--speed', $speed)
     if ($Sweep -gt 0) { $sineArgs += @('--sweep', $Sweep) }
+    if ($PtpLead) { $sineArgs += @('--ptp-lead') }
     $proc = Start-Process -FilePath $sine -ArgumentList ($sineArgs + @($ip, $Name, $Tx, $Rx, $secs)) -NoNewWindow -PassThru `
         -RedirectStandardOutput $sineOut -RedirectStandardError $sineErr
     $start = Get-Date

@@ -63,6 +63,8 @@ pub mod opcode {
     pub const INTERFACE: u16 = 0x0011;
     /// Clock status: PTP state, frequency offset, uuids.
     pub const CLOCK: u16 = 0x0020;
+    /// Interface statistics: bytes per second and errors.
+    pub const STATISTICS: u16 = 0x0040;
 }
 
 /// The record version netaudio's endpoint writes in its status answers
@@ -76,11 +78,15 @@ const PENDING_LIMIT: usize = 16;
 const INTERFACE_LEN: usize = 96;
 /// Released Virgil's clock answer: 144 bytes [cap].
 const CLOCK_LEN: usize = 144;
+/// netaudio's endpoint's statistics answer: 24 + 64 bytes [na].
+const STATISTICS_LEN: usize = 88;
 /// The stratum the shop's followers reported, AVIOs and released Virgil
 /// alike [cap].
 const FOLLOWER_STRATUM: u8 = 159;
 /// netaudio's endpoint's stratum without a PTP data set [na].
 const NO_STRATUM: u8 = 255;
+/// The stratum released Virgil leads with [vcap].
+const LEADER_STRATUM: u8 = 254;
 
 /// What a status query on the control port asks for
 /// (`docs/protocol-facts.md` section 7, "Status queries and their answers").
@@ -94,7 +100,7 @@ pub enum Query {
     Interface,
     /// 0x0021, answered with 0x0020.
     Clock,
-    /// 0x0041 (0x0040); not answered yet.
+    /// 0x0041, answered with 0x0040.
     Statistics,
 }
 
@@ -272,6 +278,8 @@ pub enum ClockState {
     Locking,
     /// Locked to its leader.
     Locked,
+    /// Leading the domain itself.
+    Leading,
 }
 
 /// What a device says about its clock: the 0x0020 answer and the
@@ -289,6 +297,20 @@ pub struct ClockStatus {
     pub grandmaster: [u8; 6],
     /// Frequency offset, ppb.
     pub frequency_ppb: i32,
+}
+
+/// What a device says about its network interface's traffic in its 0x0040
+/// answer (`docs/protocol-facts.md` section 7, "The statistics answer").
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Statistics {
+    /// Bytes sent per second.
+    pub tx_bytes_per_second: u32,
+    /// Bytes received per second.
+    pub rx_bytes_per_second: u32,
+    /// Send errors so far.
+    pub tx_errors: u32,
+    /// Receive errors so far.
+    pub rx_errors: u32,
 }
 
 /// Where a [`Monitor`] packet goes.
@@ -310,6 +332,7 @@ pub struct Monitor {
     identity: Identity,
     link: Option<Link>,
     clock: Option<ClockStatus>,
+    statistics: Option<Statistics>,
     sequence: u16,
     started: bool,
     next_heartbeat: Option<u64>,
@@ -332,6 +355,7 @@ impl Monitor {
             identity,
             link: None,
             clock: None,
+            statistics: None,
             sequence: 0,
             started: false,
             next_heartbeat: Some(0),
@@ -352,11 +376,17 @@ impl Monitor {
         self.clock = Some(clock);
     }
 
+    /// Sets the traffic the 0x0040 answer reports. Without it, statistics
+    /// queries are not answered.
+    pub fn set_statistics(&mut self, statistics: Statistics) {
+        self.statistics = Some(statistics);
+    }
+
     /// Takes a status query that came in at `now` and returns whether it
     /// will be answered: the Dante model and make-and-model at once, the
-    /// interface and the clock [`STATUS_DELAY`] later (with the link and
-    /// clock set by then). Statistics queries are not answered yet, nor
-    /// anything after [`Monitor::stop`].
+    /// interface, clock and statistics [`STATUS_DELAY`] later (with the
+    /// link, clock or statistics set by then). Nothing is answered after
+    /// [`Monitor::stop`].
     pub fn on_query(&mut self, now: u64, query: Query) -> bool {
         if self.next_heartbeat.is_none() {
             return false;
@@ -364,10 +394,11 @@ impl Monitor {
         let packet = match query {
             Query::DanteModel => self.dante_model(),
             Query::MakeModel => self.make_model(),
-            Query::Interface | Query::Clock => {
+            Query::Interface | Query::Clock | Query::Statistics => {
                 let known = match query {
                     Query::Interface => self.link.is_some(),
-                    _ => self.clock.is_some(),
+                    Query::Clock => self.clock.is_some(),
+                    _ => self.statistics.is_some(),
                 };
                 if !known || self.pending.len() >= PENDING_LIMIT {
                     return false;
@@ -375,7 +406,6 @@ impl Monitor {
                 self.pending.push_back((now + STATUS_DELAY, query));
                 return true;
             }
-            Query::Statistics => return false,
         };
         self.out.push_back((Group::Status, packet));
         true
@@ -405,16 +435,17 @@ impl Monitor {
         }
     }
 
-    /// Queues a heartbeat and the interface and clock answers that are due.
+    /// Queues a heartbeat and the status answers that are due.
     pub fn poll(&mut self, now: u64, control: &Control) {
         while let Some(&(at, query)) = self.pending.front() {
             if now < at {
                 break;
             }
             self.pending.pop_front();
-            let packet = match (query, self.link, self.clock) {
-                (Query::Interface, Some(link), _) => self.interface(&link),
-                (Query::Clock, _, Some(clock)) => self.clock(&clock),
+            let packet = match (query, self.link, self.clock, self.statistics) {
+                (Query::Interface, Some(link), _, _) => self.interface(&link),
+                (Query::Clock, _, Some(clock), _) => self.clock(&clock),
+                (Query::Statistics, _, _, Some(s)) => self.statistics(&s),
                 _ => continue,
             };
             self.out.push_back((Group::Status, packet));
@@ -584,6 +615,8 @@ impl Monitor {
             ClockState::Listening => (2u16, 6u16, NO_STRATUM),
             ClockState::Locking => (2, 2, NO_STRATUM),
             ClockState::Locked => (3, 3, FOLLOWER_STRATUM),
+            // As the AVIO leading at the shop answered [cap].
+            ClockState::Leading => (2, 6, LEADER_STRATUM),
         };
         put(&mut buf, r + 8, &clock_state.to_be_bytes());
         put(&mut buf, r + 10, &servo.to_be_bytes());
@@ -592,6 +625,28 @@ impl Monitor {
         put(&mut buf, r + 20, &clock.uuid);
         put(&mut buf, r + 28, &clock.master);
         put(&mut buf, r + 36, &clock.grandmaster);
+        buf
+    }
+
+    /// Builds the next 0x0040 (statistics) message for one interface, as
+    /// netaudio's endpoint sends it [na]: one group of one record, both
+    /// capabilities (utilization and errors).
+    pub fn statistics(&mut self, s: &Statistics) -> Vec<u8> {
+        let mut buf = self.message_version(STATISTICS_LEN, STATUS_VERSION, opcode::STATISTICS);
+        let r = 24;
+        put(&mut buf, r + 8, &1u16.to_be_bytes()); // groups
+        put(&mut buf, r + 10, &36u16.to_be_bytes()); // the group
+        put(&mut buf, r + 12, &16u16.to_be_bytes()); // the header record
+        put(&mut buf, r + 16, &20u16.to_be_bytes());
+        buf[r + 20] = 1;
+        put(&mut buf, r + 32, &3u32.to_be_bytes()); // capabilities
+        put(&mut buf, r + 36, &1u16.to_be_bytes()); // records in the group
+        put(&mut buf, r + 38, &40u16.to_be_bytes()); // the record
+        put(&mut buf, r + 40, &s.tx_bytes_per_second.to_be_bytes());
+        put(&mut buf, r + 44, &s.rx_bytes_per_second.to_be_bytes());
+        put(&mut buf, r + 48, &s.tx_errors.to_be_bytes());
+        put(&mut buf, r + 52, &s.rx_errors.to_be_bytes());
+        put(&mut buf, r + 58, &1u16.to_be_bytes()); // status
         buf
     }
 

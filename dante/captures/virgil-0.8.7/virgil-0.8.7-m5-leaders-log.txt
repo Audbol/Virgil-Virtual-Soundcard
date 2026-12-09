@@ -1,0 +1,15 @@
+# Released Virgil 0.8.7's log, two runs on the netns bench (2026-12-09).
+# Run 1 (virgil-0.8.7-m5-two-leaders.pcap): Virgil in vd-a (10.77.0.1, a2:0c:70:9c:db:d5) as leader;
+# 8 s later our sine --ptp-lead in vd-b (10.77.0.2, 36:b9:4f:95:46:59).
+17:00:30 [info] ptp: receive timestamps from the kernel, send timestamps from the kernel where the driver provides them
+17:00:30 [info] ptp: PTPv1 on 10.77.0.1 subdomain _DFLT, clock id a2:0c:70:9c:db:d5 (may act as master)
+17:00:34 [info] ptp: no master found, acting as PTPv1 master (stratum 254)
+17:00:41 [info] ptp: hearing 10.77.0.2 (clock 36:b9:4f:95:46:59, subdomain _DFLT, message 0, 124 bytes)
+17:00:41 [info] ptp: better master 36:b9:4f:95:46:59 appeared, leaving master role
+17:00:41 [info] ptp: following master 36:b9:4f:95:46:59 (stratum 254)
+# Run 2 (virgil-0.8.7-m5-follows-ours.pcap): our sine --ptp-lead in vd-a (10.77.0.1, d2:c1:c5:98:22:29);
+# 10 s later Virgil in vd-b (10.77.0.2, 5e:32:e7:c8:fe:6a) as leader.
+17:01:44 [info] ptp: receive timestamps from the kernel, send timestamps from the kernel where the driver provides them
+17:01:44 [info] ptp: PTPv1 on 10.77.0.2 subdomain _DFLT, clock id 5e:32:e7:c8:fe:6a (may act as master)
+17:01:44 [info] ptp: hearing 10.77.0.1 (clock d2:c1:c5:98:22:29, subdomain _DFLT, message 0, 124 bytes)
+17:01:44 [info] ptp: following master d2:c1:c5:98:22:29 (stratum 254)

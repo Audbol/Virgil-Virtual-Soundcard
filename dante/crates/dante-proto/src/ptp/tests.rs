@@ -96,7 +96,11 @@ fn parses_an_avio_leading() {
     assert_eq!(
         req.body,
         Body::DelayReq {
-            origin: 161_262 * NS + 0x2b6f_aa88
+            origin: 161_262 * NS + 0x2b6f_aa88,
+            parent: PortId {
+                uuid: AVIO,
+                port: 1
+            },
         }
     );
 }
@@ -445,4 +449,213 @@ fn answers_only_to_its_own_delay_req() {
     // Not due again for a second.
     assert!(f.poll_delay_req(t + 500_000_000, &mut out).is_none());
     assert!(f.poll_delay_req(t + NS, &mut out).is_some());
+}
+
+/// Released Virgil 0.8.7's uuid when it led on the bench.
+const BENCH_LEADER: [u8; 6] = [0x96, 0x85, 0xd2, 0x2d, 0x37, 0xe3];
+
+#[test]
+fn writes_what_released_virgil_leads_with() {
+    let me = PortId {
+        uuid: BENCH_LEADER,
+        port: 1,
+    };
+    let mut out = [0u8; 128];
+    let mut counts = [0; 3];
+    for port in [EVENT_PORT, GENERAL_PORT] {
+        for packet in udp_payloads(MEDIA_2CH, port) {
+            let m = parse(packet).unwrap();
+            if m.header.source != me {
+                continue;
+            }
+            let n = match m.body {
+                Body::Sync { .. } => {
+                    counts[0] += 1;
+                    write_sync(&mut out, &leader_of(packet)).unwrap()
+                }
+                Body::FollowUp {
+                    associated,
+                    precise,
+                } => {
+                    counts[1] += 1;
+                    write_follow_up(&mut out, me, associated, precise).unwrap()
+                }
+                Body::DelayResp {
+                    receipt,
+                    requester,
+                    requester_sequence,
+                } => {
+                    counts[2] += 1;
+                    write_delay_resp(&mut out, me, receipt, requester, requester_sequence).unwrap()
+                }
+                Body::DelayReq { .. } => unreachable!("the leader asks nobody"),
+            };
+            assert_eq!(&out[..n], packet, "{:?}", m.body);
+        }
+    }
+    assert_eq!(counts, [39, 39, 10]);
+    // Our own leader fields are released Virgil's.
+    let lead = Lead::new(me, 0);
+    let sync = udp_payloads(MEDIA_2CH, EVENT_PORT)
+        .into_iter()
+        .find(|p| p[32] == 0)
+        .unwrap();
+    let mut theirs = leader_of(sync);
+    theirs.grandmaster.sequence = 0;
+    assert_eq!(lead.leader(), theirs);
+    assert_eq!(write_sync(&mut [0; 123], &theirs), Err(Error::NoSpace));
+}
+
+#[test]
+fn leads_four_times_a_second_and_answers_delay_req() {
+    let me = me();
+    let mut lead = Lead::new(me, 1_000);
+    let mut out = [0u8; 128];
+    assert_eq!(lead.next_timeout(), 1_000);
+    assert!(lead.poll_sync(999, &mut out).is_none());
+    // No Follow_Up before a Sync.
+    assert!(lead.follow_up(5, &mut out).is_none());
+    let n = lead.poll_sync(1_000, &mut out).unwrap();
+    let sync = parse(&out[..n]).unwrap();
+    assert_eq!((sync.header.source, sync.header.flags), (me, ASSIST));
+    let n = lead.follow_up(7 * NS + 3, &mut out).unwrap();
+    assert_eq!(
+        parse(&out[..n]).unwrap().body,
+        Body::FollowUp {
+            associated: sync.header.sequence,
+            precise: 7 * NS + 3
+        }
+    );
+    assert!(lead.follow_up(8, &mut out).is_none(), "one per Sync");
+    assert_eq!(lead.next_timeout(), 1_000 + NS / 4);
+    assert!(lead.poll_sync(NS / 4, &mut out).is_none());
+    assert!(lead.poll_sync(1_000 + NS / 4, &mut out).is_some());
+    // After a long pause the next one is 250 ms after now.
+    assert!(lead.poll_sync(10 * NS, &mut out).is_some());
+    assert_eq!(lead.next_timeout(), 10 * NS + NS / 4);
+    assert_eq!(lead.stats().syncs, 3);
+
+    // A Delay_Req to us is answered with when it came; one to another
+    // leader, or our own, is not.
+    let mut f = Follower::new(PortId { uuid: PI4, port: 1 });
+    let mut req = [0u8; 128];
+    let n = write_delay_req(&mut req, PortId { uuid: PI4, port: 1 }, 9, &lead.leader()).unwrap();
+    assert!(lead.on_packet(42 * NS, &req[..n]));
+    assert_eq!(lead.next_timeout(), i64::MIN);
+    let n2 = write_delay_req(
+        &mut out,
+        PortId { uuid: PI4, port: 1 },
+        10,
+        &leader_of(&hex(AVIO_SYNC)),
+    )
+    .unwrap();
+    assert!(!lead.on_packet(43 * NS, &out[..n2]));
+    let mine = write_delay_req(&mut out, me, 11, &lead.leader()).unwrap();
+    assert!(!lead.on_packet(43 * NS, &out[..mine]));
+    let n = lead.poll_delay_resp(&mut out).unwrap();
+    assert_eq!(
+        parse(&out[..n]).unwrap().body,
+        Body::DelayResp {
+            receipt: 42 * NS,
+            requester: PortId { uuid: PI4, port: 1 },
+            requester_sequence: 9
+        }
+    );
+    assert!(lead.poll_delay_resp(&mut out).is_none());
+    // Bounded.
+    for i in 0..10 {
+        let n =
+            write_delay_req(&mut req, PortId { uuid: PI4, port: 1 }, i, &lead.leader()).unwrap();
+        lead.on_packet(i64::from(i), &req[..n]);
+    }
+    let s = lead.stats();
+    assert_eq!((s.delay_resps, s.dropped), (1, 2));
+    assert_eq!(
+        core::iter::from_fn(|| lead.poll_delay_resp(&mut out)).count(),
+        8
+    );
+    // Nothing for a follower in our Delay_Resp to someone else.
+    assert!(!f.on_packet(0, &out[..60]));
+}
+
+#[test]
+fn a_follower_locks_to_our_leader() {
+    // Our leader's PTP time runs 30 ppm fast against the follower's
+    // monotonic clock and 5 s ahead; 40 us each way, receive lag up to
+    // 20 us.
+    let ptp = |mono: i64| mono + 5 * NS + (mono as f64 * 30e-6) as i64;
+    let me = PortId {
+        uuid: [2, 0, 0, 0, 0, 9],
+        port: 1,
+    };
+    let mut lead = Lead::new(me, 0);
+    let mut f = Follower::new(PortId { uuid: PI4, port: 1 });
+    let mut out = [0u8; 128];
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut lag = move || {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        (seed >> 8) as i64 % 20_000
+    };
+    let mut worst = 0;
+    let mut t = 0;
+    while t < 30 * NS {
+        let n = lead.poll_sync(t, &mut out).unwrap();
+        let arrive = t + 40_000 + lag();
+        f.on_packet(arrive, &out[..n]);
+        let n = lead.follow_up(ptp(t), &mut out).unwrap();
+        f.on_packet(arrive + 50_000, &out[..n]);
+        let now = arrive + 100_000;
+        if let Some(n) = f.poll_delay_req(now, &mut out) {
+            let reached = now + 40_000 + lag();
+            assert!(lead.on_packet(ptp(reached), &out[..n]));
+            let n = lead.poll_delay_resp(&mut out).unwrap();
+            f.on_packet(reached + 40_000 + lag(), &out[..n]);
+        }
+        if t > 12 * NS {
+            let error = f.clock().unwrap().ptp(t) - ptp(t);
+            worst = worst.max(error.abs());
+        }
+        t = lead.next_timeout();
+    }
+    assert_eq!(f.state(), State::Locked);
+    assert_eq!(f.leader().unwrap().source, me);
+    assert!(worst < 10_000, "error {worst} ns");
+    assert!(
+        (35_000..=45_000).contains(&f.stats().delay_ns),
+        "{:?}",
+        f.stats()
+    );
+}
+
+#[test]
+fn a_leader_follows_only_better_leaders() {
+    // We lead as released Virgil does (stratum 254): an AVIO (157) is
+    // better, a released Virgil with a higher uuid is not.
+    let lead = Lead::new(me(), 0);
+    let mut f = Follower::new(me());
+    f.set_own(Some(lead.leader()));
+    let bench = udp_payloads(MEDIA_2CH, EVENT_PORT);
+    let mut virgil = bench.iter().find(|p| p[32] == 0).unwrap().to_vec();
+    virgil[34..36].copy_from_slice(&0u16.to_be_bytes());
+    virgil[40..44].copy_from_slice(&5u32.to_be_bytes());
+    assert!(!f.on_packet(0, &virgil));
+    assert_eq!(f.leader(), None);
+    let mut avio = hex(AVIO_SYNC);
+    avio[34..36].copy_from_slice(&0u16.to_be_bytes());
+    assert!(f.on_packet(1_000, &avio));
+    assert_eq!(f.leader().unwrap().source.uuid, AVIO);
+    // Without our own fields any leader will do; with them set again while
+    // following a worse one, it is dropped.
+    let mut g = Follower::new(me());
+    assert!(g.on_packet(0, &virgil));
+    g.set_own(Some(lead.leader()));
+    assert_eq!((g.leader(), g.state()), (None, State::Listening));
+    // A released Virgil with a lower uuid than ours wins the tie.
+    let mut low = virgil.clone();
+    low[22..28].copy_from_slice(&[0, 0, 0, 0, 0, 1]);
+    low[54..60].copy_from_slice(&[0, 0, 0, 0, 0, 1]);
+    assert!(g.on_packet(2_000, &low));
+    assert_eq!(g.leader().unwrap().source.uuid, [0, 0, 0, 0, 0, 1]);
 }

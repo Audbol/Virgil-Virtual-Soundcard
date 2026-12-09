@@ -21,13 +21,13 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use dante_proto::arc;
-use dante_proto::conmon::{self, ClockState, ClockStatus, Group, Link, Monitor};
+use dante_proto::conmon::{self, ClockState, ClockStatus, Group, Link, Monitor, Statistics};
 use dante_proto::control::{Control, Event};
 use dante_proto::discovery::{self, ChanInfo, TxChannel};
 use dante_proto::flow;
 use dante_proto::mdns::{self, Browser, Endpoint, Responder};
 use dante_proto::media::{self, Encoding};
-use dante_proto::ptp::{self, Follower, PortId};
+use dante_proto::ptp::{self, Follower, Lead, PortId};
 use dante_proto::receive::{self, Location};
 use dante_proto::transmit::{self, Transmitter};
 
@@ -133,7 +133,16 @@ pub struct Config {
     /// [`AudioSettings::clock`] (`docs/protocol-facts.md` section 6). Turn
     /// it off when the caller publishes the clock itself.
     pub ptp: bool,
+    /// Also leads the PTP domain, as released Virgil leads
+    /// (`docs/protocol-facts.md` section 6), when no better leader (any
+    /// AVIO) has been heard for [`PTP_LISTEN`]: our media clock's time goes
+    /// out four times a second and Delay_Req are answered. With `ptp` only.
+    pub ptp_lead: bool,
 }
+
+/// How long a device that may lead listens for a better leader first, and
+/// how long a leader it follows may stay silent: the follower's timeout.
+pub const PTP_LISTEN: Duration = Duration::from_secs(3);
 
 impl Config {
     /// The standard ports, and an id made of `vd`, two zero bytes and the
@@ -158,6 +167,7 @@ impl Config {
             audio: AudioSettings::default(),
             trace: false,
             ptp: true,
+            ptp_lead: false,
         }
     }
 }
@@ -239,7 +249,19 @@ enum Incoming {
 /// The PTP follower and the socket its Delay_Req go out on.
 struct Ptp {
     follower: Follower,
+    /// Sends Sync and Delay_Req (UDP 319).
     socket: UdpSocket,
+    /// Sends Follow_Up and Delay_Resp (UDP 320), as released Virgil does.
+    general: UdpSocket,
+    lead: Option<Lead>,
+}
+
+impl Ptp {
+    /// Whether we lead now: we may, we have started, and no better leader
+    /// is being followed.
+    fn leading(&self) -> bool {
+        self.follower.leader().is_none() && self.lead.as_ref().is_some_and(|l| l.stats().syncs > 0)
+    }
 }
 
 /// A running device.
@@ -276,6 +298,9 @@ pub struct Device {
     traces: VecDeque<Trace>,
     ptp: Option<Ptp>,
     ptp_error: Option<String>,
+    /// When the traffic was last counted ([`Device::now`] ms) and the media
+    /// bytes sent and received so far then.
+    traffic: Option<(u64, u64, u64)>,
     epoch: Instant,
     seed: u64,
 }
@@ -562,16 +587,24 @@ impl Device {
             match ptp_sockets(config.interface) {
                 Ok((event, general)) => {
                     threads.push(ptp_in(event.try_clone()?, to.clone(), stop.clone()));
-                    threads.push(ptp_in(general, to.clone(), stop.clone()));
+                    threads.push(ptp_in(general.try_clone()?, to.clone(), stop.clone()));
                     let me = PortId {
                         uuid: ptp_uuid(&config),
                         port: 1,
                     };
-                    let follower = Follower::new(me);
+                    let mut follower = Follower::new(me);
+                    let lead = config.ptp_lead.then(|| {
+                        let first = sys::mono_ns() + PTP_LISTEN.as_nanos() as i64;
+                        let lead = Lead::new(me, first);
+                        follower.set_own(Some(lead.leader()));
+                        lead
+                    });
                     (
                         Some(Ptp {
                             follower,
                             socket: event,
+                            general,
+                            lead,
                         }),
                         None,
                     )
@@ -658,6 +691,7 @@ impl Device {
             traces: VecDeque::new(),
             ptp,
             ptp_error,
+            traffic: None,
             epoch: Instant::now(),
             seed,
         };
@@ -680,6 +714,35 @@ impl Device {
     /// The audio thread's counters.
     pub fn audio_stats(&self) -> &audio::Stats {
         &self.audio.shared().stats
+    }
+
+    /// Once a second, gives the monitor the media bytes per second sent and
+    /// received over the last second and the errors so far.
+    fn count_traffic(&mut self, now: u64) {
+        let s = self.audio_stats();
+        let tx = s.tx_bytes.load(Ordering::Relaxed);
+        let rx = s.rx_bytes.load(Ordering::Relaxed);
+        let tx_errors = s.send_errors.load(Ordering::Relaxed) + self.stats.send_errors;
+        let rx_errors = s.recv_errors.load(Ordering::Relaxed);
+        let (tx_rate, rx_rate) = match self.traffic {
+            Some((at, ..)) if now < at + 1000 => return,
+            Some((at, last_tx, last_rx)) => {
+                let per_second = |now_bytes: u64, then: u64| {
+                    let rate = now_bytes.saturating_sub(then) * 1000 / (now - at).max(1);
+                    u32::try_from(rate).unwrap_or(u32::MAX)
+                };
+                (per_second(tx, last_tx), per_second(rx, last_rx))
+            }
+            None => (0, 0),
+        };
+        self.traffic = Some((now, tx, rx));
+        let clamp = |n: u64| u32::try_from(n).unwrap_or(u32::MAX);
+        self.monitor.set_statistics(Statistics {
+            tx_bytes_per_second: tx_rate,
+            rx_bytes_per_second: rx_rate,
+            tx_errors: clamp(tx_errors),
+            rx_errors: clamp(rx_errors),
+        });
     }
 
     /// Frames go out at their media time + `ns` from now on (see
@@ -838,10 +901,31 @@ impl Device {
         self.ptp.as_ref().map(|p| &p.follower)
     }
 
+    /// Our PTP leader, when the device may lead.
+    pub fn ptp_lead(&self) -> Option<&Lead> {
+        self.ptp.as_ref()?.lead.as_ref()
+    }
+
+    /// Whether the device leads the PTP domain now.
+    pub fn ptp_leading(&self) -> bool {
+        self.ptp.as_ref().is_some_and(Ptp::leading)
+    }
+
     /// What the monitor reports about the clock: the follower's state, its
-    /// leader and how much faster the leader runs.
+    /// leader and how much faster the leader runs; or that we lead.
     fn clock_status(&self) -> Option<ClockStatus> {
-        let f = &self.ptp.as_ref()?.follower;
+        let p = self.ptp.as_ref()?;
+        if p.leading() {
+            let uuid = ptp_uuid(&self.config);
+            return Some(ClockStatus {
+                state: ClockState::Leading,
+                uuid,
+                master: uuid,
+                grandmaster: uuid,
+                frequency_ppb: 0,
+            });
+        }
+        let f = &p.follower;
         let state = match f.state() {
             ptp::State::Listening => ClockState::Listening,
             ptp::State::Locking => ClockState::Locking,
@@ -870,16 +954,55 @@ impl Device {
     /// Sends the follower's Delay_Req when one is due.
     fn ptp_poll(&mut self) {
         let Some(p) = &mut self.ptp else { return };
+        let errors = &mut self.stats.send_errors;
+        let event = SocketAddr::from((ptp::ADDRESS, ptp::EVENT_PORT));
+        let general = SocketAddr::from((ptp::ADDRESS, ptp::GENERAL_PORT));
         let mut out = [0u8; ptp::SYNC_LEN];
         if let Some(n) = p.follower.poll_delay_req(sys::mono_ns(), &mut out) {
-            let to = SocketAddr::from((ptp::ADDRESS, ptp::EVENT_PORT));
-            Self::send(&p.socket, &out[..n], to, &mut self.stats.send_errors);
+            Self::send(&p.socket, &out[..n], event, errors);
+        }
+        if p.follower.leader().is_some() {
+            return;
+        }
+        let Some(lead) = &mut p.lead else { return };
+        let clock = &self.config.audio.clock;
+        if let Some(n) = lead.poll_sync(sys::mono_ns(), &mut out) {
+            // Our time from now on: the estimate kept from a leader we
+            // followed, or TAI pinned to the monotonic clock.
+            let estimate = clock.get().unwrap_or_else(|| {
+                let at = sys::mono_ns();
+                let pinned = ptp::Clock {
+                    at,
+                    shift: sys::tai_ns() - at,
+                    rate: 0.0,
+                };
+                clock.publish(pinned);
+                pinned
+            });
+            let at = sys::mono_ns();
+            Self::send(&p.socket, &out[..n], event, errors);
+            if let Some(n) = lead.follow_up(estimate.ptp(at), &mut out) {
+                Self::send(&p.general, &out[..n], general, errors);
+            }
+        }
+        while let Some(n) = lead.poll_delay_resp(&mut out) {
+            Self::send(&p.general, &out[..n], general, errors);
         }
     }
 
-    /// When the follower's next Delay_Req is due, in [`Device::now`] ms.
+    /// When the follower's next Delay_Req or our next Sync is due, in
+    /// [`Device::now`] ms.
     fn ptp_timeout(&self, now: u64) -> Option<u64> {
-        let at = self.ptp.as_ref()?.follower.next_delay_req()?;
+        let p = self.ptp.as_ref()?;
+        let lead = p
+            .lead
+            .as_ref()
+            .filter(|_| p.follower.leader().is_none())
+            .map(Lead::next_timeout);
+        let at = [p.follower.next_delay_req(), lead]
+            .into_iter()
+            .flatten()
+            .min()?;
         let wait = at.saturating_sub(sys::mono_ns()).max(0) / 1_000_000;
         Some(now + wait as u64)
     }
@@ -1087,6 +1210,13 @@ impl Device {
                             self.config.audio.clock.publish(clock);
                         }
                     }
+                    if p.leading() {
+                        if let (Some(lead), Some(clock)) =
+                            (&mut p.lead, self.config.audio.clock.get())
+                        {
+                            lead.on_packet(clock.ptp(at), &packet);
+                        }
+                    }
                 }
             }
             Incoming::Mdns(packet, from) => {
@@ -1190,6 +1320,7 @@ impl Device {
             if let Some(clock) = self.clock_status() {
                 self.monitor.set_clock(clock);
             }
+            self.count_traffic(now);
             self.monitor.poll(now, &self.control);
             self.flows(now);
             self.ptp_poll();

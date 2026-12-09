@@ -957,6 +957,50 @@ requestingSourceCommunicationTechnology at 49, requestingSourceUuid (6) at
   Follow_Up (from UDP 320); grandmaster = itself with port 1, stratum 254,
   variance 0, preferred 0; precise times about 1.7968 × 10⁹ s, so TAI
   (section 5). It answered each Delay_Req from UDP 320 [vcap] (same file).
+* **Released Virgil 0.8.7 leading, every field** [vcap]
+  `virgil-0.8.7-m4-media-2ch.pcap` (39 Syncs, 39 Follow_Ups, 10
+  Delay_Resps from 10.77.0.1): Sync: header sequence = grandmaster
+  sequence, flags 0x0008, origin 0, epoch 0, UTC offset 0, grandmaster
+  technology 1, uuid its MAC, port 1, stratum 254, identifier `DFLT`,
+  variance 0, preferred 0, boundary clock 0, syncInterval −2 (0xFE at 83,
+  0 at 82), local variance 0, steps removed 0, local stratum 254, local
+  identifier `DFLT`, parent technology 1, parent uuid its MAC, parent port
+  1, estimated variance and drift 0, utcReasonable 0. Syncs 260.7 to 261.1
+  ms apart. Follow_Up: the Sync's sequence in the header and at 42, flags
+  0, the precise time at 44, sent 13 to 71 µs (median 38) after its Sync.
+  Delay_Resp: header sequence = the requester's sequence, flags 0, then
+  the receipt time and the requester's technology, uuid, port and
+  sequence.
+* **The AVIO leading**, the same fields [cap]
+  `captures/owner-shop/elite1-2026-12-09-ptp-10s.pcapng`: header sequence =
+  grandmaster sequence; flags 0x000C on Sync, Follow_Up and Delay_Resp;
+  origin about 49 µs before the precise time; grandmaster and parent port
+  0; syncInterval 0xFFFE at 82; local variance 28768 and local stratum 157
+  (as its grandmaster fields); Delay_Resp header sequence from its own
+  counter (0xB3E6 answering 0xA2D3).
+* **Choosing a leader**: IEEE 1588-2002's best master clock algorithm
+  compares two leaders' grandmaster data sets: grandmasterPreferred (true
+  wins), then the lower grandmasterClockStratum, then
+  grandmasterClockIdentifier, then the lower grandmasterClockVariance, then
+  the lower uuid [std] IEEE 1588-2002 clause 7.6 (data set comparison).
+  Every leader on both networks said identifier `DFLT` [cap] [vcap], so
+  ours leaves the identifier out and breaks ties by uuid and then port.
+  A master that hears a better master's Sync stops being master [std]
+  (the same clause; state decision).
+* **Released Virgil 0.8.7 choosing a leader**, two runs on the netns bench,
+  each against our leader at the same stratum (254) [vcap]
+  `captures/virgil-0.8.7/virgil-0.8.7-m5-two-leaders.pcap`,
+  `virgil-0.8.7-m5-follows-ours.pcap` and Virgil's log lines in
+  `virgil-0.8.7-m5-leaders-log.txt`:
+  * Allowed to lead (`master_capable = true`), it listened 4 s ("no master
+    found, acting as PTPv1 master (stratum 254)").
+  * Leading, at the first Sync of a leader with a lower uuid it logged
+    "better master … appeared, leaving master role" and followed it: its
+    last Sync was 0.2 s after ours began, and its Delay_Req went to ours.
+  * Starting while ours led, it followed ours at once ("following master",
+    within the second it started) though its own uuid was the lower, and
+    never sent a Sync. So a listening Virgil takes the leader it hears; it
+    compares only while it leads.
 * A follower computes, per Sync, t1 = the precise origin (the Follow_Up's
   when the assist flag is set, else the Sync's own), t2 = when the Sync
   arrived; per Delay_Req, t3 = when it left, t4 = the leader's receipt
@@ -1179,6 +1223,23 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
   Errors read N/A (statistics, 0x0041, unanswered; an AVIO's showed
   5 Kbps, 3 Mbps and 0) [hw] the owner's screenshots, 2026-12-09 (notes,
   run 9).
+* **The statistics answer (0x0040)**, as netaudio's endpoint builds it [na]
+  `monitoring.rs` (`answer_status_query`, `StatusQuery::Statistics`), with
+  names from its parser [na] `responses/conmon.rs`
+  (`parse_interface_statistics_status`, `interface_statistics_record`):
+  a 64-byte body (88-byte message), offsets from the body: record version
+  at 0 (0x073C), 0x0040 at 2; interface group count at 8 (1), the group's
+  pointer at 10 (36), the header record's pointer at 12 (16); the header
+  record: 20 at 16, 1 at 20, capability mask (u32) at 32: 3 = utilization
+  (1) and errors (2), read when the record version is 0x0713 or later; the
+  group at 36: record count 1, its pointer at 38 (40); the record at 40:
+  transmit and receive bytes per second (u32 each, which netaudio's parser
+  turns into bits per second), cumulative transmit and receive errors (u32
+  each) at 48 and 52, a status word at 56 (1: its upper half 0 marks the
+  record netaudio reads), link speed at 60 (0 in netaudio's). No device on
+  the shop network was asked for statistics in runs 2 and 7 [cap], so there
+  is no released answer to compare. Dante Controller showed our device's
+  Tx and Rx Utilization and Errors as N/A without it (run 9) [hw].
 * How often: in run 7 (15 minutes) every device on the shop network sent a
   clock answer every 15 to 48 s, 29 each; our device was asked 0x0021 119
   times (64-byte queries), by Dante software on Elite1 itself (from UDP

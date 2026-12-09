@@ -3,7 +3,7 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
-## M5: PTP (follower built, 2026-12-09)
+## M5: PTP (follower and leader built, 2026-12-09)
 
 ### What works
 
@@ -32,6 +32,17 @@ hardware, captures or a machine this session did not have.
   cannot bind, it runs on TAI and says why (`Device::ptp_error`).
 - `sine` shows the follower each second (leader, delay, offset, rate,
   steps, and on the bench its distance from TAI); `--no-ptp` turns it off.
+- `dante_proto::ptp::Lead` leads as released Virgil 0.8.7 does, byte for
+  byte against its capture (39 Syncs, 39 Follow_Ups, 10 Delay_Resps): a
+  Sync four times a second with the assist flag, stratum 254, variance 0,
+  not preferred; a Follow_Up with the precise time; a Delay_Resp to each
+  Delay_Req addressed to it. A follower told about our own leader
+  (`Follower::set_own`) takes only better leaders.
+- `Config::ptp_lead` (off by default; `sine --ptp-lead`): the device
+  listens 3 s, then leads while it hears no better leader, from the
+  estimate it already has or else TAI, and steps down at a better
+  leader's first Sync. Its clock answer then says so (2 and 6, stratum
+  254, itself as master and grandmaster).
 
 ### Acceptance
 
@@ -129,10 +140,52 @@ Sync **green** for the first time, the Status tab "Sync Status: Locked"
 and "Frequency Offset: 23 ppm", and Device Config's Clocking box loaded
 (it had stayed on "Retrieving model information").
 
+### Leading (netns bench)
+
+| Test | Result |
+|---|---|
+| Released Virgil 0.8.7 follows ours | its log: "following master fe:4e:78:5f:f0:25 (stratum 254)", our uuid; its Delay_Req answered (42 in 45 s) |
+| Audio both ways with Virgil following, 2 × 2 | what Virgil received (ALSA, 10 s): every sample right; ours from Virgil: 16 late and one gap of 512 frames, all in the one second our audio thread woke 14.9 ms late (a WSL stall; no other second had any) |
+| Our follower behind our leader | locked at 6 s; media clock − TAI (our leader runs on TAI) from 5 s after lock: mean −17.1 µs, sd 2.4 µs (−20.3 to −12.6); a second run −29.5 µs, sd 5.2 µs; path delay 69–91 µs |
+| Two of ours, the worse (higher uuid) leading first | the better one's first Sync came 0.25 s after the worse one's last; the worse one locked to it, no step |
+| Released Virgil leading, ours (lower uuid) starts | Virgil "leaving master role" at our first Sync; ours led alone from then on |
+| Ours leading, released Virgil (lower uuid, may lead) starts | Virgil followed ours and never sent a Sync (it compares leaders only while it leads; `docs/protocol-facts.md` section 6) |
+
+Behind released Virgil the follower was +10.7 µs from TAI; behind ours it
+is −17 to −30 µs, under one sample at 48 kHz. Most of the difference is
+the leader's time stamps: ours stamps a Sync just before sending it and a
+Delay_Req when the receiving thread wakes, both in user space, while
+released Virgil takes receive times from the kernel. Kernel timestamps
+(below) would remove most of it.
+
+### The statistics answer
+
+Dante Controller's Status tab showed our Tx and Rx utilization and errors
+as N/A because we did not answer 0x0041. The device now answers it 100 ms
+later with a 0x0040 message in netaudio's endpoint's form (88 bytes,
+`docs/protocol-facts.md` section 7): the media bytes per second sent and
+received over the last second, and the send and receive errors so far. No
+device on the shop network was asked for statistics in our recordings, so
+there is no released answer to compare with; kit 10 shows what Dante
+Controller makes of it.
+
+The audio thread now counts the bytes it sends and takes. Before and
+after, released Virgil leading, 2 × 2, 45 s:
+
+| | Before | After |
+|---|---|---|
+| First frame's media time minus send time | −1.61 to −0.69 ms (median −1.04) | −1.57 to −0.70 ms (median −1.03) |
+| What Virgil received (ALSA, 10 s) | every sample right | every sample right |
+| Our late / gaps | 0 / 0 | 0 / 0 |
+| Worst wake-up lag | 0.02 ms | 0.02 ms |
+
 ### Fuzzing
 
 `fuzz/fuzz_targets/ptp.rs`: the parser, and a follower fed any messages at
-any times: 5,149,986 runs in 301 s on Windows, no crash.
+any times: 5,149,986 runs in 301 s on Windows, no crash. With the leader
+added (any packets to `Lead::on_packet`, Syncs, Follow_Ups and Delay_Resps
+checked for length and uuid, and `set_own` on the follower): 1,652,666 runs
+in 301 s on Windows, no crash.
 
 ### Not done yet
 
@@ -143,15 +196,21 @@ any times: 5,149,986 runs in 301 s on Windows, no crash.
   make some received packets late. Released Virgil on a Pi shows 10.4 ms
   against 2 ms there, all red. Sending once a packet's first frame is due
   (about 0.5 ms sooner) would move our values down; not done.
-- **A PTP leader of our own** and `vg_dante_set_clock_master` (the rest of
-  M5); kernel receive timestamps (`SO_TIMESTAMPNS` on Linux,
-  `SIO_TIMESTAMPING` on Windows).
-- The statistics answer (0x0041): Dante Controller's Status tab shows our
-  Tx and Rx utilization and errors as N/A.
+- **Leading and the statistics answer at the shop** (kit 10): with an AVIO
+  leading at stratum 157 we should keep following it; Dante Controller's
+  Status tab should show our utilization and errors.
+- `vg_dante_set_clock_master`, which gives the library the leader Virgil's
+  own servo follows, for the clock answer: part of the ABI work in M6.
+- Kernel receive timestamps (`SO_TIMESTAMPNS` on Linux,
+  `SIO_TIMESTAMPING` on Windows), and send timestamps for our Syncs.
 
 ### How to run it
 
-The bench script used: released Virgil leads in `vd-b`, `sine` follows in
+Leading: `sine --ptp-lead` in one namespace and released Virgil
+(`tools/virgil-peer.sh run b 2 2`, not `leader`) or a second `sine` in the
+other; the two-leader runs start one side 8-10 s after the other.
+
+The follower's bench script: released Virgil leads in `vd-b`, `sine` follows in
 `vd-a`, routed both ways (`ptp-bench.sh` in the session's scratch folder;
 the same steps as `tools/audio-bench.sh` with Virgil started as `leader`).
 

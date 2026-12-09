@@ -1,6 +1,7 @@
-//! PTPv1 (IEEE 1588-2002) as a follower: parse the four messages Dante
-//! devices send, build our Delay_Req, and estimate the leader's clock
-//! against the caller's monotonic clock (`docs/protocol-facts.md` section 6).
+//! PTPv1 (IEEE 1588-2002): parse the four messages Dante devices send,
+//! follow a leader (build our Delay_Req and estimate the leader's clock
+//! against the caller's monotonic clock), or lead ([`Lead`])
+//! (`docs/protocol-facts.md` section 6).
 //!
 //! Sans-IO: the caller hands in every message with the monotonic time (ns)
 //! it arrived, asks [`Follower::poll_delay_req`] right before it sends, and
@@ -16,6 +17,12 @@
 
 use crate::wire::{u16_at, u32_at};
 use crate::Error;
+
+mod lead;
+pub use lead::{
+    write_delay_resp, write_follow_up, write_sync, Lead, LeadStats, LEADER_STRATUM,
+    SYNC_INTERVAL_LOG,
+};
 
 /// Where every message goes [cap].
 pub const ADDRESS: [u8; 4] = [224, 0, 1, 129];
@@ -127,6 +134,8 @@ pub enum Body {
     DelayReq {
         /// originTimestamp.
         origin: i64,
+        /// parentUuid and parentPortField: the leader it is for.
+        parent: PortId,
     },
     /// Follow_Up: the precise origin time of an earlier Sync.
     FollowUp {
@@ -220,6 +229,7 @@ pub fn parse(packet: &[u8]) -> Result<Message, Error> {
             },
             DELAY_REQ => Body::DelayReq {
                 origin: timestamp(packet, 40)?,
+                parent: port_id(packet, 102, 110)?,
             },
             FOLLOW_UP => Body::FollowUp {
                 associated: u16_at(packet, 42)?,
@@ -462,6 +472,7 @@ struct Candidate {
 #[derive(Clone, Debug)]
 pub struct Follower {
     me: PortId,
+    own: Option<Leader>,
     candidates: [Option<Candidate>; 4],
     leader: Option<Candidate>,
     sync: Option<(u16, i64)>,
@@ -488,6 +499,7 @@ impl Follower {
     pub fn new(me: PortId) -> Self {
         Follower {
             me,
+            own: None,
             candidates: [None; 4],
             leader: None,
             sync: None,
@@ -507,6 +519,23 @@ impl Follower {
             clock: None,
             state: State::Listening,
             stats: Stats::default(),
+        }
+    }
+
+    /// Follows only leaders better than `own` (our own leader fields while
+    /// we can lead, [`Lead::leader`]), or any leader when `None`. A worse
+    /// leader being followed is dropped at once.
+    pub fn set_own(&mut self, own: Option<Leader>) {
+        self.own = own;
+        let worse = |c: &Candidate| own.is_some_and(|o| !c.leader.better_than(&o));
+        for slot in &mut self.candidates {
+            if slot.as_ref().is_some_and(worse) {
+                *slot = None;
+            }
+        }
+        if self.leader.as_ref().is_some_and(worse) {
+            self.leader = None;
+            self.state = State::Listening;
         }
     }
 
@@ -626,6 +655,9 @@ impl Follower {
 
     /// Notes a Sync's sender and follows the best one heard from.
     fn candidate(&mut self, now: i64, leader: Leader) {
+        if self.own.is_some_and(|o| !leader.better_than(&o)) {
+            return;
+        }
         let slot = self
             .candidates
             .iter()

@@ -163,6 +163,10 @@ pub struct Stats {
     pub recv_errors: AtomicU64,
     /// Media packets sent.
     pub tx_packets: AtomicU64,
+    /// Their UDP payload bytes.
+    pub tx_bytes: AtomicU64,
+    /// UDP payload bytes of the media packets received and used.
+    pub rx_bytes: AtomicU64,
     /// Wake-ups later than the transmit latency.
     pub late_wakeups: AtomicU64,
     /// Frames skipped by those.
@@ -360,6 +364,8 @@ struct Local {
     max_age: u64,
     recv_errors: u64,
     tx_packets: u64,
+    tx_bytes: u64,
+    rx_bytes: u64,
     late_wakeups: u64,
     dropped: u64,
     clock_jumps: u64,
@@ -611,6 +617,7 @@ impl State {
                         }
                     }
                     self.local.rx_packets += 1;
+                    self.local.rx_bytes += datagram.len() as u64;
                 }
                 if n < 64 {
                     break;
@@ -661,6 +668,7 @@ impl State {
                 continue;
             }
             let mut burst = 0;
+            let mut len = 0;
             while next + fpp <= due && burst < MAX_BURST {
                 let Some(buf) = self.outbox.slot() else {
                     break;
@@ -682,8 +690,8 @@ impl State {
                     }
                 }
                 let n = media::encode_samples(encoding, scratch, &mut buf[at..]);
-                self.outbox
-                    .push(at + n * encoding.bytes(), flow.destination);
+                len = at + n * encoding.bytes();
+                self.outbox.push(len, flow.destination);
                 next += fpp;
                 burst += 1;
             }
@@ -695,6 +703,8 @@ impl State {
                 self.outbox.send(socket)
             } as u64;
             self.local.tx_packets += sent;
+            // Every packet of a flow has the same length.
+            self.local.tx_bytes += sent * len as u64;
             self.local.send_errors += queued - sent;
         }
     }
@@ -714,6 +724,8 @@ impl State {
         add(&s.missing_samples, &mut l.missing);
         add(&s.recv_errors, &mut l.recv_errors);
         add(&s.tx_packets, &mut l.tx_packets);
+        add(&s.tx_bytes, &mut l.tx_bytes);
+        add(&s.rx_bytes, &mut l.rx_bytes);
         add(&s.late_wakeups, &mut l.late_wakeups);
         add(&s.dropped_samples, &mut l.dropped);
         add(&s.clock_jumps, &mut l.clock_jumps);
