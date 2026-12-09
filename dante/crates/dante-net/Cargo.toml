@@ -10,3 +10,7 @@ publish = false
 [dependencies]
 dante-proto = { path = "../dante-proto" }
 socket2 = { version = "0.5", features = ["all"] }
+
+[dev-dependencies]
+# The `device` example looks up the interface's MAC for the device id.
+network-interface = "2.0"

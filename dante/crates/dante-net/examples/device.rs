@@ -13,6 +13,24 @@ use std::time::{Duration, Instant};
 
 use dante_net::device::{Config, Device};
 use dante_proto::control::Event;
+use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
+
+/// The MAC of the adapter that holds `address`.
+fn mac_of(address: Ipv4Addr) -> Option<[u8; 6]> {
+    let interfaces = NetworkInterface::show().ok()?;
+    let interface = interfaces.iter().find(|i| {
+        i.addr
+            .iter()
+            .any(|a| matches!(a, Addr::V4(v4) if v4.ip == address))
+    })?;
+    let text = interface.mac_addr.as_deref()?;
+    let bytes: Vec<u8> = text
+        .split([':', '-'])
+        .map(|part| u8::from_str_radix(part, 16).ok())
+        .collect::<Option<_>>()?;
+    let mac: [u8; 6] = bytes.try_into().ok()?;
+    (mac != [0; 6]).then_some(mac)
+}
 
 fn main() {
     if let Err(e) = run() {
@@ -60,7 +78,13 @@ fn run() -> Result<(), String> {
     let rx = u16::try_from(number(3, 4)?).map_err(|_| "too many rx channels")?;
     let secs = number(4, 0)?;
 
-    let config = Config::new(interface, &name, tx, rx);
+    let mut config = Config::new(interface, &name, tx, rx);
+    match mac_of(interface) {
+        Some(mac) => config = config.with_mac(mac),
+        None => eprintln!(
+            "device: no MAC found for {interface}; the id is made from the address,              which Dante Controller on this computer may refuse"
+        ),
+    }
     let mut device = Device::start(config).map_err(|e| e.to_string())?;
     let id: String = device
         .control

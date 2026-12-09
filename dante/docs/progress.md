@@ -77,7 +77,10 @@ requests for each opcode.
   7), and the 0x2010 table reserves 8 bytes per slot.
 - **Identity:** 0x1003 and the start-up messages carry `virgil-dante` names.
   The platform versions and capability words are Virgil's. The device id is
-  `vd`, two zero bytes and the IPv4 address; Virgil uses its MAC.
+  the interface's MAC and two zero bytes, as Virgil's: Dante Controller on
+  the same PC refused an id made from the IP address ("Invalid Address
+  Configuration"). The `device` example finds the MAC; a caller of
+  `dante_net::device` passes it with `Config::with_mac`.
 
 ### Not done yet
 

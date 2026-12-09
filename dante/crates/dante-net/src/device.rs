@@ -41,7 +41,10 @@ pub struct Config {
     pub tx: u16,
     /// Receive channels.
     pub rx: u16,
-    /// Device id.
+    /// Device id: the interface's MAC followed by two zero bytes, as
+    /// released Virgil uses. Dante Controller on the same computer appears
+    /// to match it against the local adapters' MACs and refuses the setup
+    /// when none matches (`docs/protocol-facts.md`, section 7).
     pub id: [u8; 8],
     /// ARC port (4440).
     pub arc_port: u16,
@@ -54,7 +57,8 @@ pub struct Config {
 
 impl Config {
     /// The standard ports, and an id made of `vd`, two zero bytes and the
-    /// interface address.
+    /// interface address. Set the id from the interface's MAC with
+    /// [`Config::with_mac`] wherever the MAC is known.
     pub fn new(interface: Ipv4Addr, name: &str, tx: u16, rx: u16) -> Self {
         let ip = interface.octets();
         Config {
@@ -67,6 +71,14 @@ impl Config {
             cmc_port: conmon::CMC_PORT,
             control_port: conmon::CONTROL_PORT,
         }
+    }
+}
+
+impl Config {
+    /// Sets the id to `mac` followed by two zero bytes.
+    pub fn with_mac(mut self, mac: [u8; 6]) -> Self {
+        self.id = [mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 0];
+        self
     }
 }
 
