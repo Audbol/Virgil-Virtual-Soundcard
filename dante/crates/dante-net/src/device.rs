@@ -153,8 +153,10 @@ pub struct Device {
 /// Requests kept for [`Device::pop_trace`] before new ones are dropped.
 const MAX_TRACES: usize = 4096;
 
-/// How many ports after the cmc port to try when it is taken.
-const CMC_FALLBACKS: u16 = 9;
+/// The ports released Virgil moves its control ports to on a computer where
+/// other Dante software holds 8800 and 8700 (`docs/protocol-facts.md`,
+/// section 3). Ours move there too, in this order, when theirs are taken.
+const ALTERNATE_PORTS: core::ops::RangeInclusive<u16> = 24440..=24443;
 
 /// Whether a bind failed because another socket holds the port. Windows
 /// says "access denied" when a service of another user holds it.
@@ -165,15 +167,11 @@ fn port_taken(e: &io::Error) -> bool {
     )
 }
 
-/// Binds `address:port`, sharing it with other sockets that allow that when
-/// `share` is set. Never shared for a port we answer on: on Windows, sharing
-/// would let us bind beside a running Virgil and split its requests.
-fn udp(what: &str, address: Ipv4Addr, port: u16, share: bool) -> io::Result<UdpSocket> {
+/// Binds `address:port`, never shared: on Windows, sharing would let us bind
+/// beside a running Virgil or Dante Controller's own services.
+fn udp(what: &str, address: Ipv4Addr, port: u16) -> io::Result<UdpSocket> {
     let bind = || -> io::Result<UdpSocket> {
         let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
-        if share {
-            socket.set_reuse_address(true)?;
-        }
         socket.bind(&SocketAddrV4::new(address, port).into())?;
         let socket: UdpSocket = socket.into();
         socket.set_read_timeout(Some(RECEIVE_SLICE))?;
@@ -187,6 +185,23 @@ fn udp(what: &str, address: Ipv4Addr, port: u16, share: bool) -> io::Result<UdpS
         };
         io::Error::new(e.kind(), format!("{what} port {port} on {address}: {e}.{hint}"))
     })
+}
+
+/// Binds `*port`, or when another program holds it, the first free port of
+/// [`ALTERNATE_PORTS`], and sets `*port` to the one bound.
+fn udp_or_alternate(what: &str, address: Ipv4Addr, port: &mut u16) -> io::Result<UdpSocket> {
+    match udp(what, address, *port) {
+        Err(e) if port_taken(&e) => {
+            for alternate in ALTERNATE_PORTS {
+                if let Ok(socket) = udp(what, address, alternate) {
+                    *port = alternate;
+                    return Ok(socket);
+                }
+            }
+            Err(e)
+        }
+        bound => bound,
+    }
 }
 
 fn timed_out(e: &io::Error) -> bool {
@@ -252,27 +267,14 @@ impl Device {
                 format!("mDNS port 5353 on {}: {e}", config.interface),
             )
         })?;
-        let arc = udp("ARC", config.interface, config.arc_port, false)?;
-        // Dante Controller's monitoring service holds 8800 on its own
-        // computer. The cmc port is published in its SRV record, so another
-        // one will do.
-        let mut cmc = udp("cmc", config.interface, config.cmc_port, false);
-        for step in 1..=CMC_FALLBACKS {
-            match &cmc {
-                Err(e) if port_taken(e) => {
-                    let port = config.cmc_port.wrapping_add(step);
-                    if let Ok(socket) = udp("cmc", config.interface, port, false) {
-                        config.cmc_port = port;
-                        cmc = Ok(socket);
-                    }
-                }
-                _ => break,
-            }
-        }
-        let cmc = cmc?;
-        // Only sent from, and shared: Dante Controller's service binds 8700
-        // too, and allows sharing.
-        let control_socket = udp("control", config.interface, config.control_port, true)?;
+        let arc = udp("ARC", config.interface, config.arc_port)?;
+        // Dante Controller's monitoring service holds 8800 and 8700 on its
+        // own computer. Our cmc port is published in its SRV record and our
+        // control port in the 0x1001 answer, so other ones will do. Sharing
+        // 8700 with that service instead made Dante Controller ignore us.
+        let cmc = udp_or_alternate("cmc", config.interface, &mut config.cmc_port)?;
+        let control_socket =
+            udp_or_alternate("control", config.interface, &mut config.control_port)?;
         socket2::SockRef::from(&control_socket).set_multicast_if_v4(&config.interface)?;
 
         let (to, incoming) = mpsc::channel();

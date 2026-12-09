@@ -741,6 +741,15 @@ renaming a channel and changing latency.
 
 ### Monitoring port (the cmc SRV port; 8800 on Virgil)
 
+* On a Windows PC where Dante Controller's services run, its monitoring
+  service (`conmon_cmm_service`, LocalSystem) holds 0.0.0.0:8800 exclusively
+  and 0.0.0.0:8700 shared, and also 8702 and 8708 (`Get-NetUDPEndpoint` on
+  the owner's PC, 2026-12-08). Released Virgil there logs "other Dante
+  software on this computer uses UDP 8800, 8700; Virgil uses control ports
+  24440-24443 instead (Dante Controller finds them by itself)" [log]
+  `C:/ProgramData/Virgil/virgild.log` on the owner's PC (runs of 2026-12-04
+  and later). The log does not say which of the four serves which purpose.
+
 Requests and replies start with a 20-byte header: the 10-byte ARC-style header
 with protocol 0x1200, then the sender's process (u16) at 10 and its 8-byte
 device id at 12 [na] `endpoint_control/monitoring.rs` (`Manager::response`,

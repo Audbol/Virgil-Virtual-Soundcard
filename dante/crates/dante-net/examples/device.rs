@@ -147,15 +147,17 @@ fn run() -> Result<(), String> {
     println!("device {name} ({tx} x {rx}) on {interface}, id {id}");
     let ports = device.config();
     println!(
-        "ARC port {}, cmc port {}{}, control port {}",
+        "ARC port {}, cmc port {}, control port {}{}",
         ports.arc_port,
         ports.cmc_port,
-        if ports.cmc_port != dante_proto::conmon::CMC_PORT {
-            " (8800 is taken, so it is published there instead)"
+        ports.control_port,
+        if ports.cmc_port != dante_proto::conmon::CMC_PORT
+            || ports.control_port != dante_proto::conmon::CONTROL_PORT
+        {
+            " (other Dante software holds the standard ports)"
         } else {
             ""
-        },
-        ports.control_port
+        }
     );
 
     let start = Instant::now();
