@@ -80,6 +80,8 @@ const INTERFACE_LEN: usize = 96;
 const CLOCK_LEN: usize = 144;
 /// netaudio's endpoint's statistics answer: 24 + 64 bytes [na].
 const STATISTICS_LEN: usize = 88;
+/// The heartbeat's 0x8000 record with one interface [na] [cap].
+const TRAFFIC_LEN: usize = 36;
 /// The stratum the shop's followers reported, AVIOs and released Virgil
 /// alike [cap].
 const FOLLOWER_STRATUM: u8 = 159;
@@ -299,13 +301,15 @@ pub struct ClockStatus {
     pub frequency_ppb: i32,
 }
 
-/// What a device says about its network interface's traffic in its 0x0040
-/// answer (`docs/protocol-facts.md` section 7, "The statistics answer").
+/// What a device says about its network interface's traffic: in every
+/// heartbeat (record 0x8000, which Dante Controller shows as Tx and Rx
+/// Utilization) and in its 0x0040 answer (`docs/protocol-facts.md`
+/// section 7).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Statistics {
-    /// Bytes sent per second.
+    /// Bytes sent per second, as whole Ethernet frames (as an AVIO counts).
     pub tx_bytes_per_second: u32,
-    /// Bytes received per second.
+    /// Bytes received per second, as whole Ethernet frames.
     pub rx_bytes_per_second: u32,
     /// Send errors so far.
     pub tx_errors: u32,
@@ -376,8 +380,9 @@ impl Monitor {
         self.clock = Some(clock);
     }
 
-    /// Sets the traffic the 0x0040 answer reports. Without it, statistics
-    /// queries are not answered.
+    /// Sets the traffic the heartbeat's 0x8000 record and the 0x0040 answer
+    /// report. Without it, the heartbeat has no 0x8000 record (as released
+    /// Virgil's) and statistics queries are not answered.
     pub fn set_statistics(&mut self, statistics: Statistics) {
         self.statistics = Some(statistics);
     }
@@ -510,7 +515,12 @@ impl Monitor {
         let levels = usize::from(tx) + usize::from(rx);
         let presence = 24 + levels.div_ceil(4) * 4;
         let latency = 24 + 4 * usize::from(LATENCY_ENTRIES);
-        let len = HEARTBEAT_HEADER + 16 + presence + latency;
+        let traffic = if self.statistics.is_some() {
+            TRAFFIC_LEN
+        } else {
+            0
+        };
+        let len = HEARTBEAT_HEADER + 16 + traffic + presence + latency;
         let mut buf = alloc::vec![0u8; len];
         let mut w = Writer::new(&mut buf, len)?;
         w.put_u16(0, HEARTBEAT)?;
@@ -539,6 +549,18 @@ impl Monitor {
         let start = record(&mut w, 0x8001, 16)?;
         let ppb = self.clock.map_or(0, |c| c.frequency_ppb);
         w.put_u32(start + 12, ppb as u32)?;
+        // 0x8000: interface traffic, one interface, where an AVIO puts it.
+        if let Some(s) = self.statistics {
+            let start = record(&mut w, 0x8000, TRAFFIC_LEN)?;
+            w.put_u16(start + 6, 4)?; // 4 here, not the length minus 12
+            w.put_u16(start + 12, 0x0010)?;
+            w.put_u16(start + 16, 1)?; // interfaces
+            w.put_u16(start + 18, 16)?; // entry width
+            w.put_u32(start + 20, s.tx_bytes_per_second)?;
+            w.put_u32(start + 24, s.rx_bytes_per_second)?;
+            w.put_u32(start + 28, s.tx_errors)?;
+            w.put_u32(start + 32, s.rx_errors)?;
+        }
         // 0x8002: signal presence, no signal on any channel.
         let start = record(&mut w, 0x8002, presence)?;
         w.put_u16(start + 12, tx)?;

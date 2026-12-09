@@ -14,7 +14,7 @@
 use std::collections::VecDeque;
 use std::io;
 use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, UdpSocket};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -139,6 +139,9 @@ pub struct Config {
     /// out four times a second and Delay_Req are answered. With `ptp` only.
     pub ptp_lead: bool,
 }
+
+/// Ethernet (14), IPv4 (20) and UDP (8) headers around a datagram's payload.
+const ETHERNET_UDP_HEADERS: u64 = 42;
 
 /// How long a device that may lead listens for a better leader first, and
 /// how long a leader it follows may stay silent: the follower's timeout.
@@ -298,8 +301,8 @@ pub struct Device {
     traces: VecDeque<Trace>,
     ptp: Option<Ptp>,
     ptp_error: Option<String>,
-    /// When the traffic was last counted ([`Device::now`] ms) and the media
-    /// bytes sent and received so far then.
+    /// When the traffic was last counted ([`Device::now`] ms) and the
+    /// Ethernet bytes of the media packets sent and received so far then.
     traffic: Option<(u64, u64, u64)>,
     epoch: Instant,
     seed: u64,
@@ -716,12 +719,17 @@ impl Device {
         &self.audio.shared().stats
     }
 
-    /// Once a second, gives the monitor the media bytes per second sent and
-    /// received over the last second and the errors so far.
+    /// Once a second, gives the monitor the bytes per second sent and
+    /// received over the last second and the errors so far: the media
+    /// packets as whole Ethernet frames, as an AVIO counts its traffic
+    /// (`docs/protocol-facts.md` section 7, the heartbeat's 0x8000).
     fn count_traffic(&mut self, now: u64) {
         let s = self.audio_stats();
-        let tx = s.tx_bytes.load(Ordering::Relaxed);
-        let rx = s.rx_bytes.load(Ordering::Relaxed);
+        let frames = |bytes: &AtomicU64, packets: &AtomicU64| {
+            bytes.load(Ordering::Relaxed) + ETHERNET_UDP_HEADERS * packets.load(Ordering::Relaxed)
+        };
+        let tx = frames(&s.tx_bytes, &s.tx_packets);
+        let rx = frames(&s.rx_bytes, &s.rx_packets);
         let tx_errors = s.send_errors.load(Ordering::Relaxed) + self.stats.send_errors;
         let rx_errors = s.recv_errors.load(Ordering::Relaxed);
         let (tx_rate, rx_rate) = match self.traffic {

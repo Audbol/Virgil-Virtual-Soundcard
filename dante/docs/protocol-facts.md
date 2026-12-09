@@ -1239,7 +1239,10 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
   record netaudio reads), link speed at 60 (0 in netaudio's). No device on
   the shop network was asked for statistics in runs 2 and 7 [cap], so there
   is no released answer to compare. Dante Controller showed our device's
-  Tx and Rx Utilization and Errors as N/A without it (run 9) [hw].
+  Tx and Rx Utilization and Errors as N/A without it (run 9) [hw], and
+  still N/A with it (run 10): it reads them from the heartbeat (0x8000,
+  section 7, heartbeat records) and never asked us for statistics [hw]
+  [cap].
 * How often: in run 7 (15 minutes) every device on the shop network sent a
   clock answer every 15 to 48 s, 29 each; our device was asked 0x0021 119
   times (64-byte queries), by Dante software on Elite1 itself (from UDP
@@ -1344,6 +1347,37 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   entry 0 is the flow it took from our transmitter. Its 0x8004 entry only
   grows over a run: a running count [cap]
   `captures/owner-shop/elite1-2026-12-09-run6-dao2-heartbeats.pcapng`.
+* **0x8000, interface traffic**: length 36 with one interface, extension 4,
+  then **4** in the payload length word (not the length minus 12, as in the
+  other records; netaudio requires 4), the sequence at 8, words 0, 16 and
+  0 at 10, 12 and 14, the interface count (u16) at 16, the entry width 16
+  at 18, then per interface: bytes per second sent and received (u32 each)
+  and transmit and receive errors (u32 each) [na]
+  `heartbeat_interface_traffic.rs` (`parse_interface_traffic_record`,
+  which turns the rates into bits per second ×8). AVIO-DAO2 sends it in
+  every heartbeat, once a second, second after 0x8001 (records 0x8001,
+  0x8000, 0x8002, 0x8003, 0x8004), with words 0, 16, 0, one interface,
+  errors 0 [cap] `captures/owner-shop/elite1-2026-12-09-run7-dao2-heartbeats.pcapng`
+  (886 heartbeats), `…-run6-dao2-heartbeats.pcapng`. Released Virgil
+  0.8.7 sends no 0x8000 (records 0x8001, 0x8002, 0x8003) [vcap]
+  `captures/virgil-0.8.7/virgil-0.8.7-m3-bench-4ch.pcap`.
+* What an AVIO counts there: in run 6 AVIO-DAO2 received our 2-channel
+  flow at 1500 packets a second (IP datagrams of 229 bytes, Ethernet
+  frames of 243, 247 with the frame check sequence) [cap]
+  `captures/owner-shop/elite1-2026-12-09-run6-media.pcapng`; while it
+  played, DAO2's receive rate read 406,078 bytes a second (median of 861
+  heartbeats), and 24,772 before the flow started (35,820 in run 7) [cap].
+  So the rate counts whole Ethernet frames of all traffic, not UDP
+  payloads (301,500 a second for the flow) or IP datagrams (343,500). Its
+  transmit rate, with no transmit flow, was 352 to 1,158 bytes a second
+  (PTP, heartbeats, mDNS).
+* Dante Controller shows Tx and Rx Utilization from this record: an
+  AVIO's Status tab read 5 Kbps and 3 Mbps (run 9) [hw], DAO2's rates ×8.
+  With our 0x0040 answer and no 0x8000 record our device still read N/A
+  (run 10) [hw], and in 15 minutes Dante Controller, on the same computer,
+  asked vd-test for the clock 31 times, the interface once and never for
+  statistics (0x0041) [cap]
+  `captures/owner-shop/elite1-2026-12-09-run10-requests.txt`.
   Its 0x8003 entry 0, 48000 Hz, with our packets timed as follows (section
   5); the late packets are the growth of 0x8004 over the whole run:
 

@@ -263,3 +263,22 @@
 # support ... configuration"; Clocking: Unicast Delay Requests, "This
 # device does not support Unicast Delay Requests configuration"; Device
 # Latency 4.0 msec (greyed); Reboot and Factory Reset greyed.
+#
+# Run 10, 2026-12-09 evening, kit 10 (commit 43b6ea8: the statistics answer
+# 0x0040, the PTP leader, run with -PtpLead). Dante Controller ran on
+# Elite1 itself this time (its requests come from 192.168.8.227). Kept:
+# elite1-2026-12-09-run10-requests.txt. Also returned: sine.log,
+# console.txt, discover.txt, an empty sine-errors.log, two screenshots.
+# vd-test ran 900 s: PTP Locking 4 s, then Locked to 001dc161b6ac (AVIOAI2)
+# for 897 s, never Leading; rate +20.4 to +25.5 ppm, path delay 131 to 216
+# us, no step. Audio (routes as kit 8): tx 1,327,937, rx 2,407,364, late
+# 24,196 (1.0 %), gaps 1,353, missing 387,136 frames; wake-ups later than
+# 2 ms: 2,065 (Elite1's stalls, as before).
+# requests.txt: 326 ARC requests; on the control port Clock 31, Interface
+# 1, Dante model 1, make and model 1, and no statistics query (0x0041).
+# vd-test's Device View, Status: Sync Status Locked, Frequency Offset
+# 24 ppm, Tx/Rx Utilization N/A, Errors N/A (as in run 9).
+# The window (and console.txt) stopped after its 05:01 status line while
+# vd-sine ran to the end (sine.log to 900 s): the script was paused at its
+# next line of output, most likely by a click in the window (QuickEdit
+# mode); kit 11 turns QuickEdit off.

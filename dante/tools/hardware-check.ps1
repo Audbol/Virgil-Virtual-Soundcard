@@ -42,6 +42,30 @@ param(
 )
 
 $ErrorActionPreference = 'Continue'
+
+# A click in this window starts a text selection, and while one is open
+# Windows stops the script at its next line of output (QuickEdit mode; run
+# 10 stopped showing anything after 5 minutes). Turn that off for this
+# window; vd-test itself is never paused by it.
+function Disable-QuickEdit {
+    try {
+        Add-Type -Namespace VirgilDante -Name ConsoleMode -MemberDefinition @'
+[DllImport("kernel32.dll")] public static extern IntPtr GetStdHandle(int which);
+[DllImport("kernel32.dll")] public static extern bool GetConsoleMode(IntPtr handle, out uint mode);
+[DllImport("kernel32.dll")] public static extern bool SetConsoleMode(IntPtr handle, uint mode);
+'@
+        $handle = [VirgilDante.ConsoleMode]::GetStdHandle(-10)  # standard input
+        [uint32]$mode = 0
+        if (-not [VirgilDante.ConsoleMode]::GetConsoleMode($handle, [ref]$mode)) { return $null }
+        $quickEdit = 0x40; $extended = 0x80
+        if ($mode -band $quickEdit) { $mode = $mode - $quickEdit }
+        $mode = $mode -bor $extended
+        if ([VirgilDante.ConsoleMode]::SetConsoleMode($handle, [uint32]$mode)) { return $mode }
+    } catch {}
+    return $null
+}
+$null = Disable-QuickEdit
+
 $here = $PSScriptRoot
 $sine = Join-Path $here 'vd-sine.exe'
 $discover = Join-Path $here 'vd-discover.exe'

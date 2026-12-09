@@ -158,16 +158,26 @@ Delay_Req when the receiving thread wakes, both in user space, while
 released Virgil takes receive times from the kernel. Kernel timestamps
 (below) would remove most of it.
 
-### The statistics answer
+### Traffic and errors (Dante Controller's Tx and Rx Utilization)
 
 Dante Controller's Status tab showed our Tx and Rx utilization and errors
-as N/A because we did not answer 0x0041. The device now answers it 100 ms
-later with a 0x0040 message in netaudio's endpoint's form (88 bytes,
-`docs/protocol-facts.md` section 7): the media bytes per second sent and
-received over the last second, and the send and receive errors so far. No
-device on the shop network was asked for statistics in our recordings, so
-there is no released answer to compare with; kit 10 shows what Dante
-Controller makes of it.
+as N/A. The device first answered the statistics query 0x0041 with a
+0x0040 message in netaudio's endpoint's form (88 bytes,
+`docs/protocol-facts.md` section 7). Kit 10 (run 10) still showed N/A:
+in 15 minutes Dante Controller never sent us 0x0041. It reads the
+figures from the heartbeat: an AVIO's heartbeat has a fifth record,
+0x8000, with bytes per second each way and error counts, and an AVIO's
+Status tab showed exactly those rates × 8. Released Virgil's heartbeat
+has no 0x8000, as ours had none.
+
+The heartbeat now carries 0x8000 where an AVIO does (after 0x8001), byte
+for byte as AVIO-DAO2's for the same values (test). The rates are the
+media packets as whole Ethernet frames (payload + 42 bytes), which is how
+the AVIO's own figures add up; control traffic (a few kB/s on an AVIO)
+is left out. The 0x0040 answer stays for clients that ask (netaudio).
+Bench, released Virgil leading, 2 × 2 both ways: our heartbeat said
+364,378 to 364,864 bytes a second each way; our flow to Virgil was 1500
+packets a second of 201-byte payloads, 364,494 bytes a second as frames.
 
 The audio thread now counts the bytes it sends and takes. Before and
 after, released Virgil leading, 2 × 2, 45 s:
