@@ -642,9 +642,34 @@ Failures are header-only (10 bytes). On success:
 netaudio's reply is 24 bytes for one interface. The flow id and generation
 together (bytes 10 to 15) are the handle used by stop and remap.
 
-Released Virgil 0.8.7 answers an 88-byte 0x0100 with 16 bytes and result
-0x0001 [vcap] `virgil-0.8.7-control-64ch.pcap`. **To decode in M4**: what
-those 16 bytes hold.
+Released Virgil 0.8.7 answers a 0x0100 with 16 bytes and result 0x0001: the
+header and a 6-byte handle at 10 [vcap] `virgil-0.8.7-control-64ch.pcap`,
+`virgil-0.8.7-m4-media-2ch.pcap`. Its eight replies to one receiver had
+`00 00 00 0k` at 10 (k = 0 to 7, one per flow) and two varying bytes at 14
+(`44 d8`, `e5 0a`, ...); the receiver's next request for that flow (0x0102)
+carried the same 6 bytes at 10 [vcap] `virgil-0.8.7-control-64ch.pcap`. Read
+as netaudio's fields, that is flow id 0 and a generation of `k << 16 |` the
+two bytes. Virgil's reply to that 0x0102 was header-only (10 bytes, result
+0x0001), where netaudio's is 22 bytes [vcap] (same file).
+
+### Released Virgil as receiver
+
+[vcap] `virgil-0.8.7-control-64ch.pcap` (64 channels),
+`virgil-0.8.7-m4-media-2ch.pcap` (2 channels), both with the route made by
+our `route` tool:
+
+* It asks for 8 channels per flow (eight 0x0100 for 64 channels), all from
+  ephemeral source ports, sent 1 ms apart. Each request has 48000 Hz, 24 bits,
+  one interface, slots = the tx channel numbers in order, the block pointer
+  right after the slots, the block `0x0A, 0x0002, 32 frames per packet, flow
+  name pointer`, then its own device name (`virgil-b`), the flow name
+  (`1_0`, `2_0`, ...) and the endpoint `08 02 <port> <its address>` on an
+  8-byte boundary. Each flow gets its own media port.
+* For flow 1 of 64 channels it sent a 0x0102 with the same slots 0.49 s after
+  the allocate.
+* It sends a 2-byte keepalive, `13 37`, from its media port to the source
+  port of the media, every 250 ms, the first 250 ms after the allocate
+  [vcap] `virgil-0.8.7-m4-media-2ch.pcap`.
 
 ### 0x0101 stop and 0x0102 remap
 
@@ -710,6 +735,21 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 * A receiver must **keep sending keepalives even while it drops late
   packets**. Otherwise the sender tears the flow down and you get an outage loop
   [log: Virgil 0.8.6].
+
+What released Virgil 0.8.7 sends on the bench, PTP leader, 48 kHz, 24-bit,
+latency 4 ms, tick 1 ms [vcap] `virgil-0.8.7-m4-media-2ch.pcap` (5995 packets
+in 4 s; the file keeps the first 200):
+
+* Media starts 0.3 ms after its allocate reply, from one source port, 32
+  frames per packet (as asked), 1500 packets a second. Each packet's media
+  time is the previous one's plus 32 frames, with no gap.
+* The seconds field is the capture time plus 37 s: PTP time is TAI. The
+  bench's kernel has a TAI offset of 37 s (`CLOCK_TAI` − `CLOCK_REALTIME` in
+  the bench VM, 2026-12-09), so there `CLOCK_TAI` is Virgil's media clock.
+* Each packet leaves 1.26 to 1.48 ms (median 1.44 ms) before the media time
+  of its first frame.
+* Its payload is not all zeros: samples of 0, 1 and −1 (`ff ff ff`), with no
+  audio playing.
 
 ## 6. Clock
 
