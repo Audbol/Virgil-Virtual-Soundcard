@@ -118,3 +118,48 @@
 # times by 192.168.8.227 and 24 by 192.168.8.245, not answered; ARC 0x3300
 # answered 0x0030. (The trace's one "flow from 192.168.8.181, not answered"
 # in runs 3 and 4 is the AVIO's reply to our own flow request.)
+
+# ---------------------------------------------------------------------------
+# Run 5, 2026-12-09 13:06 local, kit 5 (commit 0390f47: the PTP follower).
+# Kept: elite1-2026-12-09-run5-media.pcapng (the last 2 s of the 20 s audio
+# sample: vd-test's packets to AVIO-DAO2 and its keepalives) and
+# elite1-2026-12-09-run5-ptp.pcapng (the 7.5 s of PTP recorded right after).
+#
+# PTP: vd-test locked to AVIOAI2-61b6ac (001dc161b6ac) within 5 s and stayed
+# locked for the whole 900 s with no step: 3599 syncs, path delay 150-190 us
+# (AVIOAI2's link is 10 Mbps, shown red in Dante Controller), the leader's
+# time running +20 to +25 ppm against Elite1's performance counter. Single
+# Syncs fell up to 1.25 ms below the estimate while Elite1 stalled.
+#
+# Routes (the owner's screenshots): vd-test 01, 02 -> AVIOAO2-2fc3a0 CH1, CH2
+# and AVIOAI2-61b6ac CH1, CH2 -> vd-test 01, 02, all green ticks. Clock
+# Status: vd-test Sync still red (clock query not answered), clock source
+# Dante, Primary v1 Multicast N/A; AVIOAI2 Leader, AVIOAO2 and AVIOUSBC
+# Follower. Network Status: AVIOAO2 Latency Setting 1 msec, Latency Status
+# red, Packet Errors green; vd-test 1Gbps, latency 4 msec.
+#
+# Counters (end, 900 s): sent 1,333,102, received 2,611,317 from AVIOAI2
+# (16-frame packets, 3000 a second), late 19,070 (0.73 %, 13,265 of them in
+# the first 90 s), gaps 1192, keepalives sent 3500, heard 3090. Every second
+# with late packets had the audio thread wake more than 3 ms late (up to
+# 137 ms while Dante Controller was in use); the late count is Elite1's
+# scheduling, not the clock: each such second's worst packet age was the
+# wake-up lag plus about 1 ms. Before the PTP follower (run 4) every packet
+# was late.
+#
+# Our packets to AVIO-DAO2: from the 20 s sample, each left 0.57 to 3.61 ms
+# (median 1.13 ms) after the media time of its first frame, past the
+# AVIO's 1 ms latency: hence its red Latency Status. Method: capture times
+# mapped to the leader's time by the upper envelope of (Follow_Up precise
+# time - Sync capture time) per second, a line through it, plus the path
+# delay. Caution: Windows' system clock, which stamps pktmon's packets,
+# stepped back about 9.2 ms between the main recording (it ends 1.6 s before
+# the sample) and control-2 (it starts 1.1 s after); with the main
+# recording's line the sample comes out 10.3-13.3 ms late instead. The
+# control-2 line is the right one: our receiver's packet ages (wake-up lag
+# plus about 1 ms) put our clock within a millisecond of the AVIO's media
+# times, and our packets cannot leave before frame + 32 frames by our clock.
+# Kit 6 records PTP in the same file as the audio.
+#
+# AVIO-DAO2 kept the flow up with empty UDP datagrams to our source port
+# (69 in 20 s; 18 bytes in pktmon's record are Ethernet padding).

@@ -22,13 +22,13 @@ fn marked(channels: usize) -> Arc<Ring> {
     Arc::new(ring)
 }
 
-fn config(tx: Arc<Ring>, rx: Arc<Ring>) -> Config {
+fn config(tx: Arc<Ring>, rx: Arc<Ring>, send_delay_ns: i64) -> Config {
     Config {
         sample_rate: 48_000,
         encoding: Encoding::Pcm24,
         clock: Arc::new(crate::clock::MediaClock::new()),
         tick_ns: 1_000_000,
-        send_delay_ns: 0,
+        send_delay_ns,
         tx,
         rx,
         realtime: None,
@@ -36,7 +36,7 @@ fn config(tx: Arc<Ring>, rx: Arc<Ring>) -> Config {
 }
 
 /// One endpoint sends three channels of `marked` in two flows to another.
-fn run(rx_latency_ns: i64) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
+fn run(rx_latency_ns: i64, send_delay_ns: i64) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
     let tx_ring = marked(4);
     let quiet = Arc::new(Ring::new(4, FRAMES));
     let rx_ring = Arc::new(Ring::new(4, FRAMES));
@@ -49,12 +49,12 @@ fn run(rx_latency_ns: i64) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
         .collect();
     let sources: Vec<SocketAddrV4> = tx_sockets.iter().map(v4).collect();
     let sender = Audio::start(
-        config(tx_ring.clone(), quiet.clone()),
+        config(tx_ring.clone(), quiet.clone(), send_delay_ns),
         tx_sockets,
         Vec::new(),
     )
     .unwrap();
-    let receiver = Audio::start(config(quiet, rx_ring.clone()), Vec::new(), sockets).unwrap();
+    let receiver = Audio::start(config(quiet, rx_ring.clone(), 0), Vec::new(), sockets).unwrap();
     receiver.set_plan(Plan {
         tx: Vec::new(),
         rx: vec![
@@ -105,7 +105,7 @@ fn run(rx_latency_ns: i64) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
 
 #[test]
 fn samples_arrive_where_they_were_sent() {
-    let (tx_ring, rx_ring, mut sender, mut receiver) = run(60_000_000);
+    let (tx_ring, rx_ring, mut sender, mut receiver) = run(60_000_000, 0);
     let now = frame_of(sys::tai_ns(), 48_000);
     sender.stop();
     receiver.stop();
@@ -134,7 +134,7 @@ fn samples_arrive_where_they_were_sent() {
 
 #[test]
 fn late_packets_are_dropped() {
-    let (_, rx_ring, mut sender, mut receiver) = run(0);
+    let (_, rx_ring, mut sender, mut receiver) = run(0, 0);
     let now = frame_of(sys::tai_ns(), 48_000);
     sender.stop();
     receiver.stop();
@@ -144,6 +144,24 @@ fn late_packets_are_dropped() {
     assert!((now - 7_200..now).all(|f| rx_ring.get(f, 0) == 0));
     // Still known, for keepalives.
     assert_ne!(receiver.shared().sources[1].load(Ordering::Relaxed), 0);
+}
+
+#[test]
+fn packets_can_leave_before_their_media_time() {
+    // Sent 20 ms ahead, they arrive before their media time, so even a
+    // receiver with no latency at all keeps every one.
+    let (tx_ring, rx_ring, mut sender, mut receiver) = run(0, -20_000_000);
+    let now = frame_of(sys::tai_ns(), 48_000);
+    sender.stop();
+    receiver.stop();
+    let rx = &receiver.shared().stats;
+    assert!(Stats::get(&rx.rx_packets) > 500);
+    assert_eq!(Stats::get(&rx.late_packets), 0);
+    assert_eq!(rx.take_max_age(), 0);
+    for f in now - 7_200..now - 2_400 {
+        assert_eq!(rx_ring.get(f, 0), tx_ring.get(f, 0), "frame {f}");
+        assert_eq!(rx_ring.get(f, 3), tx_ring.get(f, 2));
+    }
 }
 
 #[test]

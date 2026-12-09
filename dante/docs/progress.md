@@ -46,6 +46,38 @@ hardware, captures or a machine this session did not have.
 The +10.7 µs mean is the leader's: released Virgil stamps its Follow_Up in
 user space.
 
+### Hardware check at the owner's shop (run 5, kit 5)
+
+Elite1 (Windows 11), AVIO-DAI2 leading PTP over its 10 Mbps link, 15 min
+(`captures/owner-shop/elite1-2026-12-09-notes.txt`, run 5):
+
+| What | Result |
+|---|---|
+| Locks to the AVIO | **within 5 s**, locked for 900 s, no step; path delay 150-190 µs, the leader +20 to +25 ppm against Elite1's counter |
+| AVIO-DAI2 → vd-test, 2 channels | 2.61 M packets, **0.73 % late** (run 4, before PTP: all late). Every late second had the audio thread wake over 3 ms late (up to 137 ms): Elite1's scheduling |
+| vd-test → AVIO-DAO2, 2 channels | route up, but the AVIO's Latency Status red: our packets left 0.57-3.61 ms **after** their media time, past its 1 ms latency |
+| Dante Controller's Clock Status | vd-test's Sync still red (the clock query is not answered yet) |
+
+### Sending ahead of the media time
+
+Our transmitter sent a packet once its last frame's media time had come,
+so its first frame was at least 0.67 ms old when it left; released Virgil
+sends each packet about 1.4 ms *before* its first frame's time
+(`docs/protocol-facts.md` section 5). `AudioSettings::send_delay_ns` now
+defaults to -3 ms: frames go out up to 3 ms ahead, so a packet's first
+frame leaves 1.3 to 2.3 ms ahead (32 frames, 1 ms tick). Whoever fills the
+transmit ring must stay that far ahead of the media clock (`sine` writes
+20 ms ahead). Bench, released Virgil 0.8.7 receiving 2 channels from us at
+4 ms latency, 4000 packets captured on the bridge each time:
+
+| | Before (`--delay 0`) | After (default) |
+|---|---|---|
+| First frame's media time minus send time | -1.59 to -0.69 ms (median -1.04) | **+1.53 to +2.30 ms (median +1.96)** |
+| What Virgil received (ALSA, 10 s) | every sample right | every sample right |
+| Our late / gaps (45 s) | 0 / 0 | 0 / 0 |
+
+Kit 6 checks AVIO-DAO2's Latency Status with this.
+
 ### Fuzzing
 
 `fuzz/fuzz_targets/ptp.rs`: the parser, and a follower fed any messages at
@@ -53,9 +85,10 @@ any times: 5,149,986 runs in 301 s on Windows, no crash.
 
 ### Not done yet
 
-- **The shop**: follow the AVIO leader, receive its audio (all late so far)
-  and see whether Windows' software timestamps on Elite1, whose wake-ups lag
-  up to 121 ms, keep the error low enough. Kit 5.
+- **The shop**: whether AVIO-DAO2 takes our packets sent ahead (kit 6);
+  how the AVIO stamps its own packets (kit 6 records them, with PTP in the
+  same file). Elite1's wake-up stalls (up to 137 ms) still make some
+  received packets late at 4 ms.
 - **Clock status for Dante Controller**: the 0x0021 clock query is still
   unanswered and the heartbeat says nothing of PTP, so Clock Status stays
   red. Needs the 0x0020 record layout (the AVIOs' and Virgil's answers are

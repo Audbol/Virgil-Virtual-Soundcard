@@ -97,12 +97,14 @@ function Stop-Capture {
     $script:capturing = $false
 }
 
-# One filter per UDP port vd-sine has open on our address (pktmon takes 32).
+# All UDP to and from our address: vd-test's audio both ways (the other
+# devices' audio shows how they time their packets) and the PTP packets
+# that place it in time.
 function Get-SampleFilters {
     $list = New-Object System.Collections.ArrayList
-    $own = @(Get-NetUDPEndpoint -OwningProcess $proc.Id -ErrorAction SilentlyContinue |
-        ForEach-Object { $_.LocalPort } | Sort-Object -Unique | Select-Object -First 32)
-    foreach ($port in $own) { [void]$list.Add(@("vd-m$port", '-i', $ip, '-t', 'UDP', '-p', "$port")) }
+    [void]$list.Add(@('vd-udp', '-i', $ip, '-t', 'UDP'))
+    [void]$list.Add(@('vd-ptp', '-t', 'UDP', '-p', '319'))
+    [void]$list.Add(@('vd-ptp-general', '-t', 'UDP', '-p', '320'))
     return ,$list
 }
 

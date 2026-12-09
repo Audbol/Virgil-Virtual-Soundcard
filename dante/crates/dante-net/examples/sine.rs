@@ -29,6 +29,8 @@
 //! The device follows the network's PTP leader (`--no-ptp`: TAI instead) and
 //! the status line shows the follower; on the bench, where released Virgil
 //! leads with TAI, `tai` is how far our media clock is from it.
+//! `--delay US` sends each frame at its media time + US (default -3000: ahead
+//! of it, as the device does).
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -209,7 +211,7 @@ fn main() {
         Some(args.remove(i).parse().expect("a number"))
     };
     let tick_us = value("--tick").unwrap_or(1000);
-    let delay_us = value("--delay").unwrap_or(0);
+    let delay_us = value("--delay");
     let speed = value("--speed").unwrap_or(0);
     if args.len() != 5 {
         eprintln!(
@@ -223,7 +225,10 @@ fn main() {
 
     let mut config = Config::new(interface, &args[1], tx, rx);
     config.audio.tick_ns = tick_us * 1000;
-    config.audio.send_delay_ns = delay_us * 1000;
+    if let Some(us) = delay_us {
+        config.audio.send_delay_ns = us * 1000;
+    }
+    let send_delay_ns = config.audio.send_delay_ns;
     config.trace = trace_file.is_some();
     config.ptp = ptp;
     config.link.speed_mbps = u32::try_from(speed).unwrap_or(0);
@@ -247,7 +252,7 @@ fn main() {
     let stop = Arc::new(AtomicBool::new(false));
     let generator = sine.then(|| {
         let (ring, stop, clock) = (device.tx_ring().clone(), stop.clone(), device.clock());
-        std::thread::spawn(move || generate(ring, delay_us * 1000, stop, clock))
+        std::thread::spawn(move || generate(ring, send_delay_ns, stop, clock))
     });
 
     let tables: Vec<Vec<i32>> = (1..=64).map(table).collect();

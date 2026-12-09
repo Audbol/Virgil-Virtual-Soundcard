@@ -810,6 +810,10 @@ in 4 s; the file keeps the first 200):
 * Media starts 0.3 ms after its allocate reply, 32 frames per packet (as
   asked), 1500 packets a second. Each packet's media time is the previous
   one's plus 32 frames, with no gap.
+* Each packet leaves 1.26 to 1.48 ms (median 1.44 ms) before the media time
+  of its first frame.
+* Its payload is not all zeros: samples of 0, 1 and −1 (`ff ff ff`), with no
+  audio playing.
 * **Each flow comes from its own source port.** With two flows (16
   channels) to one receiver, Virgil sent them from two ports (35856 and
   45940) to the two media ports the receiver asked for; the receiver's
@@ -833,10 +837,17 @@ in 4 s; the file keeps the first 200):
   time (1,796,676,283.5 s), plus 37 s [cap]
   `captures/owner-shop/elite1-2026-12-09-avio.pcapng`, [hw]
   `captures/owner-shop/elite1-2026-12-09-notes.txt`.
-* Each packet leaves 1.26 to 1.48 ms (median 1.44 ms) before the media time
-  of its first frame.
-* Its payload is not all zeros: samples of 0, 1 and −1 (`ff ff ff`), with no
-  audio playing.
+* What an AVIO does with packets that come after their media time: on the
+  owner's shop network (run 5), our transmitter sent 32-frame packets to an
+  AVIO-DAO2 whose latency Dante Controller showed as 1 ms. Each left 0.57
+  to 3.61 ms (median 1.13 ms) after the media time of its first frame (20 s,
+  29,970 packets; the file keeps the last 2 s: 0.58 to 2.51 ms) [cap]
+  `captures/owner-shop/elite1-2026-12-09-run5-media.pcapng`, with capture
+  times put on the leader's PTP time by its Sync and Follow_Up in
+  `elite1-2026-12-09-run5-ptp.pcapng`. Dante Controller's Network Status
+  showed the AVIO-DAO2's Latency Status red, its Packet Errors green [hw]
+  `captures/owner-shop/elite1-2026-12-09-notes.txt` (run 5). Released
+  Virgil sends ahead of the media time (above).
 
 ## 6. Clock
 

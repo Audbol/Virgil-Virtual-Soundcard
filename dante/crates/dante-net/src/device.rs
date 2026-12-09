@@ -56,6 +56,13 @@ pub struct AudioSettings {
     /// Wake-up period of the audio thread, ns.
     pub tick_ns: i64,
     /// Frame `f` of the transmit ring goes out at media time `f` + this.
+    /// Negative (the default, -3 ms): packets leave before their media time,
+    /// as released Virgil's do (its first frame 1.26 to 1.48 ms ahead,
+    /// `docs/protocol-facts.md` section 5), so a receiver at 1 ms latency
+    /// still gets them in time after a late wake-up. With 32 frames per
+    /// packet and a 1 ms tick, a packet's first frame leaves 1.3 to 2.3 ms
+    /// ahead. Whoever fills the transmit ring must stay this far ahead of
+    /// the media clock.
     pub send_delay_ns: i64,
     /// Frames in each ring (rounded up to a power of two).
     pub ring_frames: usize,
@@ -77,7 +84,7 @@ impl Default for AudioSettings {
         AudioSettings {
             sample_rate: 48_000,
             tick_ns: 1_000_000,
-            send_delay_ns: 0,
+            send_delay_ns: -3_000_000,
             ring_frames: 16_384,
             frames_per_packet: 32,
             flow_slots: 8,
