@@ -31,6 +31,9 @@ param(
     [int]$Rx = 8,
     [switch]$NoCapture,
     [switch]$NoFirewallRule,
+    # Step vd-test's send timing (-3, -1, 0, +1, +2, +3 ms against the media
+    # time) every this many seconds, to see how receivers report it.
+    [int]$Sweep = 0,
     # No questions and no Explorer window: for running it over SSH.
     [switch]$Unattended
 )
@@ -120,6 +123,9 @@ function Show-Status([double]$elapsed) {
             $matches[1], $matches[2], $matches[3], $matches[4], $matches[5], $matches[6], $matches[7])
     } elseif ($line -match 'ptp off') {
         Say '         PTP off (see sine-errors.log)'
+    }
+    if ($Sweep -gt 0 -and $line -match 'send_delay (-?\d+) us') {
+        Say ("         send timing: {0} us against the media time" -f $matches[1])
     }
 }
 
@@ -279,6 +285,14 @@ try {
     Say "     view and of ${Name}'s Device View help."
     Say 'Press Q to stop early (the results are kept).'
     Say ''
+    if ($Sweep -gt 0) {
+        Say "This run steps vd-test's send timing every $Sweep seconds. AVIOAO2's output may"
+        Say 'crackle in some steps: keep its volume down. Routes for this run:'
+        Say '  - vd-test 01 -> AVIOAO2-2fc3a0 CH1 (and nothing else into CH1);'
+        Say '  - AVIOAI2-61b6ac CH1, CH2 -> vd-test 01, 02 (as before);'
+        Say '  - Virgil-CSL-PI4 01 -> AVIOAO2-2fc3a0 CH2 until this window says to change it.'
+        Say ''
+    }
     # The adapter's link speed in Mbit/s, which vd-test reports to Dante Controller.
     $speed = 0
     $ifIndex = (Get-NetIPAddress -IPAddress $ip -ErrorAction SilentlyContinue | Select-Object -First 1).InterfaceIndex
@@ -286,16 +300,33 @@ try {
         $adapter = Get-NetAdapter -InterfaceIndex $ifIndex -ErrorAction SilentlyContinue
         if ($adapter -and $adapter.Speed) { $speed = [int64]($adapter.Speed / 1000000) }
     }
-    $proc = Start-Process -FilePath $sine -ArgumentList '--trace', "`"$requests`"", '--speed', $speed, $ip, $Name, $Tx, $Rx, $secs -NoNewWindow -PassThru `
+    $sineArgs = @('--trace', "`"$requests`"", '--speed', $speed)
+    if ($Sweep -gt 0) { $sineArgs += @('--sweep', $Sweep) }
+    $proc = Start-Process -FilePath $sine -ArgumentList ($sineArgs + @($ip, $Name, $Tx, $Rx, $secs)) -NoNewWindow -PassThru `
         -RedirectStandardOutput $sineOut -RedirectStandardError $sineErr
     $start = Get-Date
     $sample = [Math]::Min(20, [Math]::Max(5, [int]($secs / 3)))
     $sampleAt = [Math]::Max(0, $secs - $sample - 10)
     $sampled = -not ($admin -and -not $NoCapture)
     $lastShown = 0
+    $told = 0
     while (-not $proc.HasExited) {
         Start-Sleep -Milliseconds 500
         $elapsed = ((Get-Date) - $start).TotalSeconds
+        if ($Sweep -gt 0 -and $told -eq 0 -and $elapsed -ge $secs / 2) {
+            Say ''
+            Say '  >>> NOW, please: route AVIOAI2-61b6ac CH1 -> AVIOAO2-2fc3a0 CH2 instead of'
+            Say '  >>> Virgil-CSL-PI4, then screenshot Network Status.'
+            Say ''
+            $told = 1
+        }
+        if ($Sweep -gt 0 -and $told -eq 1 -and $elapsed -ge $secs - 90) {
+            Say ''
+            Say '  >>> NOW, please: unroute vd-test 01 from AVIOAO2-2fc3a0 CH1, wait 30 s,'
+            Say '  >>> then screenshot Network Status.'
+            Say ''
+            $told = 2
+        }
         if ($elapsed - $lastShown -ge 15) { Show-Status $elapsed; $lastShown = $elapsed }
         $quit = Test-Quit
         if (-not $sampled -and ($quit -or $elapsed -ge $sampleAt)) {

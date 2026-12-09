@@ -681,6 +681,18 @@ impl Device {
         &self.audio.shared().stats
     }
 
+    /// Frames go out at their media time + `ns` from now on (see
+    /// [`AudioSettings::send_delay_ns`]); whoever fills the transmit ring
+    /// must stay ahead of the earliest.
+    pub fn set_send_delay_ns(&self, ns: i64) {
+        self.audio.set_send_delay(ns);
+    }
+
+    /// The current send delay, ns.
+    pub fn send_delay_ns(&self) -> i64 {
+        self.audio.send_delay()
+    }
+
     /// Whether the audio thread is still running.
     pub fn audio_running(&self) -> bool {
         self.audio.is_running()

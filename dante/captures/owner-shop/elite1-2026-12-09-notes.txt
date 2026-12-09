@@ -163,3 +163,34 @@
 #
 # AVIO-DAO2 kept the flow up with empty UDP datagrams to our source port
 # (69 in 20 s; 18 bytes in pktmon's record are Ethernet padding).
+
+# ---------------------------------------------------------------------------
+# Run 6, 2026-12-09 13:47 local, kit 6 (commit 75e17bd: sends 3 ms ahead).
+# Kept: elite1-2026-12-09-run6-media.pcapng (the last 1 s of the 20 s
+# sample: AVIOAI2's audio to us, ours to AVIOAO2, keepalives, and the whole
+# sample's PTP) and AVIO-DAO2's heartbeats from runs 4, 5 and 6
+# (elite1-2026-12-09-run{4,5,6}-dao2-heartbeats.pcapng).
+#
+# Routes as in run 5. Dante Controller (the owner's screenshots): AVIOAO2
+# Latency Setting 1 msec, Latency Status still red, Packet Errors green;
+# vd-test's Sync still red. PTP locked to AVIOAI2 for all 900 s, path delay
+# 163 us, rate +22.5 ppm.
+#
+# Counters (end, 900 s): sent 1,337,841, received 2,561,402, late 10,446
+# (0.41 %), gaps 763; wake-up lag over 2 ms 1161 times.
+#
+# From the 20 s sample (PTP in the same file this time): our packets left
+# 0.97-2.27 ms (median 1.71) before the media time of their first frame;
+# AVIOAI2's 16-frame packets (contiguous media times, 3000 a second)
+# arrived 0.51-2.88 ms (median 0.57) after theirs.
+#
+# AVIO-DAO2's heartbeat (0x8003 flow latency, 0x8004 late packets, entry 0
+# = our flow): 0x8003 263-299 samples (median 279) in run 6, against 96-6776
+# (median 128) in run 5 and 96191 in every heartbeat of runs 2-4 (our clock
+# then TAI, ~1.8e9 s ahead of the AVIO's). 0x8004 is a running count: +229
+# in run 5, +31 in run 6, nearly all in intervals where our audio thread
+# woke over 5 ms late (sine.log aligned by the first flow at 20.7 s into
+# the capture). So the AVIO plays our flow later than 1 ms after its media
+# time (no late packets in run 5, when ours came up to 3.6 ms after it),
+# and its latency figure rose when ours came earlier. What the figure is,
+# and what Dante Controller turns red on, kit 7 is to show.

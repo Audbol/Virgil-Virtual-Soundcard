@@ -751,7 +751,14 @@ From the field:
   rate of 16-frame packets at 48 kHz, and none it could use [hw]
   `captures/owner-shop/elite1-2026-12-09-notes.txt`. So a receiver should ask
   for the frames per packet the transmitter advertises.
-  **NEEDS CAPTURE**: the AVIO's media, to see the 16 frames on the wire.
+  On the wire (run 6), each packet's media time is the previous one's plus
+  16 frames, 3000 packets a second, and each reached Elite1 0.51 to 2.88 ms
+  (median 0.57 ms) after the media time of its first frame: 16 frames
+  (0.33 ms) plus its 10 Mbps link, so the AVIO stamps a packet with the
+  time of its first sample and sends it once the last is in [cap]
+  `captures/owner-shop/elite1-2026-12-09-run6-media.pcapng` (1 s of the
+  20 s sample: 0.52 to 1.88 ms, median 0.57 ms; capture times put on the
+  leader's PTP time by its Sync and Follow_Up in the same file).
   Asked for 16, it sent about 2950 datagrams a second that our receiver
   parsed as 16 frames of the flow's slots, for 2.5 minutes, while our
   keepalives (`13 37`) kept the flow up [hw]
@@ -848,6 +855,12 @@ in 4 s; the file keeps the first 200):
   showed the AVIO-DAO2's Latency Status red, its Packet Errors green [hw]
   `captures/owner-shop/elite1-2026-12-09-notes.txt` (run 5). Released
   Virgil sends ahead of the media time (above).
+* Sent 0.97 to 2.27 ms (median 1.71 ms) *before* their media time instead
+  (run 6, 29,890 packets in 20 s; the file keeps 1 s: 1.06 to 2.26 ms),
+  the AVIO-DAO2's Latency Status stayed red [cap]
+  `captures/owner-shop/elite1-2026-12-09-run6-media.pcapng`, [hw] notes
+  (run 6). What its heartbeat reported meanwhile is in section 7
+  (0x8003, 0x8004).
 
 ## 6. Clock
 
@@ -1194,6 +1207,34 @@ first word is the message's sequence) and the payload [na] `heartbeat.rs`
   all entries 0; 280 bytes [vcap].
 
 So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
+
+* 0x8004, late packets: extension 4, then a count (u16), first index,
+  entries offset, then count u32 entries, late packets per receive flow
+  [na] `heartbeat_connection_health.rs`. netaudio reads 0x8003 as the
+  flow's latency and warns when it reaches 0.8 of the flow's configured
+  latency (`latency_nanoseconds` of the receive flow record, 0x3200) [na]
+  `netaudio-daemon/src/monitoring/issues/receivers.rs`,
+  `monitoring/journal/model.rs`.
+* An AVIO-DAO2 (2 receive channels) sends 0x8003 and 0x8004 with count 2;
+  entry 0 is the flow it took from our transmitter. Its 0x8004 entry only
+  grows over a run: a running count [cap]
+  `captures/owner-shop/elite1-2026-12-09-run6-dao2-heartbeats.pcapng`.
+  Its 0x8003 entry 0, 48000 Hz, with our packets timed as follows (section
+  5); the late packets are the growth of 0x8004 over the whole run:
+
+  | Run | Our packets against their media time | 0x8003, samples | Late packets |
+  |---|---|---|---|
+  | 4 | media time about 1.8 × 10⁹ s ahead of the leader's (TAI) | 96191 in every heartbeat | (not read) |
+  | 5 | sent 0.57 to 3.61 ms after it | 96 to 6776, median 128 (2.7 ms) | 229 of about 1.33 M |
+  | 6 | sent 0.97 to 2.27 ms before it | 263 to 299, median 279 (5.8 ms) | 31 of about 1.34 M |
+
+  [cap] `captures/owner-shop/elite1-2026-12-09-run{4,5,6}-dao2-heartbeats.pcapng`.
+  Dante Controller showed its Latency Status red in runs 5 and 6 (its own
+  latency 1 ms) [hw] notes. The figure grows as our packets come earlier,
+  and almost no packet was late though many came more than 1 ms after their
+  media time (run 5). **NEEDS CAPTURE**: what 0x8003 measures, and what
+  turns the Latency Status green (kit 7 steps our timing and routes a
+  released Virgil and an AVIO to the same receiver).
 
 ### Messages to 224.0.0.231:8702
 

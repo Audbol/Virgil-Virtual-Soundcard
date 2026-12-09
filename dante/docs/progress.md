@@ -76,7 +76,18 @@ transmit ring must stay that far ahead of the media clock (`sine` writes
 | What Virgil received (ALSA, 10 s) | every sample right | every sample right |
 | Our late / gaps (45 s) | 0 / 0 | 0 / 0 |
 
-Kit 6 checks AVIO-DAO2's Latency Status with this.
+Kit 6 (run 6) at the shop: our packets left 0.97-2.27 ms before their
+media time, the AVIO counted 31 late packets in 15 min (229 in run 5, all
+in Elite1's stalls), but Dante Controller's Latency Status for AVIO-DAO2
+stayed red. The AVIO's heartbeat reports a flow latency (0x8003) that
+*rose* from about 2.7 ms to 5.8 ms when our packets came earlier
+(`docs/protocol-facts.md` section 7). Kit 7 steps our send timing from -3
+to +3 ms a minute at a time (`sine --sweep`, `Device::set_send_delay_ns`)
+while a released Virgil, then an AVIO, feed the same receiver, to learn
+what the figure measures and what Dante Controller wants.
+The send delay now lives in an atomic the audio thread reads each tick;
+the bench run above, repeated with it: packets 1.39 to 2.30 ms ahead (median
+1.96), Virgil got every sample right, 0 late, 0 gaps.
 
 ### Fuzzing
 

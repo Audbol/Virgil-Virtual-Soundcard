@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
+//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -30,7 +30,9 @@
 //! the status line shows the follower; on the bench, where released Virgil
 //! leads with TAI, `tai` is how far our media clock is from it.
 //! `--delay US` sends each frame at its media time + US (default -3000: ahead
-//! of it, as the device does).
+//! of it, as the device does). `--sweep SECS` steps it through -3, -1, 0,
+//! +1, +2 and +3 ms, SECS seconds each, round and round: to see how a
+//! receiver reports the timing (its heartbeat's flow latency).
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -47,6 +49,9 @@ use dante_proto::receive::subscription;
 use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
 
 const RATE: u32 = 48_000;
+/// `--sweep SECS` steps the send delay through these, µs, SECS each.
+const SWEEP_US: [i64; 6] = [-3000, -1000, 0, 1000, 2000, 3000];
+
 /// How far ahead of the media clock the generator writes.
 const LEAD_NS: i64 = 20_000_000;
 
@@ -212,10 +217,11 @@ fn main() {
     };
     let tick_us = value("--tick").unwrap_or(1000);
     let delay_us = value("--delay");
+    let sweep = value("--sweep").filter(|&s| s > 0);
     let speed = value("--speed").unwrap_or(0);
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -228,7 +234,13 @@ fn main() {
     if let Some(us) = delay_us {
         config.audio.send_delay_ns = us * 1000;
     }
-    let send_delay_ns = config.audio.send_delay_ns;
+    // The generator writes ahead of the earliest send.
+    let send_delay_ns = if sweep.is_some() {
+        SWEEP_US[0] * 1000
+    } else {
+        config.audio.send_delay_ns
+    }
+    .min(config.audio.send_delay_ns);
     config.trace = trace_file.is_some();
     config.ptp = ptp;
     config.link.speed_mbps = u32::try_from(speed).unwrap_or(0);
@@ -263,6 +275,13 @@ fn main() {
     let mut phases: Vec<Option<u64>> = vec![None; usize::from(rx)];
     let mut total = Check::default();
     let start = Instant::now();
+    // Wall-clock start, to line the status lines up with a capture.
+    if let Ok(since) = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH) {
+        println!(
+            "start {:.3} s since 1970 (system clock)",
+            since.as_secs_f64()
+        );
+    }
     let mut next_report = 1;
     let latency_ns = i64::from(device.control.rx_latency_ns);
     let clock = device.clock();
@@ -273,7 +292,8 @@ fn main() {
         let s = d.audio_stats();
         let ms = |frames: u64| frames as f64 * 1000.0 / f64::from(RATE);
         format!(
-            "{t:>4} s  tx {} rx {} late {} gaps {} missing {} recv_err {} send_err {}  age {:.2} ms  lag {:.2} ms (>1 ms {}, >2 ms {})  ka out {} in {}  check {} near {} wrong {} silent {} other {}  {}",
+            "{t:>4} s  send_delay {} us  tx {} rx {} late {} gaps {} missing {} recv_err {} send_err {}  age {:.2} ms  lag {:.2} ms (>1 ms {}, >2 ms {})  ka out {} in {}  check {} near {} wrong {} silent {} other {}  {}",
+            d.send_delay_ns() / 1000,
             Stats::get(&s.tx_packets),
             Stats::get(&s.rx_packets),
             Stats::get(&s.late_packets),
@@ -379,6 +399,12 @@ fn main() {
         }
         checked = checked.max(now);
         let t = start.elapsed().as_secs();
+        if let Some(every) = sweep.map(|s| s as u64) {
+            let step = SWEEP_US[(t / every) as usize % SWEEP_US.len()] * 1000;
+            if device.send_delay_ns() != step {
+                device.set_send_delay_ns(step);
+            }
+        }
         if t >= next_report {
             next_report = t + 1;
             println!("{}", stats_line(&device, &total, t));

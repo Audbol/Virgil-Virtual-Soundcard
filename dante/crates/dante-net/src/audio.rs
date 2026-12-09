@@ -16,7 +16,7 @@
 //! they keep going whatever happens here.
 
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -220,6 +220,8 @@ pub struct Shared {
     /// For each receive socket, where its media last came from (see
     /// [`pack`]), so the control thread can send keepalives there.
     pub sources: Box<[AtomicU64]>,
+    /// [`Config::send_delay_ns`], changeable while running.
+    send_delay_ns: AtomicI64,
     stop: AtomicBool,
 }
 
@@ -246,6 +248,7 @@ impl Audio {
         let shared = Arc::new(Shared {
             stats: Stats::default(),
             sources: rx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
+            send_delay_ns: AtomicI64::new(config.send_delay_ns),
             stop: AtomicBool::new(false),
         });
         let (plans, plan_rx) = std::sync::mpsc::channel();
@@ -272,6 +275,16 @@ impl Audio {
     /// Counters and sources.
     pub fn shared(&self) -> &Shared {
         &self.shared
+    }
+
+    /// Frames go out at their media time + `ns` from the next tick on.
+    pub fn set_send_delay(&self, ns: i64) {
+        self.shared.send_delay_ns.store(ns, Ordering::Relaxed);
+    }
+
+    /// See [`Audio::set_send_delay`].
+    pub fn send_delay(&self) -> i64 {
+        self.shared.send_delay_ns.load(Ordering::Relaxed)
     }
 
     /// Hands the thread a new set of flows; frees plans it gave back.
@@ -609,7 +622,10 @@ impl State {
     fn send(&mut self, now: i64) {
         let rate = self.config.sample_rate;
         // Every frame up to `due` may go out.
-        let due = frame_of(now - self.config.send_delay_ns, rate);
+        let due = frame_of(
+            now - self.shared.send_delay_ns.load(Ordering::Relaxed),
+            rate,
+        );
         let max_lag = frame_of(self.plan.tx_latency_ns, rate).max(1);
         let ring = self.config.tx.clone();
         let encoding = self.config.encoding;
