@@ -80,16 +80,21 @@ requests for each opcode.
   the interface's MAC and two zero bytes, as Virgil's. The `device` example
   finds the MAC; a caller of `dante_net::device` passes it with
   `Config::with_mac`.
-- **Dante Controller on the same PC** shows "Invalid Address Configuration.
-  A local non Dante interface has an ip address in same subnet as a Dante
-  interface." when our device appears, whatever its id. In a traced run on
-  that PC (2026-12-08, `device --trace`), Dante Controller sent our device no
-  ARC or cmc request at all and did not list it. Released Virgil runs there
-  as a Windows service under LocalSystem, the account of Dante Controller's
-  own monitoring service (`conmon`, which holds 0.0.0.0:8800), so Windows
-  lets Virgil bind 8800 on the interface beside it. Our device ran as the
-  user, could not, and moved to 8801. `tools/device-as-system.ps1` runs it
-  as SYSTEM to compare. Not solved yet.
+- **Dante Controller on the owner's PC** (4.16.1.5) shows "Invalid Address
+  Configuration. A local non Dante interface has an ip address in same
+  subnet as a Dante interface." at every start, also with no virgil-dante
+  device running, and then lists 0 devices, while its own discovery service
+  (DanteDiscovery, asked over its DNS-SD socket on 127.0.0.1:8753) lists two
+  devices on another PC. Its monitoring service is set to the Ethernet
+  adapter, the only one in 192.168.1.0/24; the PC also has Tailscale, NordVPN
+  and Bluetooth adapters. So the M3 hardware check waits for Dante
+  Controller to work there (or on another PC).
+- **On that PC our device is discovered:** DanteDiscovery lists vd-test and
+  resolves it (host `vd-test.local.`, port 4440, the TXT records). Dante
+  Controller's monitoring service holds 8800 and 8700 there, so the device
+  moves its cmc and control ports to 24440 and 24441, as released Virgil
+  logs that it does (24440-24443). It runs as the user; no administrator
+  rights are needed.
 
 ### Not done yet
 
@@ -108,10 +113,8 @@ requests for each opcode.
   layout.
 - **Ctrl-C:** the `device` example has no handler, so killing it sends no
   goodbyes; give it a run time instead.
-- **Windows:** it runs there, next to Dante Controller. Dante Controller's
-  monitoring service holds 8800 on its own computer, so the device moves its
-  cmc port to 8801 and publishes that. Whether Dante Controller follows the
-  published port is part of the hardware check.
+- **Windows:** it runs there, next to Dante Controller's services, on ports
+  24440 and 24441 for cmc and control (see above).
 
 ### How to run it
 

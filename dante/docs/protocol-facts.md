@@ -723,17 +723,11 @@ renaming a channel and changing latency.
   digits), in heartbeats and notices at offset 8, in the monitoring reply at
   offset 12, and in the 0x1003 display name `Virgil-<id>` [vcap]
   `virgil-0.8.7-m3-control-4ch.pcap`.
-* Dante Controller on the same Windows PC as a device whose id was **not**
-  that MAC (virgil-dante's `vd`, two zero bytes and the IPv4 address) showed
-  "Invalid Address Configuration. A local non Dante interface has an ip
-  address in same subnet as a Dante interface." The PC had one adapter in
-  that subnet, the one holding the device's address [log] (Dante Controller's
-  dialog on the owner's PC, 2026-12-08). It showed the same dialog again
-  with the id = that adapter's MAC + `0000`, as the device appeared, so the
-  id is not the cause (Dante Controller 4.16.1.5, "global interface
-  configuration" on). **NEEDS CHECK**: whether released Virgil on the same
-  PC as Dante Controller gets the same dialog, and whether our device on
-  another PC does.
+* Released Virgil on Windows uses the id = its adapter's MAC + `0000`: its
+  state directory is named `e0d55ee2391b0000` on a PC whose Ethernet MAC is
+  e0:d5:5e:e2:39:1b, and it logs moving its saved state there from
+  `0000c0a801410000` (two zero bytes, the IPv4 address 192.168.1.65, two zero
+  bytes) [log] `C:/ProgramData/Virgil/virgild.log` on the owner's PC.
 * netaudio identifies a device by the cmc TXT `id` (exactly 16 hex digits,
   compared in lower case) and `process` (decimal, up to 5 digits) [na]
   `conmon_identity.rs` (`source_identifier`, `from_properties`). Virgil's
