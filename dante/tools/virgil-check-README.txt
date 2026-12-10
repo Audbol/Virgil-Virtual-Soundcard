@@ -1,16 +1,16 @@
-virgil-dante: Virgil check 4
+virgil-dante: Virgil check 5
 ============================
 
 This runs Virgil 0.8.8 on virgil-dante's Dante library (in place of the
 Dante library Virgil ships) as a test device called "vd-virgil". It needs
 about 20 minutes and Dante Controller.
 
-Check 3 played: AVIOAO2 played vd-virgil's tone with 1 ms and with 6 ms,
-bit for bit. In step 3 vd-virgil stopped sending and receiving three
-seconds after it started, and stayed silent: when Virgil's clock jumps to
-the Dante leader's at one particular moment, our library's audio thread
-went to sleep for decades. That is fixed. Step 3 now asks once more
-whether you hear the tone.
+Check 4 played the tone in all three steps. It also showed that
+vd-virgil forgot what it was receiving whenever it restarted: the tone
+cabled back through the AVIOAI2 came back only in step 1. vd-virgil now
+keeps its receive routes and asks for them again when it starts, so in
+steps 2 and 3 the window should hear the tone come back by itself. The
+window's frequency reading of that quiet returning tone is fixed too.
 
 1. Unzip the whole folder, then double-click run.cmd and allow administrator
    rights. If the installed Virgil is running, the window asks to stop it
@@ -27,11 +27,13 @@ whether you hear the tone.
      CH1 and route AVIOAI2-61b6ac CH1 -> vd-virgil RX 1: then the window
      hears the tone too.
    Step 2: vd-virgil restarts asking receivers for 6 ms. Keep the route,
-     listen again, answer y or n.
+     listen again, answer y or n. The tone cabled back should return to
+     vd-virgil RX 1 by itself.
    Step 3: vd-virgil restarts as in step 1 and runs until the end. Keep
      the route, listen, answer y or n. Then rename one transmit and one
-     receive channel if you like, and take screenshots. The Tesira part can
-     be skipped.
+     receive channel if you like, and take screenshots. If the routing
+     view shows a warning triangle, hover over it and take a screenshot of
+     its message. The Tesira part can be skipped.
 
    After each start the window waits up to a minute for vd-virgil to lock
    to the Dante clock. Every 30 seconds it lists what each receive channel

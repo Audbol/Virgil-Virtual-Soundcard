@@ -73,6 +73,8 @@ $rule = 'virgil-dante Virgil check'
 $panel = 'http://127.0.0.1:8481'
 # vd-virgil's own shared memory, apart from the installed Virgil's.
 $env:VIRGIL_SHM_NAME = 'vdcheck'
+# vd-virgil's receive routes, kept from one start to the next, in the results.
+$env:VIRGIL_DANTE_STATE_DIR = Join-Path $out 'state'
 $ports = 319, 320, 4440, 4455, 5353, 8700, 8702, 8708, 8800, 24440, 24441, 24442, 24443
 
 function Say([string]$text = '') {
@@ -385,6 +387,7 @@ try {
     Say ''
     Say "Step 2: $Name restarts the way it ran in the last test (its channels ask receivers for 6 ms)."
     Say '  Keep the route and keep listening; the AVIO finds it again within half a minute.'
+    Say "  The tone cabled back should reach $Name RX 1 again by itself: $Name now keeps its receive routes."
     Stop-Virgil
     if (-not (Start-Virgil '6000')) { return }
     Start-Sleep -Seconds 30
@@ -395,7 +398,7 @@ try {
 
     Say ''
     Say "Step 3: $Name restarts as in step 1 for the rest of the test."
-    Say '  Keep the route and keep listening.'
+    Say '  Keep the route and keep listening. The tone cabled back should come back by itself again.'
     Stop-Virgil
     if (-not (Start-Virgil '')) { return }
     Start-Sleep -Seconds 30
@@ -410,7 +413,8 @@ try {
     Say "  - In ${Name}'s Device View, rename one transmit and one receive channel; this window"
     Say '    says when Virgil sees it (the names stay in this test only).'
     Say "  - Screenshots of the routing view and of AVIOAO2's and ${Name}'s Device View"
-    Say '    (Status, Latency) help.'
+    Say '    (Status, Latency) help. If the routing view shows a warning triangle, hover over it'
+    Say '    and take a screenshot of its message.'
     Say "Press Q to stop (the results are kept); it stops by itself after $Minutes minutes in all."
     Say ''
     $next = ((Get-Date) - $start).TotalSeconds + 20
@@ -432,6 +436,11 @@ try {
     $null = Save-Page '/api/config' 'config.json'
     Stop-Virgil
     Say "Heard from AVIOAO2 CH1: with 1 ms '$heard1', with 6 ms '$heard2', with 1 ms again '$heard3'."
+    $routes = Join-Path $out "state\$Name.routes"
+    if (Test-Path $routes) {
+        Say "${Name}'s saved receive routes:"
+        Get-Content $routes | ForEach-Object { Say "  $_" }
+    }
     $report = Join-Path $out 'diagnostics-report.txt'
     if (Test-Path $report) {
         Say 'Virgil''s diagnostics:'

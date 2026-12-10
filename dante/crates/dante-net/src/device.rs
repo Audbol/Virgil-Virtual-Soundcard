@@ -817,6 +817,20 @@ impl Device {
         }
     }
 
+    /// Routes receive channel `n` (1-based) to transmit channel `channel`
+    /// of `device`, or clears its route, as a controller's subscribe does:
+    /// the device finds the channel and asks for its flow, and
+    /// [`Event::Routed`] or [`Event::Unrouted`] follows from
+    /// [`Device::pop_event`]. False for a bad channel or name.
+    pub fn set_route(&mut self, n: u16, source: Option<(&str, &str)>) -> io::Result<bool> {
+        if self.control.set_route(n, source).is_err() {
+            return Ok(false);
+        }
+        let now = self.now();
+        self.on_events(now)?;
+        Ok(true)
+    }
+
     /// The PTP leader's uuid when the caller runs PTP itself ([`Config::ptp`]
     /// off), as Virgil does through `vg_dante_set_clock_master`; `None`
     /// while there is none. The monitor then reports the clock as locked to

@@ -36,7 +36,20 @@ hardware, captures or a machine this session did not have.
   sparse checkout of Virgil (64beaeb5, 0.8.8) against the crate. It stands
   in for Virgil's own build, whose `cmake/` brings its bridge in.
 - `tools/virgil-e2e.sh`: two such daemons on the netns bench, a tone from A
-  to B, a controller's checks with renames, the scan, Virgil's diagnostics.
+  to B, a restart of B, a controller's checks with renames, the scan,
+  Virgil's diagnostics.
+- Receive routes are kept across restarts, as a Dante receiver keeps its
+  subscriptions (section 7 of `docs/protocol-facts.md`, Virgil check 4).
+  Virgil's interface has no place for them, so the crate keeps a file per
+  device name (`saved.rs`; the format, ours, is `dante_proto::routes`, with
+  a fuzz target): in `VIRGIL_DANTE_STATE_DIR` (empty: not kept), else
+  `%ProgramData%\virgil-dante` on Windows and systemd's
+  `$STATE_DIRECTORY`, `$XDG_STATE_HOME/virgil-dante` or
+  `~/.local/state/virgil-dante` elsewhere. Written whole (a new file
+  renamed over the old) after each route change; at start each saved route
+  is routed again (`Device::set_route`) and the device asks for its flow.
+  Names the format does not take (outside printable ASCII) are not kept,
+  with a warning.
 
 ### Acceptance
 
@@ -193,7 +206,8 @@ Found:
 
 ### Not done yet
 
-- Receive subscriptions are not kept across a restart.
+- The shop run of check 5: receive routes kept across vd-virgil's restarts
+  (the bench restart passes).
 - vd-virgil sends audio before Virgil's clock has stepped to the leader.
 - The Tesira FORTÉ DAN when it is available; a RedNet elsewhere.
 - Dante Controller changing the latency does not move the ring offsets

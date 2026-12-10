@@ -256,6 +256,39 @@ fn subscribe_and_clear() {
 }
 
 #[test]
+fn routes_set_locally_show_like_subscriptions() {
+    let mut c = device(2, 4);
+    assert_eq!(c.set_route(2, Some(("CH1", "AVIOAI2-61b6ac"))), Ok(()));
+    assert_eq!(c.pop_event(), Some(Event::Routed(2)));
+    assert_eq!(
+        rx_page(&mut c, 1)[1],
+        (
+            2,
+            "02".into(),
+            Some(("CH1".into(), "AVIOAI2-61b6ac".into())),
+            UNRESOLVED
+        )
+    );
+    for (n, source) in [
+        (0, Some(("CH1", "dev"))),
+        (5, Some(("CH1", "dev"))),
+        (1, Some(("", "dev"))),
+        (1, Some(("CH1", "bad_name"))),
+        (5, None),
+    ] {
+        assert_eq!(
+            c.set_route(n, source),
+            Err(Error::BadValue),
+            "{n} {source:?}"
+        );
+    }
+    assert_eq!(c.pop_event(), None);
+    assert_eq!(c.set_route(2, None), Ok(()));
+    assert_eq!(c.pop_event(), Some(Event::Unrouted(2)));
+    assert_eq!(rx_page(&mut c, 1)[1], (2, "02".into(), None, 0));
+}
+
+#[test]
 fn sixty_four_channels_take_several_pages() {
     let mut c = device(64, 64);
     for n in 1..=64 {

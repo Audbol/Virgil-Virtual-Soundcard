@@ -3,7 +3,8 @@
 # (tools/build-virgil) on the netns bench, A (10.77.0.1) and B (10.77.0.2,
 # Virgil's PTP leader). B's receive channels 1-2 are routed to A's transmit
 # channels 1-2 with our `route` example; Virgil's tone tool plays into A and
-# listens on B. Then tools/arc-client.py checks A as a controller would,
+# listens on B. B then restarts and must route those channels again by
+# itself (its routes file). Then tools/arc-client.py checks A as a controller would,
 # renaming two channels and back, and Virgil's control panel scans the network.
 #
 #   sudo tools/virgil-e2e.sh BUILD_DIR [SECS]
@@ -40,12 +41,16 @@ CONF
 }
 conf VirgilA vd-e2e-a false
 conf VirgilB vd-e2e-b true
-HOME=$out/home-a ip netns exec vd-a "$build/virgild" -c "$out/VirgilA.conf" -i eth0 >"$out/a.log" 2>&1 &
+HOME=$out/home-a VIRGIL_DANTE_STATE_DIR=$out/state-a ip netns exec vd-a "$build/virgild" -c "$out/VirgilA.conf" -i eth0 >"$out/a.log" 2>&1 &
 pids+=($!)
 # B keeps time as Dante devices do, in seconds since power-on: A steps its
 # clock by decades when it follows B, as Virgil does on a real Dante network.
-HOME=$out/home-b VIRGIL_TEST_PTP_EPOCH_S=1000 ip netns exec vd-b "$build/virgild" -c "$out/VirgilB.conf" -i eth0 >"$out/b.log" 2>&1 &
-pids+=($!)
+start_b() {  # log
+  HOME=$out/home-b VIRGIL_DANTE_STATE_DIR=$out/state-b VIRGIL_TEST_PTP_EPOCH_S=1000 ip netns exec vd-b "$build/virgild" -c "$out/VirgilB.conf" -i eth0 >"$out/$1" 2>&1 &
+  b=$!
+  pids+=($b)
+}
+start_b b.log
 # vd_tone plays into A from before that step (the shop check starts it so).
 sleep 0.5
 VIRGIL_SHM_NAME=vd-e2e-a ip netns exec vd-a "$build/vd_tone" play 120 >"$out/vd-tone-play.log" 2>&1 &
@@ -78,6 +83,22 @@ sleep 1
 VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/vd_tone" listen 4 | tee "$out/vd-tone-listen.log"
 cat "$out/vd-tone-play.log"
 grep -q "tx 2 of vd_tone" "$out/vd-tone-listen.log" || { echo "FAIL: no vd_tone across the clock step"; status=1; }
+
+echo "--- B restarts: it routes its receive channels again by itself"
+cat "$out/state-b/VirgilB.routes"
+kill "$b"
+wait "$b" 2>/dev/null
+start_b b2.log
+# A follows B's new timeline (it starts at 1000 s again) with a second step.
+for _ in $(seq 60); do
+  [ "$(grep -c "stepped clock" "$out/a.log")" -ge 2 ] && break
+  sleep 0.5
+done
+sleep 3
+grep -E "receive route|stepped clock" "$out/b2.log"
+grep -q "2 receive route(s) restored" "$out/b2.log" || { echo "FAIL: B did not restore its 2 routes"; status=1; }
+VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/vd_tone" listen 4 | tee "$out/vd-tone-listen-restart.log"
+grep -q "tx 2 of vd_tone" "$out/vd-tone-listen-restart.log" || { echo "FAIL: no vd_tone after B restarted"; status=1; }
 
 echo "--- B's receive channels as A sees them"
 ip netns exec vd-a "$route" 10.77.0.1 10.77.0.2 0 | head -4

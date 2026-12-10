@@ -144,3 +144,10 @@ path = "fuzz_targets/ptp.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "routes"
+path = "fuzz_targets/routes.rs"
+test = false
+doc = false
+bench = false

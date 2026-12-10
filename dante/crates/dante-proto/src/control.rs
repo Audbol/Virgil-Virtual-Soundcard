@@ -252,6 +252,25 @@ impl Control {
         Ok(())
     }
 
+    /// Routes receive channel `n` (1-based) to transmit channel `channel`
+    /// of `device`, or clears its route, as a subscribe request does (a
+    /// route restored after a restart): queues [`Event::Routed`] or
+    /// [`Event::Unrouted`].
+    pub fn set_route(&mut self, n: u16, source: Option<(&str, &str)>) -> Result<(), Error> {
+        if source.is_some_and(|(c, d)| !valid_channel_name(c) || !valid_device_name(d)) {
+            return Err(Error::BadValue);
+        }
+        let slot = self.rx_slot(n).ok_or(Error::BadValue)?;
+        slot.source = source.map(|(c, d)| (String::from(c), String::from(d)));
+        slot.status = if source.is_some() { UNRESOLVED } else { 0 };
+        self.events.push_back(if source.is_some() {
+            Event::Routed(n)
+        } else {
+            Event::Unrouted(n)
+        });
+        Ok(())
+    }
+
     /// Sets receive channel `n`'s subscription status, as the subscription
     /// progresses. Queues [`Event::RxStatus`] when it changes.
     pub fn set_rx_status(&mut self, n: u16, status: u16) {

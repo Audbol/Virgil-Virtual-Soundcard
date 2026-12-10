@@ -8,6 +8,9 @@
 //! so the estimate is moved onto ours by the difference of the two, measured
 //! when the device starts.
 //!
+//! Receive routes are kept across restarts in a file per device name
+//! ([`saved`]); a started device asks for them again.
+//!
 //! Every function catches panics (in builds that unwind) and answers as it
 //! would on a failure.
 
@@ -30,7 +33,10 @@ use dante_net::dante_proto::ptp::Clock;
 use dante_net::device::{Config, Device};
 use dante_net::sys;
 
+mod saved;
 mod scan;
+
+use saved::Saved;
 
 /// `VgDanteConfig`.
 #[repr(C)]
@@ -360,6 +366,10 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
         }
     };
     device.set_clock_leader(*lock(&LEADER));
+    let mut saved = Saved::for_device(name);
+    if let Some(saved) = &mut saved {
+        restore_routes(&mut device, saved, log);
+    }
     let live = Arc::new(Live {
         stop: AtomicBool::new(false),
         healthy: AtomicBool::new(true),
@@ -386,7 +396,7 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
         let live = live.clone();
         std::thread::Builder::new()
             .name("virgil-dante".into())
-            .spawn(move || drive(device, &live, log))?
+            .spawn(move || drive(device, &live, saved, log))?
     };
     *live_slot = Some(live.clone());
     Ok(Handle {
@@ -534,8 +544,72 @@ fn adapter_of(address: Ipv4Addr) -> (Option<[u8; 6]>, Option<Ipv4Addr>) {
 
 /// The device thread: runs the device, passes the clock leader on and
 /// tells the caller about renames.
-fn drive(mut device: Device, live: &Live, log: Log) {
+/// The receive routes saved by the last run, routed again: the device asks
+/// for their flows as it would for a controller's.
+fn restore_routes(device: &mut Device, saved: &mut Saved, log: Log) {
+    let path = saved.path.display().to_string();
+    let routes = match saved.load() {
+        Ok(routes) => routes,
+        Err(e) => {
+            log.say(
+                WARNING,
+                &format!("virgil-dante: cannot read the receive routes in {path}: {e}"),
+            );
+            return;
+        }
+    };
+    let mut restored = 0;
+    for (n, channel, from) in &routes {
+        match device.set_route(*n, Some((channel, from))) {
+            Ok(true) => restored += 1,
+            Ok(false) => log.say(
+                WARNING,
+                &format!("virgil-dante: receive channel {n} no longer exists; its route to {channel}@{from} is dropped"),
+            ),
+            Err(e) => log.say(
+                WARNING,
+                &format!("virgil-dante: receive channel {n}'s route to {channel}@{from}: {e}"),
+            ),
+        }
+    }
+    if !routes.is_empty() {
+        log.say(
+            INFO,
+            &format!("virgil-dante: {restored} receive route(s) restored from {path}"),
+        );
+    }
+}
+
+/// Saves the receive routes after a change; says so once when that fails,
+/// and when a route cannot be kept.
+fn save_routes(device: &Device, saved: &mut Saved, failing: &mut bool, log: Log) {
+    match saved.save(device.control.rx()) {
+        Ok(lost) => {
+            *failing = false;
+            for n in lost {
+                log.say(
+                    WARNING,
+                    &format!("virgil-dante: receive channel {n}'s route has a name the routes file does not take; it is not kept across a restart"),
+                );
+            }
+        }
+        Err(e) if !*failing => {
+            *failing = true;
+            log.say(
+                WARNING,
+                &format!(
+                    "virgil-dante: cannot save the receive routes in {}: {e}",
+                    saved.path.display()
+                ),
+            );
+        }
+        Err(_) => {}
+    }
+}
+
+fn drive(mut device: Device, live: &Live, mut saved: Option<Saved>, log: Log) {
     let mut leader = *lock(&LEADER);
+    let mut failing = false;
     while !live.stop.load(Ordering::Relaxed) {
         let now = *lock(&LEADER);
         if now != leader {
@@ -547,8 +621,13 @@ fn drive(mut device: Device, live: &Live, log: Log) {
             live.healthy.store(false, Ordering::Relaxed);
             break;
         }
+        let mut routed = false;
         while let Some(event) = device.pop_event() {
+            routed |= matches!(event, Event::Routed(_) | Event::Unrouted(_));
             renamed(&mut device, live, event);
+        }
+        if let (true, Some(saved)) = (routed, &mut saved) {
+            save_routes(&device, saved, &mut failing, log);
         }
         if !device.healthy() {
             live.healthy.store(false, Ordering::Relaxed);

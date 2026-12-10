@@ -92,11 +92,21 @@ static Second measure(const std::vector<float>& buf, uint32_t ch, uint32_t k, ui
     const float s = buf[size_t(i) * ch + k];
     sum += double(s) * s;
     peak = std::max(peak, double(std::fabs(s)));
-    if (i && (buf[size_t(i - 1) * ch + k] < 0) != (s < 0)) ++crossings;
     zeros = s == 0.f ? zeros + 1 : 0;
     if (zeros == 3) ++r.gaps;
   }
   r.rms = std::sqrt(sum / rate);
+  // Zero crossings with hysteresis: the signal counts as having changed
+  // sides only once it passes half its rms the other way, so noise around
+  // zero (a quiet tone back through converters) adds none.
+  const double h = 0.5 * r.rms;
+  int side = 0;
+  for (uint32_t i = 0; i < rate && h > 0; ++i) {
+    const double s = buf[size_t(i) * ch + k];
+    const int now = s > h ? 1 : s < -h ? -1 : side;
+    if (side && now != side) ++crossings;
+    side = now;
+  }
   r.hz = crossings / 2.0;
   // A click stands well above the sine's own peak (rms x sqrt 2).
   if (peak > 2.5 * r.rms * std::sqrt(2.0)) {

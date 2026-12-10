@@ -24,6 +24,7 @@ pub mod mdns;
 pub mod media;
 pub mod ptp;
 pub mod receive;
+pub mod routes;
 pub mod transmit;
 pub mod wire;
 
