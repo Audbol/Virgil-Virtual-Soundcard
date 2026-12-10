@@ -1,16 +1,16 @@
-virgil-dante: Virgil check 3
+virgil-dante: Virgil check 4
 ============================
 
 This runs Virgil 0.8.8 on virgil-dante's Dante library (in place of the
 Dante library Virgil ships) as a test device called "vd-virgil". It needs
 about 20 minutes and Dante Controller.
 
-In the last two tests the AVIO took vd-virgil's audio but played nothing.
-The packets were silent: the test signal (vd_tone) stopped when Virgil
-locked to the AVIO's clock, because that moves Virgil's clock from the
-computer's time to the AVIO's (back by about 57 years). vd_tone now
-follows that, as Virgil's own drivers do, and the window waits for the
-lock before asking you to listen. The library itself was right.
+Check 3 played: AVIOAO2 played vd-virgil's tone with 1 ms and with 6 ms,
+bit for bit. In step 3 vd-virgil stopped sending and receiving three
+seconds after it started, and stayed silent: when Virgil's clock jumps to
+the Dante leader's at one particular moment, our library's audio thread
+went to sleep for decades. That is fixed. Step 3 now asks once more
+whether you hear the tone.
 
 1. Unzip the whole folder, then double-click run.cmd and allow administrator
    rights. If the installed Virgil is running, the window asks to stop it
@@ -28,9 +28,10 @@ lock before asking you to listen. The library itself was right.
      hears the tone too.
    Step 2: vd-virgil restarts asking receivers for 6 ms. Keep the route,
      listen again, answer y or n.
-   Step 3: vd-virgil runs as in step 1 until the end. Rename one transmit
-     and one receive channel if you like, and take screenshots. The Tesira
-     part can be skipped.
+   Step 3: vd-virgil restarts as in step 1 and runs until the end. Keep
+     the route, listen, answer y or n. Then rename one transmit and one
+     receive channel if you like, and take screenshots. The Tesira part can
+     be skipped.
 
    After each start the window waits up to a minute for vd-virgil to lock
    to the Dante clock. Every 30 seconds it lists what each receive channel

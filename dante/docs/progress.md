@@ -134,13 +134,43 @@ before the fix it heard nothing ("rx 1 silent"), after it 250 / 500 Hz at
 step. The shop kit waits for the clock lock before asking anyone to
 listen. Check 3 is the same three steps with sound.
 
+### Virgil check 3 (Elite1, 2026-12-09 evening)
+
+Heard with 1 ms and with 6 ms. Our packets carried vd_tone's tone bit for
+bit, its click 6 ms into each second as Virgil's rings put it, and the AVIO
+held them 2.1 to 2.6 ms (1 ms) and 7.0 to 7.5 ms (6 ms) with no late
+packets. Cabled back through AVIO-DAI2, the tone returned to vd-virgil RX 1
+11.58 ms after it was written, steadily. The kit stopped Elite1's Virgil
+service for the run and started it again at the end.
+
+Step 3 went silent both ways three seconds after vd-virgil started, for
+the remaining 17 minutes: Virgil counted 3 s of sending, and the AVIO
+asked for the flow again every 5 s. The audio thread slept for `deadline -
+now` in media time, and Virgil's clock step (decades, to AVIO-DAI2's time)
+landed between a tick and that sleep, so the thread slept for 57 years.
+Steps landing during the sleep were already caught, which is why steps 1
+and 2 and every earlier run went through. Now the thread checks for a jump
+right before sleeping and never sleeps more than two ticks.
+`audio_keeps_running_through_clock_steps` steps the clock by decades 600
+times while audio runs: 3 of 3 failures before, 5 of 5 passes after.
+`sleeps_follow_the_clock` tests the calculation.
+
+Before and after, `tools/audio-bench.sh pair 8 45`, HEAD against the
+working tree, WSL:
+
+| | Before | After |
+|---|---|---|
+| CPU per device | 5.2 % | 4.4 % |
+| Wrong samples | 0 | 0 |
+| Late / gaps (vd-a, vd-b) | 11 / 5, 4 / 6 | 3 / 4, 7 / 3 |
+
+The late packets come with the VM's wake-ups over 1 ms late (9 in vd-a
+before, 5 in vd-b after). Check 4 asks again in step 3.
+
 ### Not done yet
 
-- The shop run of check 3: AVIOs; the Tesira FORTÉ DAN when it is
-  available; a RedNet elsewhere. Whether AVIO-DAO2 plays a 6 ms flow from
-  Virgil (check 3, step 2). Stopping
-  and restarting an installed Virgil service is not tried yet (the soak
-  server has none).
+- The shop run of check 4: AVIOs; the Tesira FORTÉ DAN when it is
+  available; a RedNet elsewhere.
 - Dante Controller changing the latency does not move the ring offsets
   (they keep the latencies Virgil started with).
 - The clock answer says Locked as soon as Virgil names a leader; Virgil does

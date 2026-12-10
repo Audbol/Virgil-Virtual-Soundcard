@@ -240,7 +240,8 @@ function Save-MediaSample([string]$tag) {
         Start-Sleep -Seconds 10
         Stop-Capture
     }
-    $null = Start-Capture (Join-Path $out "control-$tag.etl") $controlFilters 0
+    # The control traffic from here on, until the next sample.
+    $null = Start-Capture (Join-Path $out "control-after-$tag.etl") $controlFilters 0
 }
 
 Get-ChildItem -Path $here -File | Unblock-File -ErrorAction SilentlyContinue
@@ -353,7 +354,7 @@ try {
     foreach ($p in $ports) { [void]$controlFilters.Add(@("vd-$p", '-t', 'UDP', '-p', "$p")) }
     [void]$controlFilters.Add(@('vd-igmp', '-t', '2'))
     if ($admin -and -not $NoCapture) {
-        if (Start-Capture (Join-Path $out 'control.etl') $controlFilters 0) {
+        if (Start-Capture (Join-Path $out 'control-from-start.etl') $controlFilters 0) {
             Say 'Recording Dante traffic (pktmon).'
         } else {
             Say 'pktmon did not start: no traffic recording this time.'
@@ -394,8 +395,14 @@ try {
 
     Say ''
     Say "Step 3: $Name restarts as in step 1 for the rest of the test."
+    Say '  Keep the route and keep listening.'
     Stop-Virgil
     if (-not (Start-Virgil '')) { return }
+    Start-Sleep -Seconds 30
+    Show-Listen ((Get-Date) - $start).TotalSeconds
+    $heard3 = Ask 'Do you hear the tone again? [y/n]'
+    "with 1 ms: $heard1", "with 6 ms: $heard2", "with 1 ms again: $heard3" |
+        Set-Content -Path (Join-Path $out 'answers.txt') -Encoding ascii
     Say "  - Tesira, if it is there: route $Name TX 3 and TX 4 to two of the Tesira's Dante inputs, and two of"
     Say "    its Dante outputs to $Name RX 3 and RX 4. If the Tesira's design passes those"
     Say '    inputs to those outputs, this window shows TX 3 and TX 4 coming back.'
@@ -424,7 +431,7 @@ try {
     $null = Save-Page '/api/diagnostics/report' 'diagnostics-report.txt'
     $null = Save-Page '/api/config' 'config.json'
     Stop-Virgil
-    Say "Heard from AVIOAO2 CH1: with 1 ms '$heard1', with 6 ms '$heard2'."
+    Say "Heard from AVIOAO2 CH1: with 1 ms '$heard1', with 6 ms '$heard2', with 1 ms again '$heard3'."
     $report = Join-Path $out 'diagnostics-report.txt'
     if (Test-Path $report) {
         Say 'Virgil''s diagnostics:'

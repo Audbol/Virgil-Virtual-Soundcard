@@ -456,6 +456,21 @@ struct Local {
     wakeups: u64,
 }
 
+/// The deadline of the next tick and how long to sleep for it, given the
+/// deadline set after the last tick and the media time now. The clock may
+/// have jumped since that deadline was set (Virgil steps it by decades when
+/// it locks to a Dante leader): then the ticks start again from now. No
+/// sleep is longer than two ticks, whatever the clock does.
+fn next_sleep(deadline: i64, media: i64, tick: i64) -> (i64, i64) {
+    let ahead = deadline.saturating_sub(media);
+    let deadline = if !(-NS..=NS).contains(&ahead) {
+        media / tick * tick + tick
+    } else {
+        deadline
+    };
+    (deadline, deadline.saturating_sub(media).clamp(0, 2 * tick))
+}
+
 /// How many frames past their send time frames may still go out: receivers
 /// play them at their media time plus `latency_ns` (what our channels
 /// advertise), and they are due `send_delay_ns` after their media time, so
@@ -511,7 +526,9 @@ impl State {
             // Sleep on the monotonic clock until the media clock reaches
             // the deadline.
             let (media, mono) = (self.config.clock.now(), sys::mono_ns());
-            sys::sleep_until_mono(mono + (deadline - media));
+            let sleep;
+            (deadline, sleep) = next_sleep(deadline, media, tick);
+            sys::sleep_until_mono(mono + sleep);
             let now = self.config.clock.now();
             self.note_wakeup(now - deadline);
             self.take_plan();

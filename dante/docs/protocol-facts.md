@@ -1556,8 +1556,8 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   [cap] `captures/owner-shop/elite1-2026-12-09-virgil-check-1-dao2.pcapng`.
   Nothing was heard from CH1 [hw] the owner, 2026-12-09. That says nothing
   about the 6 ms: the test signal was silence (next entry). Whether
-  AVIO-DAO2 plays a flow advertising 6 ms on top of stamps 6 ms ahead is
-  **NEEDS HARDWARE** (Virgil check 3 plays 1 ms, then 6 ms, with sound).
+  AVIO-DAO2 plays a flow advertising 6 ms on top of stamps 6 ms ahead:
+  yes, check 3 below.
 * Virgil check 2 (Elite1, 2026-12-09 evening), vd-virgil advertising 1 ms:
   every sample in its audio packets to AVIO-DAO2 was 0 (400 packets of 32
   frames, first byte 2, the first 12 frames of each captured) [cap]
@@ -1577,6 +1577,46 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   `captures/owner-shop/elite1-2026-12-09-virgil-check-2-dao2-1ms.pcapng`:
   no packet came late at 1 ms. (0x8004 counts up only in the first second
   of a subscription, which matches Virgil's stream starting.)
+* Virgil check 3 (Elite1, 2026-12-09 evening): AVIO-DAO2 played vd-virgil's
+  TX 1, the tone heard with the channels advertising 1 ms and with 6 ms
+  [hw] the owner. Every captured sample of our packets was the tone vd_tone
+  wrote, bit for bit, its click at media frame 288 of each second: Virgil's
+  ring frame f stamped f + 6 ms, section 5 [cap]
+  `captures/owner-shop/elite1-2026-12-09-virgil-check-3-media-1ms.pcapng`
+  (the 6 ms sample, not kept, the same). AVIO-DAO2's 0x8003 entry 0 read
+  103 to 127 samples at 1 ms and 335 to 359 (7.0 to 7.5 ms) at 6 ms, its
+  0x8004 entry flat in both [cap]
+  `captures/owner-shop/elite1-2026-12-09-virgil-check-3-dao2-steps-1-2.pcapng`.
+* In the first 4 to 5 s of a new subscription AVIO-DAO2's 0x8003 entry read
+  96047 or 96287 samples (2.0 s) while its 0x8004 entry rose by about 1500 a
+  second, then the entry settled as above and 0x8004 stopped [cap] the same
+  file and `captures/owner-shop/elite1-2026-12-09-virgil-check-3-dao2-step-3.pcapng`.
+  The figures stay in the heartbeat across a resubscription: 0x8004 went
+  9800, then 1649 at the new subscription; a gap with no flow entries came
+  between [cap] the steps 1-2 file.
+* With the subscription made but no media arriving (our audio thread asleep,
+  next entry), AVIO-DAO2 sent the transmitter a new 0x0100 allocate for the
+  same channels about every 5 s, 180 in 17 minutes, each answered with a new
+  generation (flow id 2 once, while flow 1 was still ours), and its 0x8003
+  entry read 0 from within 2 s of the media stopping to the end [cap] the step 3
+  file. Our transmitter ends a flow 5 s after allocating it if no keepalive
+  came (`KEEPALIVE_GRACE`, [na]); AVIO-DAO2 sends its keepalives from its
+  media port to the port the media comes from (34 in each 10 s media sample
+  [cap] the check 3 results), so with no media none came, which fits the
+  5 s cycle (inferred).
+* Our audio thread computed the next tick in media time and slept for
+  `deadline - now`. A clock step published between the end of a tick and
+  that read (Virgil's step at 20:42:46 in check 3) made the sleep about 57
+  years: no media sent or received for the rest of the run, and Virgil
+  counted 3 s of sending [log] its diagnostics report. Fixed in
+  `crates/dante-net/src/audio.rs` (`next_sleep`); the stress test
+  `audio_keeps_running_through_clock_steps` failed 3 of 3 before the fix.
+* Analog loop in check 3, AVIOAO2 CH1 out to AVIOAI2 CH1 in, routed back to
+  vd-virgil RX 1: the click came back 556 frames (11.58 ms) after its
+  second, steadily, at -42.7 dBFS [hw] the kit's listener. That is 6 ms
+  (Virgil's ring offset) + 1 ms (the advertised latency AVIO-DAO2 plays at)
+  + 4 ms (vd-virgil's receive latency) + 0.58 ms through the AVIOs'
+  converters and cable (inferred).
 * Until vd-virgil's route replaced it, AVIO-DAO2 asked for `vd-test` by mDNS
   every 10 s (41 queries in 7 minutes): a receiver keeps a subscription to
   a device that has gone and keeps looking for it; Dante Controller still

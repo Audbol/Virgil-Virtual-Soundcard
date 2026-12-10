@@ -233,3 +233,102 @@ fn frames_sent_ahead_may_go_out_later() {
     // Sent after their media time: less room, never none.
     assert_eq!(late_limit(1_000_000, 3_000_000, 48_000), 1);
 }
+
+/// Publishes a clock reading `target` ns now.
+fn step_to(clock: &crate::clock::MediaClock, target: i64) {
+    let at = sys::mono_ns();
+    clock.publish(dante_proto::ptp::Clock {
+        at,
+        shift: target - at,
+        rate: 0.0,
+    });
+}
+
+#[test]
+fn audio_keeps_running_through_clock_steps() {
+    // Virgil steps its clock by decades when it locks to a Dante leader
+    // (the computer's time to the leader's time since power-on). A step
+    // that lands while the audio thread works between two sleeps must not
+    // put it to sleep for those decades: step back and forth until one
+    // does, then the thread must still wake and send.
+    let receiver = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let socket = UdpSocket::bind("127.0.0.1:0").unwrap();
+    let config = config(marked(2), Arc::new(Ring::new(2, FRAMES)), 0, (0, 0));
+    let clock = config.clock.clone();
+    let leader = 1_000 * NS; // the leader's time since power-on
+    let computer = 1_800_000_000 * NS; // TAI in 2026
+    step_to(&clock, computer);
+    let audio = Audio::start(config, vec![socket], Vec::new()).unwrap();
+    audio.set_plan(Plan {
+        tx: vec![TxFlow {
+            key: (1, 1),
+            socket: 0,
+            destination: v4(&receiver),
+            slots: vec![1, 2],
+            frames_per_packet: 32,
+        }],
+        tx_latency_ns: 4_000_000,
+        ..Plan::default()
+    });
+    std::thread::sleep(Duration::from_millis(50));
+    for i in 0..600u64 {
+        step_to(&clock, if i % 2 == 0 { leader } else { computer });
+        // 0 to 1.2 ms apart, so the steps land all through the tick.
+        let until = sys::mono_ns() + (i * 7_919 % 1_200) as i64 * 1_000;
+        while sys::mono_ns() < until {
+            std::hint::spin_loop();
+        }
+    }
+    step_to(&clock, leader);
+    std::thread::sleep(Duration::from_millis(50));
+    let woke = audio.shared().stats.wakeups.load(Ordering::Relaxed);
+    std::thread::sleep(Duration::from_millis(100));
+    let woke_later = audio.shared().stats.wakeups.load(Ordering::Relaxed);
+    // A packet sent after the steps: on the leader's timeline, past where
+    // every step left it (1000 s and at most 1.2 ms).
+    let fresh = 1_000 * 48_000 + 4_800..2_000 * 48_000;
+    let mut buf = [0u8; 1500];
+    receiver
+        .set_read_timeout(Some(Duration::from_millis(200)))
+        .unwrap();
+    let end = sys::mono_ns() + 2 * NS;
+    let mut sending = false;
+    while !sending && sys::mono_ns() < end {
+        let Ok(n) = receiver.recv(&mut buf) else {
+            break;
+        };
+        sending = media::parse(&buf[..n])
+            .ok()
+            .and_then(|(header, _)| header.frame(48_000))
+            .is_some_and(|f| fresh.contains(&f));
+    }
+    if woke_later <= woke || !sending {
+        // Dropping it would wait for a thread asleep for decades.
+        std::mem::forget(audio);
+        panic!("the audio thread stopped after the clock steps (wakeups {woke} then {woke_later}, sending {sending})");
+    }
+}
+
+#[test]
+fn sleeps_follow_the_clock() {
+    let tick = 1_000_000;
+    // On time: sleep until the deadline.
+    assert_eq!(next_sleep(5_000_000, 4_600_000, tick), (5_000_000, 400_000));
+    // Late: no sleep, same deadline (the loop skips the missed ticks).
+    assert_eq!(next_sleep(5_000_000, 7_300_000, tick), (5_000_000, 0));
+    // The clock stepped back by decades after the deadline was set: the
+    // ticks start again from now, not 57 years from now.
+    let leader = 1_000 * NS + 300_000;
+    let computer = 1_800_000_000 * NS;
+    assert_eq!(
+        next_sleep(computer, leader, tick),
+        (1_000 * NS + tick, 700_000)
+    );
+    // And forward: no burst of decades of ticks either.
+    assert_eq!(
+        next_sleep(1_000 * NS, computer + 250_000, tick),
+        (computer + tick, 750_000)
+    );
+    // A deadline within a second ahead, but more than two ticks: capped.
+    assert_eq!(next_sleep(500_000_000, 0, tick), (500_000_000, 2 * tick));
+}
