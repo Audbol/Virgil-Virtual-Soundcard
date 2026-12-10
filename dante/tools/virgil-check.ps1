@@ -39,6 +39,16 @@ param(
 
 $ErrorActionPreference = 'Continue'
 
+# A double-clicked run closes its window when the script ends: after an
+# error that stops the script, keep the window open until Enter so the
+# message can be read (check 6 closed on one nobody could read).
+trap {
+    Write-Host "The check stopped: $_" -ForegroundColor Red
+    if ($log) { Add-Content -Path $log -Value "The check stopped: $_" -Encoding utf8 -ErrorAction SilentlyContinue }
+    if (-not $Unattended) { $null = Read-Host 'Press Enter to close this window' }
+    exit 1
+}
+
 # A click in this window starts a text selection, and while one is open
 # Windows stops the script at its next line of output (QuickEdit mode; run
 # 10 stopped showing anything after 5 minutes). Turn that off for this
@@ -87,6 +97,14 @@ function Ask([string]$question) {
     $answer = Read-Host $question
     Add-Content -Path $log -Value "$question $answer" -Encoding utf8
     return $answer
+}
+
+# Ends the check after a problem, as the trap above does.
+function Stop-Check([string]$text) {
+    Write-Host $text -ForegroundColor Red
+    Add-Content -Path $log -Value $text -Encoding utf8 -ErrorAction SilentlyContinue
+    if (-not $Unattended) { $null = Read-Host 'Press Enter to close this window' }
+    exit 1
 }
 
 function Test-Quit {
@@ -264,13 +282,15 @@ $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdenti
     [Security.Principal.WindowsBuiltInRole]::Administrator)
 Say "virgil-dante Virgil check, $stamp, on $env:COMPUTERNAME"
 foreach ($exe in $virgild, $tone) {
-    if (-not (Test-Path $exe)) { Say "Missing ${exe}: unzip the whole folder and run it from there."; exit 1 }
+    if (-not (Test-Path $exe)) {
+        Stop-Check ("Missing ${exe}: unzip the whole folder and run run.cmd from there. If the folder " +
+            'is unzipped and the file is gone, antivirus may have removed it (Windows Security, Protection history).')
+    }
 }
 $service = Get-Service -Name 'Virgil' -ErrorAction SilentlyContinue
 if ($service -and $service.Status -eq 'Running' -and -not $admin) {
-    Say 'The Virgil service is running, and only an administrator can stop it for the test.'
-    Say 'Run run.cmd (it asks for administrator rights) instead.'
-    exit 1
+    Stop-Check ('The Virgil service is running, and only an administrator can stop it for the test. ' +
+        'Run run.cmd (it asks for administrator rights) instead.')
 }
 if (-not $admin) { Say 'Not running as administrator: no traffic recording and no firewall rule.' }
 
@@ -300,8 +320,7 @@ if (-not $Interface) {
 }
 $parsed = $null
 if (-not $Interface -or -not [Net.IPAddress]::TryParse($Interface, [ref]$parsed)) {
-    Say 'No network adapter chosen. Run it again with -Interface ADDRESS (the computer''s address on the Dante network).'
-    exit 1
+    Stop-Check 'No network adapter chosen. Run it again with -Interface ADDRESS (the computer''s address on the Dante network).'
 }
 $ip = $Interface
 

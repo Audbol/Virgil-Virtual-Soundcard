@@ -18,7 +18,8 @@ else is as in check 5.
    for the test. Say yes: it starts again at the end. The test keeps its own
    settings and never changes Virgil's. While it runs, Virgil's tray icon
    says Virgil is not running: don't start it from there until the window
-   says it is done.
+   says it is done. If the window stops with an error, it now stays open
+   until you press Enter: send a screenshot or photo of the message.
 
 2. Follow the window. In short:
    Step 1: route vd-virgil TX 1 -> AVIOAO2-2fc3a0 CH1 (keep it if it is
