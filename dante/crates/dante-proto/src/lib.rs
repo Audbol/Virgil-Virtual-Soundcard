@@ -19,6 +19,7 @@ pub mod conmon;
 pub mod control;
 pub mod discovery;
 pub mod dns;
+pub mod external_clock;
 pub mod flow;
 pub mod mdns;
 pub mod media;

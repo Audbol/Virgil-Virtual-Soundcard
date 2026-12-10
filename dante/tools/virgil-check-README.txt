@@ -1,16 +1,17 @@
-virgil-dante: Virgil check 5
+virgil-dante: Virgil check 6
 ============================
 
 This runs Virgil 0.8.8 on virgil-dante's Dante library (in place of the
 Dante library Virgil ships) as a test device called "vd-virgil". It needs
 about 20 minutes and Dante Controller.
 
-Check 4 played the tone in all three steps. It also showed that
-vd-virgil forgot what it was receiving whenever it restarted: the tone
-cabled back through the AVIOAI2 came back only in step 1. vd-virgil now
-keeps its receive routes and asks for them again when it starts, so in
-steps 2 and 3 the window should hear the tone come back by itself. The
-window's frequency reading of that quiet returning tone is fixed too.
+Check 5 played the tone in all three steps, and the tone cabled back
+returned by itself after each restart. It also showed vd-virgil sending
+and taking in audio in the 4 to 11 seconds before Virgil's clock had
+locked to the AVIO's, which the AVIO counted as late packets. vd-virgil
+now keeps its audio muted until its clock has locked, as Dante devices
+do, so after each start the window waits for it to unmute. Everything
+else is as in check 5.
 
 1. Unzip the whole folder, then double-click run.cmd and allow administrator
    rights. If the installed Virgil is running, the window asks to stop it
@@ -35,9 +36,9 @@ window's frequency reading of that quiet returning tone is fixed too.
      view shows a warning triangle, hover over it and take a screenshot of
      its message. The Tesira part can be skipped.
 
-   After each start the window waits up to a minute for vd-virgil to lock
-   to the Dante clock. Every 30 seconds it lists what each receive channel
-   hears:
+   After each start the window waits for vd-virgil to lock to the Dante
+   clock and unmute (10 to 20 seconds; it gives up after a minute). Every
+   30 seconds it lists what each receive channel hears:
      rx 1  -23.0 dBFS  250 Hz  tx 1 of vd_tone  click +384 frames (8.00 ms)  3/3 s steady  0 gaps
    "tx 1 of vd_tone" means the tone vd-virgil sends on TX 1 came back.
 

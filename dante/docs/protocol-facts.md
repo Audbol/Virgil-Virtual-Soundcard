@@ -10,6 +10,7 @@ These are the facts a clean implementation needs. Each one names its source:
 | **[std]** | a public standard. |
 | **[vcap]** | a packet capture of released Virgil on the netns bench (PROVENANCE.md source 6). The file is in `captures/`. |
 | **[hw]** | our own device's counters or request trace, run on the owner's network. The file is in `captures/`. |
+| **[doc]** | Audinate's public Dante Controller User Guide (dev.audinate.com/GA/dante-controller/userguide/webhelp/), the page named. |
 | **[vsrc]** | Virgil's own code (Audbol/Virgil-Virtual-Soundcard at `64beaeb5`), from a sparse checkout of `src/`, `include/`, `tools/`, `tests/` and `docs/` only: how Virgil calls this library. Never `third_party/` or `bridge/`. |
 
 **NEEDS CAPTURE** marks a fact we still have to confirm on the wire.
@@ -1101,6 +1102,40 @@ requestingSourceCommunicationTechnology at 49, requestingSourceUuid (6) at
   the capturing PC's clock read 2026-12-09 16:20:53 UTC, and its Sync's
   current UTC offset was 0 [cap] (same file). PTP time there is not TAI or
   UTC, so a device on that network has to take its media time from PTP.
+
+### Muting until locked
+
+* A Dante device that has not locked to the leader, or has lost the lock,
+  mutes itself until it regains sync. Dante Controller shows this in two
+  fields of the Device View's Status tab: Sync Status, "Locked" or "Not
+  Locked" (not locked to the network PTP clock), and Mute Status, "Muted"
+  when the device muted itself because of a clock problem or an invalid
+  external word clock [doc] `content/status_tab.htm`. Its Clock Status
+  Monitor logs "Clock Sync Unlocked" when a device loses sync with the
+  leader, which mutes it until it regains sync [doc]
+  `content/clock_status_monitor.htm`; the Clock Status view marks a muted
+  device with a red mute icon [doc] `content/clock_status_view.htm`.
+  **NEEDS CAPTURE**: whether a muted device sends no media packets or
+  silent ones, and which message carries Mute Status (released Virgil and
+  our device both showed "Unmuted", section 7).
+* What the library learns of Virgil's clock [vsrc] `src/common/ptp.cpp`,
+  `include/virgil/ptp.h`, `src/daemon/engine.cpp`:
+  * Virgil starts its PTP clock on the PC's time (realtime plus the TAI
+    offset; `VIRGIL_TEST_PTP_EPOCH_S` seconds instead, for tests) and
+    publishes that estimate once, at start (`PtpClock::start`).
+  * After that it publishes only from its servo: once per window of 4 Sync
+    messages (`sync_window`, about 1 s at Dante's 4 Sync/s), after at least
+    4 path delays. The first sample after a new leader whose error is over
+    1 ms (`step_threshold_ns`; 10 ms on Wi-Fi) steps the clock at once and
+    logs "ptp: stepped clock by ... ms" (`process_sync_pair`,
+    `PiServo::sample`); while tracking, a step needs several windows that
+    agree, and Virgil counts itself still locked after it.
+  * Virgil's own lock test (error under 100 us and frequency settled, for
+    5 s) is not passed to the library. `vg_dante_set_clock_master` is
+    called from the once-a-second housekeeping as soon as Virgil follows
+    or leads a leader, "like Dante devices that are still settling", and
+    with NULL when it loses it or stops (`Engine::report_clock_master`,
+    `Engine::housekeeping`).
 
 ## 7. What Dante Controller needs to show a device
 

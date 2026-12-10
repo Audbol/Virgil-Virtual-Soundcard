@@ -213,6 +213,9 @@ pub struct Stats {
     pub rx_packets: AtomicU64,
     /// Packets that came after the receive latency.
     pub late_packets: AtomicU64,
+    /// Media packets received while muted ([`Audio::set_muted`]), dropped
+    /// and counted nowhere else.
+    pub muted_packets: AtomicU64,
     /// Holes in a stream.
     pub gaps: AtomicU64,
     /// Frames that never came, per channel.
@@ -294,6 +297,8 @@ pub struct Shared {
     pub sources: Box<[AtomicU64]>,
     /// [`Config::send_delay_ns`], changeable while running.
     send_delay_ns: AtomicI64,
+    /// [`Audio::set_muted`].
+    muted: AtomicBool,
     stop: AtomicBool,
 }
 
@@ -321,6 +326,7 @@ impl Audio {
             stats: Stats::default(),
             sources: rx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
             send_delay_ns: AtomicI64::new(config.send_delay_ns),
+            muted: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         });
         let (plans, plan_rx) = std::sync::mpsc::channel();
@@ -368,6 +374,20 @@ impl Audio {
     /// See [`Audio::set_send_delay`].
     pub fn send_delay(&self) -> i64 {
         self.shared.send_delay_ns.load(Ordering::Relaxed)
+    }
+
+    /// Mutes from the next tick on, as a Dante device mutes while its clock
+    /// is not locked (`docs/protocol-facts.md` section 6, "Muting until
+    /// locked"): nothing is sent, and received media is dropped (counted in
+    /// [`Stats::muted_packets`] only) while its source is still kept for
+    /// keepalives. Flows start afresh from the media time when unmuted.
+    pub fn set_muted(&self, muted: bool) {
+        self.shared.muted.store(muted, Ordering::Relaxed);
+    }
+
+    /// See [`Audio::set_muted`].
+    pub fn muted(&self) -> bool {
+        self.shared.muted.load(Ordering::Relaxed)
     }
 
     /// Hands the thread a new set of flows; frees plans it gave back.
@@ -430,6 +450,8 @@ struct State {
     inbox: Inbox,
     scratch: Vec<i32>,
     cleared: u64,
+    /// [`Audio::set_muted`], read once a tick.
+    muted: bool,
     local: Local,
 }
 
@@ -438,6 +460,7 @@ struct State {
 struct Local {
     rx_packets: u64,
     late_packets: u64,
+    muted_packets: u64,
     gaps: u64,
     missing: u64,
     max_age: u64,
@@ -512,6 +535,7 @@ impl State {
             inbox: Inbox::new(64),
             scratch: vec![0; DATAGRAM.max(channels * 64)],
             cleared: 0,
+            muted: false,
             local: Local::default(),
         }
     }
@@ -530,6 +554,7 @@ impl State {
             (deadline, sleep) = next_sleep(deadline, media, tick);
             sys::sleep_until_mono(mono + sleep);
             let now = self.config.clock.now();
+            self.muted = self.shared.muted.load(Ordering::Relaxed);
             self.note_wakeup(now - deadline);
             self.take_plan();
             self.receive(now);
@@ -559,7 +584,7 @@ impl State {
                 l.lag_over[i] += 1;
             }
         }
-        if !self.plan.tx.is_empty() {
+        if !self.plan.tx.is_empty() && !self.muted {
             l.running += 1;
         }
     }
@@ -690,6 +715,13 @@ impl State {
                             source.store(packed, Ordering::Relaxed);
                         }
                     }
+                    if self.muted {
+                        // Nothing plays, and nothing counts against the
+                        // stream: its stamps may be on another timeline.
+                        self.local.muted_packets += 1;
+                        self.rx_state[f].expected = None;
+                        continue;
+                    }
                     let state = &mut self.rx_state[f];
                     let age = now_frame.saturating_sub(first);
                     self.local.max_age = self.local.max_age.max(age);
@@ -738,6 +770,13 @@ impl State {
     }
 
     fn send(&mut self, now: i64) {
+        if self.muted {
+            // Start afresh from the media time when unmuted.
+            for state in &mut self.tx_state {
+                state.next = None;
+            }
+            return;
+        }
         let rate = self.config.sample_rate;
         // Every frame up to `due` may go out.
         let send_delay = self.shared.send_delay_ns.load(Ordering::Relaxed);
@@ -833,6 +872,7 @@ impl State {
         };
         add(&s.rx_packets, &mut l.rx_packets);
         add(&s.late_packets, &mut l.late_packets);
+        add(&s.muted_packets, &mut l.muted_packets);
         add(&s.gaps, &mut l.gaps);
         add(&s.missing_samples, &mut l.missing);
         add(&s.recv_errors, &mut l.recv_errors);

@@ -169,6 +169,45 @@ fn late_packets_are_dropped() {
 }
 
 #[test]
+fn muted_audio_sends_nothing_and_takes_nothing_in() {
+    let (_, rx_ring, mut sender, mut receiver) = run(60_000_000, 0);
+    let (rx, tx) = (receiver.shared_handle(), sender.shared_handle());
+    let (rx, tx) = (&rx.stats, &tx.stats);
+    // The receiver mutes: what comes is dropped and counted only as muted,
+    // and nothing plays.
+    receiver.set_muted(true);
+    assert!(receiver.muted());
+    std::thread::sleep(Duration::from_millis(50));
+    let used = Stats::get(&rx.rx_packets);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(Stats::get(&rx.rx_packets), used);
+    assert!(Stats::get(&rx.muted_packets) > 200);
+    let now = frame_of(sys::tai_ns(), 48_000);
+    assert!((now - 4_800..now - 480).all(|f| rx_ring.get(f, 0) == 0));
+    // Still known, for keepalives.
+    assert_ne!(receiver.shared().sources[0].load(Ordering::Relaxed), 0);
+    // The sender mutes too: nothing goes out.
+    sender.set_muted(true);
+    std::thread::sleep(Duration::from_millis(50));
+    let (sent, dropped) = (Stats::get(&tx.tx_packets), Stats::get(&rx.muted_packets));
+    std::thread::sleep(Duration::from_millis(200));
+    assert_eq!(Stats::get(&tx.tx_packets), sent);
+    assert_eq!(Stats::get(&rx.muted_packets), dropped);
+    // Both unmute: the flows start again from the media time, with no gap
+    // or jump counted for the time muted.
+    sender.set_muted(false);
+    receiver.set_muted(false);
+    std::thread::sleep(Duration::from_millis(300));
+    sender.stop();
+    receiver.stop();
+    assert!(Stats::get(&rx.rx_packets) > used + 200);
+    assert_eq!(Stats::get(&rx.gaps), 0);
+    assert_eq!(Stats::get(&rx.late_packets), 0);
+    assert_eq!(Stats::get(&tx.clock_jumps), 0);
+    assert_eq!(Stats::get(&tx.late_wakeups), 0);
+}
+
+#[test]
 fn packets_can_leave_before_their_media_time() {
     // Sent 20 ms ahead, they arrive before their media time, so even a
     // receiver with no latency at all keeps every one.

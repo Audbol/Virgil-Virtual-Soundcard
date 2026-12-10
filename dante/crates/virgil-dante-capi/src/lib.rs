@@ -8,6 +8,11 @@
 //! so the estimate is moved onto ours by the difference of the two, measured
 //! when the device starts.
 //!
+//! Audio stays muted until Virgil's clock has locked to the PTP leader
+//! (or Virgil leads), as a Dante device's does: Virgil does not say when
+//! it has locked, so [`ExternalLock`] judges it from the leader and the
+//! estimates Virgil gives.
+//!
 //! Receive routes are kept across restarts in a file per device name
 //! ([`saved`]); a started device asks for them again.
 //!
@@ -29,6 +34,7 @@ use dante_net::audio::{Ring, Shared, Stats};
 use dante_net::clock::MediaClock;
 use dante_net::dante_proto::conmon::{self, Identity};
 use dante_net::dante_proto::control::{valid_channel_name, Event};
+use dante_net::dante_proto::external_clock::ExternalLock;
 use dante_net::dante_proto::ptp::Clock;
 use dante_net::device::{Config, Device};
 use dante_net::sys;
@@ -110,19 +116,20 @@ static CLOCK: Mutex<ClockBridge> = Mutex::new(ClockBridge {
     estimate: None,
     offset: 0,
     media: None,
+    lock: ExternalLock::new(),
 });
-/// The PTP leader `vg_dante_set_clock_master` gave (a PTPv1 uuid).
-static LEADER: Mutex<Option<[u8; 6]>> = Mutex::new(None);
 /// The running device's state, for the calls without a handle.
 static LIVE: Mutex<Option<Arc<Live>>> = Mutex::new(None);
 
 /// The caller's estimate `(last_sync, shift, freq_scale)` on its monotonic
-/// clock, and the running device's media clock with the difference
-/// between the caller's clock and ours.
+/// clock, the running device's media clock with the difference between
+/// the caller's clock and ours, and the leader `vg_dante_set_clock_master`
+/// gave (a PTPv1 uuid) with whether the clock has locked to it.
 struct ClockBridge {
     estimate: Option<(i64, i64, f64)>,
     offset: i64,
     media: Option<Arc<MediaClock>>,
+    lock: ExternalLock,
 }
 
 impl ClockBridge {
@@ -298,6 +305,7 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     }
     config.ptp = false;
     config.ptp_lead = false;
+    config.mute_until_locked = true;
     // Virgil's stamps are already its transmit latency ahead of the audio
     // (`docs/protocol-facts.md` section 5, "Virgil's rings"), so receivers
     // need only the network's margin on top: our channels advertise that,
@@ -365,7 +373,12 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
             return Err(e);
         }
     };
-    device.set_clock_leader(*lock(&LEADER));
+    let (leader, locked) = clock_lock();
+    device.set_clock_leader(leader, locked);
+    log.say(
+        INFO,
+        "virgil-dante: audio stays muted until Virgil's clock has locked to the PTP leader",
+    );
     let mut saved = Saved::for_device(name);
     if let Some(saved) = &mut saved {
         restore_routes(&mut device, saved, log);
@@ -607,14 +620,26 @@ fn save_routes(device: &Device, saved: &mut Saved, failing: &mut bool, log: Log)
     }
 }
 
+/// The leader Virgil's clock follows and whether it has locked to it.
+fn clock_lock() -> (Option<[u8; 6]>, bool) {
+    let clock = lock(&CLOCK);
+    (clock.lock.leader(), clock.lock.locked())
+}
+
+/// How long audio may stay muted before the log says so.
+const MUTED_WARNING: Duration = Duration::from_secs(30);
+
 fn drive(mut device: Device, live: &Live, mut saved: Option<Saved>, log: Log) {
-    let mut leader = *lock(&LEADER);
+    let mut clock = clock_lock();
+    let mut muted = device.muted();
+    let mut muted_since = std::time::Instant::now();
+    let mut warned = false;
     let mut failing = false;
     while !live.stop.load(Ordering::Relaxed) {
-        let now = *lock(&LEADER);
-        if now != leader {
-            device.set_clock_leader(now);
-            leader = now;
+        let now = clock_lock();
+        if now != clock {
+            device.set_clock_leader(now.0, now.1);
+            clock = now;
         }
         if let Err(e) = device.run_for(SLICE, Some(&live.stop)) {
             log.say(ERROR, &format!("virgil-dante: the device stopped: {e}"));
@@ -629,11 +654,48 @@ fn drive(mut device: Device, live: &Live, mut saved: Option<Saved>, log: Log) {
         if let (true, Some(saved)) = (routed, &mut saved) {
             save_routes(&device, saved, &mut failing, log);
         }
+        if device.muted() != muted {
+            muted = device.muted();
+            muted_since = std::time::Instant::now();
+            warned = false;
+            log.say(INFO, &mute_message(muted, clock.0));
+        } else if muted && !warned && muted_since.elapsed() >= MUTED_WARNING {
+            warned = true;
+            log.say(
+                WARNING,
+                &format!(
+                    "virgil-dante: audio still muted after {} s: Virgil's clock has not locked to a PTP leader",
+                    MUTED_WARNING.as_secs()
+                ),
+            );
+        }
         if !device.healthy() {
             live.healthy.store(false, Ordering::Relaxed);
         }
     }
     device.shutdown();
+}
+
+/// What the log says when audio mutes or unmutes.
+fn mute_message(muted: bool, leader: Option<[u8; 6]>) -> String {
+    let uuid = |l: [u8; 6]| {
+        l.iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<Vec<_>>()
+            .join(":")
+    };
+    match (muted, leader) {
+        (true, None) => "virgil-dante: audio muted: Virgil's clock has no PTP leader".into(),
+        (true, Some(l)) => format!(
+            "virgil-dante: audio muted until Virgil's clock has locked to the PTP leader {}",
+            uuid(l)
+        ),
+        (false, Some(l)) => format!(
+            "virgil-dante: Virgil's clock is locked to the PTP leader {} (or leads): audio unmuted",
+            uuid(l)
+        ),
+        (false, None) => "virgil-dante: audio unmuted".into(),
+    }
 }
 
 fn renamed(device: &mut Device, live: &Live, event: Event) {
@@ -764,6 +826,13 @@ pub extern "C" fn vg_dante_set_clock(last_sync: i64, shift: i64, freq_scale: f64
         clock.estimate = freq_scale
             .is_finite()
             .then_some((last_sync, shift, freq_scale));
+        if clock.estimate.is_some() {
+            clock.lock.estimate(Clock {
+                at: last_sync,
+                shift,
+                rate: freq_scale,
+            });
+        }
         clock.publish();
     });
 }
@@ -782,7 +851,7 @@ pub unsafe extern "C" fn vg_dante_set_clock_master(id: *const u8) {
             let id = unsafe { std::slice::from_raw_parts(id, 8) };
             uuid_of(id.try_into().unwrap_or([0; 8]))
         });
-        *lock(&LEADER) = leader;
+        lock(&CLOCK).lock.set_leader(leader);
     });
 }
 

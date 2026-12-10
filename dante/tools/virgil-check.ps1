@@ -174,6 +174,12 @@ function Write-Config {
     ) | Set-Content -Path $conf -Encoding ascii
 }
 
+# How many times virgild's log says vd-virgil's audio was unmuted.
+function Get-UnmuteCount {
+    if (-not (Test-Path $vlog)) { return 0 }
+    return @(Select-String -Path $vlog -Pattern 'audio unmuted' -SimpleMatch -ErrorAction SilentlyContinue).Count
+}
+
 # Starts virgild and the test signal; $advertiseUs '' is the library's own
 # choice, else the latency (us) vd-virgil's channels advertise. $true once
 # the daemon answers.
@@ -183,6 +189,8 @@ function Start-Virgil([string]$advertiseUs) {
     Write-Config
     $script:part++
     $tag = $script:part
+    $unmutes = Get-UnmuteCount
+    $t0 = Get-Date
     $script:proc = Start-Process -FilePath $virgild -ArgumentList '-c', "`"$conf`"", '--log', "`"$vlog`"" -NoNewWindow -PassThru `
         -RedirectStandardOutput (Join-Path $out "virgild-out-$tag.txt") -RedirectStandardError (Join-Path $out "virgild-errors-$tag.txt")
     $up = $false
@@ -199,18 +207,23 @@ function Start-Virgil([string]$advertiseUs) {
     }
     $script:player = Start-Process -FilePath $tone -ArgumentList 'play', ($secs + 600) -NoNewWindow -PassThru `
         -RedirectStandardOutput (Join-Path $out "tone-out-$tag.txt") -RedirectStandardError (Join-Path $out "tone-errors-$tag.txt")
-    # Virgil plays on its own clock until it locks to the Dante leader's, and
-    # the AVIO plays nothing until then: wait for the lock (and the step it
-    # takes to it) before anyone listens.
-    Say 'Waiting for vd-virgil to lock to the Dante clock (up to a minute)...'
-    $locked = $false
+    # Virgil plays on its own clock until it locks to the Dante leader's;
+    # vd-virgil keeps its audio muted until then, as Dante devices do. Wait
+    # for it to unmute before anyone listens.
+    Say 'Waiting for vd-virgil to lock to the Dante clock and unmute (up to a minute)...'
+    $unmuted = $false
     foreach ($try in 1..60) {
         Start-Sleep -Seconds 1
         if ($script:proc.HasExited) { break }
-        if ((& $virgild --status -c $conf 2>&1 | Out-String) -match 'clock\s+ptp-locked') { $locked = $true; break }
+        if ((Get-UnmuteCount) -gt $unmutes) { $unmuted = $true; break }
     }
-    if ($locked) { Start-Sleep -Seconds 2; Say 'Locked.' }
-    else { Say 'vd-virgil has not locked to the Dante clock. Going on anyway; the answers will show it.' }
+    $took = [int]((Get-Date) - $t0).TotalSeconds
+    $locked = (& $virgild --status -c $conf 2>&1 | Out-String) -match 'clock\s+ptp-locked'
+    Show-VirgilLog
+    if ($unmuted) {
+        Start-Sleep -Seconds 1
+        Say "Unmuted $took s after the start (Virgil's own lock test: $(if ($locked) { 'locked' } else { 'not yet' }))."
+    } else { Say 'vd-virgil has not unmuted: it has not locked to the Dante clock. Going on anyway; the answers will show it.' }
     return $true
 }
 

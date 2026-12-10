@@ -16,8 +16,22 @@ hardware, captures or a machine this session did not have.
   estimate Virgil publishes is on its own monotonic clock, so the crate
   measures the difference to ours when the device starts (the closest of 7
   readings) and moves every estimate by it. The leader Virgil names is
-  reported in the clock answer: locked to it, or leading when it is our own
-  uuid.
+  reported in the clock answer: locking to it until `ExternalLock`
+  (`dante_proto::external_clock`) judges Virgil's clock locked, then locked
+  to it; leading when it is our own uuid. Virgil keeps its own lock test to
+  itself, so the clock counts as locked once, following a leader, two of
+  its estimates in a row have each moved it by less than 1 ms (Virgil's step
+  threshold): those come after the step to the leader. A new or lost
+  leader, or a jump of 1 s or more, starts over.
+- Audio stays muted until then, as a Dante device's does
+  (`Config::mute_until_locked`; `docs/protocol-facts.md` section 6,
+  "Muting until locked"): nothing is sent, received media is dropped
+  (counted only as muted, not as late), keepalives go on, and flows start
+  afresh from the media time when unmuted. Virgil's log says when audio
+  mutes and unmutes, and warns after 30 s muted. The check costs nothing
+  measurable: 64 channels one way, library only, two runs each on the WSL
+  bench, sender 7.5 and 7.7 % before, 7.3 and 7.4 % after; receiver 4.0
+  and 3.9 % before, 3.8 and 3.8 % after.
 - Virgil's rings are used in place (`Ring::from_raw`), with the offsets its
   engine expects: transmit frame f is stamped f + the transmit latency and
   sent at f + the send delay; a received stamp w goes to frame w + the
@@ -37,7 +51,12 @@ hardware, captures or a machine this session did not have.
   in for Virgil's own build, whose `cmake/` brings its bridge in.
 - `tools/virgil-e2e.sh`: two such daemons on the netns bench, a tone from A
   to B, a restart of B, a controller's checks with renames, the scan,
-  Virgil's diagnostics.
+  Virgil's diagnostics. A must stay muted until its clock has stepped to
+  B's, and unmute again after B's restart; B, leading, unmutes at once.
+  On the bench A unmuted 2 s after its step, and after B's restart it
+  muted and unmuted again both ways: when it lost B for a moment (no
+  leader), and when B came back before it noticed (a 29 s jump while
+  locked); 3 s after the second step each time.
 - Receive routes are kept across restarts, as a Dante receiver keeps its
   subscriptions (section 7 of `docs/protocol-facts.md`, Virgil check 4).
   Virgil's interface has no place for them, so the crate keeps a file per
@@ -224,14 +243,15 @@ sending-thread wake-up 11 ms late, Elite1's stalls.
 
 ### Not done yet
 
-- vd-virgil sends, and takes in, audio before Virgil's clock has stepped
-  to the leader (4 to 11 s after start); both AVIOs' counters and Virgil's
-  diagnostics show it.
+- Check 6 on the shop's AVIOs: muting until the lock, and whether
+  AVIO-DAO2 keeps its subscription while vd-virgil sends nothing for those
+  seconds.
+- Whether a muted Dante device sends no media packets or silent ones, and
+  which message carries Mute Status: Dante Controller showed our device
+  "Unmuted" (needs a capture of an AVIO starting up).
 - The Tesira FORTÉ DAN when it is available; a RedNet elsewhere.
 - Dante Controller changing the latency does not move the ring offsets
   (they keep the latencies Virgil started with).
-- The clock answer says Locked as soon as Virgil names a leader; Virgil does
-  not say how settled its servo is.
 
 ## M5: PTP (follower and leader built, 2026-12-09)
 

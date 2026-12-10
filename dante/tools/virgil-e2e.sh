@@ -66,6 +66,18 @@ done
 sleep 3
 grep -E "virgil-dante|ptp|follow|master|error|Error" "$out/a.log" "$out/b.log" | head -20
 
+echo "--- A's audio stays muted until its clock has stepped to B's"
+# A Dante device mutes until its clock locks; so does ours, or B would
+# get A's packets stamped 57 years off.
+step=$(grep -n -m1 "stepped clock" "$out/a.log" | cut -d: -f1)
+unmuted=$(grep -n -m1 "audio unmuted" "$out/a.log" | cut -d: -f1)
+grep -E "audio (stays )?(un)?muted|stepped clock" "$out/a.log" | head -5
+if [ -z "$step" ] || [ -z "$unmuted" ] || [ "$unmuted" -lt "$step" ]; then
+  echo "FAIL: A did not stay muted until its clock step (step at line ${step:-none}, unmuted at line ${unmuted:-none})"
+  muting=1
+fi
+grep -q "audio unmuted" "$out/b.log" || { echo "FAIL: B, leading, did not unmute"; muting=1; }
+
 echo "--- route B rx 1-2 <- A tx 1-2"
 ip netns exec vd-a "$route" 10.77.0.1 10.77.0.2 2 1 | tee "$out/route.log"
 
@@ -76,6 +88,7 @@ pids+=($tone)
 sleep 1
 VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/virgil_tone" listen "$secs" | tee "$out/tone-listen.log"
 status=${PIPESTATUS[0]}
+[ "${muting:-0}" = 0 ] || status=1
 
 echo "--- vd_tone (the shop check's signal) A -> B, every receive channel of B, started before A's clock step"
 wait "$tone"  # its 1 kHz would mix into channel 1, for 40 ms more
@@ -94,8 +107,15 @@ for _ in $(seq 60); do
   [ "$(grep -c "stepped clock" "$out/a.log")" -ge 2 ] && break
   sleep 0.5
 done
-sleep 3
-grep -E "receive route|stepped clock" "$out/b2.log"
+# ... and mutes from the jump until it has locked again.
+for _ in $(seq 20); do
+  [ "$(grep -c "audio unmuted" "$out/a.log")" -ge 2 ] && break
+  sleep 0.5
+done
+sleep 1
+grep -E "receive route|stepped clock|audio (un)?muted" "$out/b2.log"
+grep -E "audio (un)?muted|stepped clock" "$out/a.log" | tail -4
+[ "$(grep -c "audio unmuted" "$out/a.log")" -ge 2 ] || { echo "FAIL: A did not unmute after B's restart"; status=1; }
 grep -q "2 receive route(s) restored" "$out/b2.log" || { echo "FAIL: B did not restore its 2 routes"; status=1; }
 VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/vd_tone" listen 4 | tee "$out/vd-tone-listen-restart.log"
 grep -q "tx 2 of vd_tone" "$out/vd-tone-listen-restart.log" || { echo "FAIL: no vd_tone after B restarted"; status=1; }

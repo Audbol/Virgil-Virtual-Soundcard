@@ -157,6 +157,12 @@ pub struct Config {
     /// AVIO) has been heard for [`PTP_LISTEN`]: our media clock's time goes
     /// out four times a second and Delay_Req are answered. With `ptp` only.
     pub ptp_lead: bool,
+    /// Sends and takes in no audio until the clock is locked to a leader or
+    /// leads, as a Dante device mutes (`docs/protocol-facts.md` section 6,
+    /// "Muting until locked"); [`Device::muted`] says whether it is muted.
+    /// The clock is our follower's with `ptp`, else the caller's
+    /// ([`Device::set_clock_leader`]).
+    pub mute_until_locked: bool,
     /// Latency asked of the receivers of our flows, ns (Dante Controller
     /// may change it).
     pub tx_latency_ns: u32,
@@ -202,6 +208,7 @@ impl Config {
             trace: false,
             ptp: true,
             ptp_lead: false,
+            mute_until_locked: false,
             tx_latency_ns: 4_000_000,
             rx_latency_ns: 4_000_000,
             identity: conmon::Identity::virgil_dante("virgil-dante"),
@@ -337,9 +344,12 @@ pub struct Device {
     traces: VecDeque<Trace>,
     ptp: Option<Ptp>,
     ptp_error: Option<String>,
-    /// The PTP leader the caller follows when it runs PTP itself
-    /// ([`Device::set_clock_leader`]).
+    /// The PTP leader the caller follows when it runs PTP itself, and
+    /// whether its clock has locked to it ([`Device::set_clock_leader`]).
     external_leader: Option<[u8; 6]>,
+    external_locked: bool,
+    /// [`Device::muted`].
+    muted: bool,
     /// When the traffic was last counted ([`Device::now`] ms) and the
     /// Ethernet bytes of the media packets sent and received so far then.
     traffic: Option<(u64, u64, u64)>,
@@ -712,6 +722,8 @@ impl Device {
             tx_sockets,
             rx_sockets,
         )?;
+        let muted = config.mute_until_locked;
+        audio.set_muted(muted);
         let transmitter = Transmitter::new(transmit::Config {
             channels: config.tx,
             sample_rate: settings.sample_rate,
@@ -765,6 +777,8 @@ impl Device {
             ptp,
             ptp_error,
             external_leader: None,
+            external_locked: false,
+            muted,
             traffic: None,
             epoch: Instant::now(),
             seed,
@@ -833,11 +847,30 @@ impl Device {
 
     /// The PTP leader's uuid when the caller runs PTP itself ([`Config::ptp`]
     /// off), as Virgil does through `vg_dante_set_clock_master`; `None`
-    /// while there is none. The monitor then reports the clock as locked to
-    /// it (or as leading, when it is our own uuid), at the rate the caller
+    /// while there is none. And whether the caller's clock has locked to
+    /// it. The monitor then reports the clock as locked to it, or locking
+    /// (or as leading, when it is our own uuid), at the rate the caller
     /// publishes to [`AudioSettings::clock`].
-    pub fn set_clock_leader(&mut self, leader: Option<[u8; 6]>) {
+    pub fn set_clock_leader(&mut self, leader: Option<[u8; 6]>, locked: bool) {
         self.external_leader = leader;
+        self.external_locked = locked;
+    }
+
+    /// Whether audio is muted until the clock locks
+    /// ([`Config::mute_until_locked`]).
+    pub fn muted(&self) -> bool {
+        self.muted
+    }
+
+    /// Mutes or unmutes by the clock's state, with
+    /// [`Config::mute_until_locked`].
+    fn update_mute(&mut self, state: Option<ClockState>) {
+        let muted = self.config.mute_until_locked
+            && !matches!(state, Some(ClockState::Locked | ClockState::Leading));
+        if muted != self.muted {
+            self.muted = muted;
+            self.audio.set_muted(muted);
+        }
     }
 
     fn external_clock_status(&self) -> Option<ClockStatus> {
@@ -847,8 +880,10 @@ impl Device {
         Some(ClockStatus {
             state: if leader == uuid {
                 ClockState::Leading
-            } else {
+            } else if self.external_locked {
                 ClockState::Locked
+            } else {
+                ClockState::Locking
             },
             uuid,
             master: leader,
@@ -1469,9 +1504,11 @@ impl Device {
             let now = self.now();
             self.responder.poll(now);
             self.browser.poll(now);
-            if let Some(clock) = self.clock_status() {
+            let clock = self.clock_status();
+            if let Some(clock) = clock {
                 self.monitor.set_clock(clock);
             }
+            self.update_mute(clock.map(|c| c.state));
             self.count_traffic(now);
             self.monitor.poll(now, &self.control);
             self.flows(now);
