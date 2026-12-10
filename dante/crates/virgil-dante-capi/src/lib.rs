@@ -292,9 +292,17 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     }
     config.ptp = false;
     config.ptp_lead = false;
-    if c.tx_latency_ns != 0 {
-        config.tx_latency_ns = c.tx_latency_ns;
-    }
+    // Virgil's stamps are already its transmit latency ahead of the audio
+    // (`docs/protocol-facts.md` section 5, "Virgil's rings"), so receivers
+    // need only the network's margin on top: our channels advertise that,
+    // not the transmit latency again (an AVIO-DAO2 played nothing of a
+    // 6 ms flow: section 7).
+    let tx_latency = if c.tx_latency_ns != 0 {
+        c.tx_latency_ns
+    } else {
+        config.tx_latency_ns
+    };
+    config.tx_latency_ns = advertised_latency_ns(log);
     if c.rx_latency_ns != 0 {
         config.rx_latency_ns = c.rx_latency_ns;
     }
@@ -317,7 +325,7 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     // and sent at media time f + the send delay, so the stamp's send delay
     // is their difference; a received stamp w goes to frame w + the receive
     // latency (`docs/protocol-facts.md` section 5, "Virgil's rings").
-    let (tx_latency, rx_latency) = (config.tx_latency_ns, config.rx_latency_ns);
+    let rx_latency = config.rx_latency_ns;
     settings.tx_ring_offset = frames(tx_latency, settings.sample_rate);
     settings.rx_ring_offset = frames(rx_latency, settings.sample_rate);
     settings.send_delay_ns = i64::from(c.tx_send_delay_ns) - i64::from(tx_latency);
@@ -364,12 +372,14 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     log.say(
         INFO,
         &format!(
-            "virgil-dante {}: {name} on {interface}, {tx} out / {rx} in, ports ARC {} CMC {} flow {} info {}",
+            "virgil-dante {}: {name} on {interface}, {tx} out / {rx} in, ports ARC {} CMC {} flow {} info {}, stamps {} us ahead, channels advertise {} us",
             env!("CARGO_PKG_VERSION"),
             ports.0,
             ports.1,
             ports.2,
-            ports.3
+            ports.3,
+            tx_latency / 1000,
+            device.control.latency_ns() / 1000
         ),
     );
     let thread = {
@@ -383,6 +393,30 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
         live,
         thread: Some(thread),
     })
+}
+
+/// The latency our transmit channels advertise to receivers.
+const ADVERTISED_LATENCY_NS: u32 = 1_000_000;
+
+/// [`ADVERTISED_LATENCY_NS`], or for tests the microseconds in
+/// `VIRGIL_DANTE_ADVERTISE_US` (Virgil check 2 compares it with Virgil's
+/// transmit latency).
+fn advertised_latency_ns(log: Log) -> u32 {
+    let Ok(text) = std::env::var("VIRGIL_DANTE_ADVERTISE_US") else {
+        return ADVERTISED_LATENCY_NS;
+    };
+    match text.trim().parse::<u32>() {
+        Ok(us @ 1..=100_000) => {
+            log.say(
+                WARNING,
+                &format!(
+                    "virgil-dante: transmit channels advertise {us} us (VIRGIL_DANTE_ADVERTISE_US)"
+                ),
+            );
+            us * 1000
+        }
+        _ => ADVERTISED_LATENCY_NS,
+    }
 }
 
 /// `ns` in frames at `rate`, rounded as Virgil rounds.

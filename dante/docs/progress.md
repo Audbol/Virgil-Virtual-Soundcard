@@ -87,9 +87,35 @@ frames (8 ms), 0 gaps. Dry runs on the soak server (no Dante devices):
 Virgil up on the crate, free-running, every page saved, the engine stopped
 through the panel, results zipped.
 
+### Virgil check 1 (Elite1, 2026-12-09 evening)
+
+vd-virgil came up on Elite1, locked to AVIO-DAI2's clock within 50 s (PTP
+offset within ±100 µs after) and left the network cleanly (every record
+withdrawn). AVIO-DAO2 took its TX 1 and 2 (status 0x0009, nothing counted
+late) but played nothing. Our channels advertised Virgil's 6 ms Windows
+transmit latency, and the AVIO plays a flow at the latency its transmitter
+advertises, while Virgil's stamps already carry that 6 ms: it held each
+packet about 7.3 ms (`docs/protocol-facts.md` section 7). Our own flows at
+4 ms played.
+
+So the C interface now advertises 1 ms (receivers need only the network's
+margin on top of Virgil's stamps), and the send path lets a frame go out
+for the advertised latency *less the send delay*: frames Virgil sends
+ahead stay useful that much longer, so a wake-up on Elite1 over 1 ms
+(8,101 of them in check 1) drops nothing. For our own devices the send
+delay is 0 and nothing changes. Two Virgils on the bench, before and
+after: the tone 10 of 10 s, vd_tone 250 / 500 Hz at -23.0 dBFS, +384
+frames, 0 gaps, both. `VIRGIL_DANTE_ADVERTISE_US` overrides the 1 ms for
+tests: Virgil check 2 plays the same route with 1 ms, then 6 ms, and asks
+whether the AVIO is heard each time, recording 10 s of our audio packets
+in each.
+
+The check also showed AVIO-DAO2 still subscribed to the old kits'
+`vd-test`, asking for it every 10 s: what Dante Controller still showed.
+
 ### Not done yet
 
-- The shop run: AVIOs, the Tesira FORTÉ DAN; a RedNet elsewhere. Stopping
+- The shop run of check 2: AVIOs, the Tesira FORTÉ DAN; a RedNet elsewhere. Stopping
   and restarting an installed Virgil service is not tried yet (the soak
   server has none).
 - Dante Controller changing the latency does not move the ring offsets

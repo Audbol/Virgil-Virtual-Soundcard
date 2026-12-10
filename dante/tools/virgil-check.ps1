@@ -156,6 +156,81 @@ function Show-Listen([double]$elapsed) {
     $null = Save-Page '/api/network' 'network.json'
 }
 
+# The test device's settings, written afresh before each start: stopping
+# through the control panel saves `enabled = false` in them.
+function Write-Config {
+    @(
+        '# virgil-dante Virgil check: Virgil on virgil-dante, apart from the installed Virgil',
+        '[device]',
+        "name = `"$Name`"",
+        "interface = `"$ip`"",
+        "shm_name = `"$($env:VIRGIL_SHM_NAME)`"",
+        'sample_rate = 48000',
+        "tx_channels = $Channels",
+        "rx_channels = $Channels",
+        'control_port = 8481'
+    ) | Set-Content -Path $conf -Encoding ascii
+}
+
+# Starts virgild and the test signal; $advertiseUs '' is the library's own
+# choice, else the latency (us) vd-virgil's channels advertise. $true once
+# the daemon answers.
+function Start-Virgil([string]$advertiseUs) {
+    if ($advertiseUs) { $env:VIRGIL_DANTE_ADVERTISE_US = $advertiseUs }
+    else { Remove-Item Env:VIRGIL_DANTE_ADVERTISE_US -ErrorAction SilentlyContinue }
+    Write-Config
+    $script:part++
+    $tag = $script:part
+    $script:proc = Start-Process -FilePath $virgild -ArgumentList '-c', "`"$conf`"", '--log', "`"$vlog`"" -NoNewWindow -PassThru `
+        -RedirectStandardOutput (Join-Path $out "virgild-out-$tag.txt") -RedirectStandardError (Join-Path $out "virgild-errors-$tag.txt")
+    $up = $false
+    foreach ($try in 1..40) {
+        Start-Sleep -Milliseconds 500
+        if ($script:proc.HasExited) { break }
+        if ((& $virgild --status -c $conf 2>&1 | Out-String) -match 'alive\s+yes') { $up = $true; break }
+    }
+    Show-VirgilLog
+    if (-not $up) {
+        Say "virgild did not come up (exit code $(if ($script:proc.HasExited) { $script:proc.ExitCode } else { 'none, still running' })). Its log:"
+        Get-Content $vlog, (Join-Path $out "virgild-errors-$tag.txt") -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { Say "  $_" }
+        return $false
+    }
+    $script:player = Start-Process -FilePath $tone -ArgumentList 'play', ($secs + 600) -NoNewWindow -PassThru `
+        -RedirectStandardOutput (Join-Path $out "tone-out-$tag.txt") -RedirectStandardError (Join-Path $out "tone-errors-$tag.txt")
+    return $true
+}
+
+# Stops the audio engine the way the control panel does, so the device
+# leaves the network properly, then ends the daemon and the signal.
+function Stop-Virgil {
+    if (-not $script:proc -or $script:proc.HasExited) { return }
+    try {
+        $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Method Post -Uri "$panel/api/stop" -Headers @{ 'X-Virgil-Request' = '1' }
+        Start-Sleep -Seconds 2
+    } catch { Add-Content -Path $log -Value "POST /api/stop failed: $($_.Exception.Message)" -Encoding utf8 }
+    Show-VirgilLog
+    if ($script:player -and -not $script:player.HasExited) { Stop-Process -Id $script:player.Id -Force -ErrorAction SilentlyContinue }
+    if (-not $script:proc.HasExited) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }
+    Start-Sleep -Seconds 1
+}
+
+# All UDP to and from our address (vd-virgil's audio both ways) and PTP, the
+# first 128 bytes of each packet, for 10 s; then the control recording goes on.
+function Save-MediaSample([string]$tag) {
+    if (-not ($admin -and -not $NoCapture)) { return }
+    Stop-Capture
+    $filters = New-Object System.Collections.ArrayList
+    [void]$filters.Add(@('vd-udp', '-i', $ip, '-t', 'UDP'))
+    [void]$filters.Add(@('vd-ptp', '-t', 'UDP', '-p', '319'))
+    [void]$filters.Add(@('vd-ptp-general', '-t', 'UDP', '-p', '320'))
+    if (Start-Capture (Join-Path $out "media-$tag.etl") $filters 128) {
+        Say '  Recording 10 s of the audio packets...'
+        Start-Sleep -Seconds 10
+        Stop-Capture
+    }
+    $null = Start-Capture (Join-Path $out "control-$tag.etl") $controlFilters 0
+}
+
 Get-ChildItem -Path $here -File | Unblock-File -ErrorAction SilentlyContinue
 $admin = ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole(
     [Security.Principal.WindowsBuiltInRole]::Administrator)
@@ -239,8 +314,9 @@ if ($service) {
 
 $restart = $false
 $ruleAdded = $false
-$proc = $null
-$player = $null
+$script:proc = $null
+$script:player = $null
+$script:part = 0
 $script:capturing = $false
 $conf = Join-Path $out 'vd-virgil.conf'
 $vlog = Join-Path $out 'virgild.log'
@@ -272,64 +348,54 @@ try {
         }
     }
 
-    # The test device's settings: Virgil's format, its own shared memory and
-    # control panel port, so nothing of the installed Virgil is used.
-    @(
-        '# virgil-dante Virgil check: Virgil on virgil-dante, apart from the installed Virgil',
-        '[device]',
-        "name = `"$Name`"",
-        "interface = `"$ip`"",
-        "shm_name = `"$($env:VIRGIL_SHM_NAME)`"",
-        'sample_rate = 48000',
-        "tx_channels = $Channels",
-        "rx_channels = $Channels",
-        'control_port = 8481'
-    ) | Set-Content -Path $conf -Encoding ascii
 
     $secs = [int][Math]::Round($Minutes * 60)
+    $start = Get-Date
     Say ''
-    Say "Starting '$Name' (Virgil on virgil-dante) on $ip with $Channels transmit and $Channels receive channels for $Minutes minutes."
-    $proc = Start-Process -FilePath $virgild -ArgumentList '-c', "`"$conf`"", '--log', "`"$vlog`"" -NoNewWindow -PassThru `
-        -RedirectStandardOutput (Join-Path $out 'virgild-out.txt') -RedirectStandardError (Join-Path $out 'virgild-errors.txt')
-    $up = $false
-    foreach ($try in 1..40) {
-        Start-Sleep -Milliseconds 500
-        if ($proc.HasExited) { break }
-        if ((& $virgild --status -c $conf 2>&1 | Out-String) -match 'alive\s+yes') { $up = $true; break }
-    }
-    Show-VirgilLog
-    if (-not $up) {
-        Say "virgild did not come up (exit code $(if ($proc.HasExited) { $proc.ExitCode } else { 'none, still running' })). Its log:"
-        Get-Content $vlog, (Join-Path $out 'virgild-errors.txt') -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { Say "  $_" }
-        return
-    }
-    $player = Start-Process -FilePath $tone -ArgumentList 'play', ($secs + 120) -NoNewWindow -PassThru `
-        -RedirectStandardOutput (Join-Path $out 'tone-out.txt') -RedirectStandardError (Join-Path $out 'tone-errors.txt')
-
+    Say "Starting '$Name' (Virgil on virgil-dante) on $ip with $Channels transmit and $Channels receive channels."
+    if (-not (Start-Virgil '')) { return }
     $top = [Math]::Min($Channels, 8)
-    Say ''
-    Say ("$Name is up. Its transmit channels carry: " + ((1..$top | ForEach-Object { "TX $_ $(250 * $_) Hz" }) -join ', ') + ',')
+    Say ("Its transmit channels carry: " + ((1..$top | ForEach-Object { "TX $_ $(250 * $_) Hz" }) -join ', ') + ',')
     Say 'each with a click once a second. KEEP SPEAKER AND HEADPHONE VOLUME LOW.'
     Say ''
-    Say 'In Dante Controller (on this or any computer on this network):'
-    Say "  1. Wait for $Name to show up (a minute or two)."
-    Say "  2. AVIO: route $Name TX 1 -> AVIOAO2-2fc3a0 CH1 and listen: a steady low tone"
-    Say '     with a tick once a second, and no crackle.'
-    Say "     Route AVIOAI2-61b6ac CH1 -> $Name RX 1. If the AVIOAO2's output is cabled into the"
-    Say "     AVIOAI2's input, this window shows TX 1's tone coming back, and its delay."
-    Say "  3. Tesira: route $Name TX 3 and TX 4 to two of the Tesira's Dante inputs, and two of"
-    Say "     its Dante outputs to $Name RX 3 and RX 4. If the Tesira's design passes those"
-    Say '     inputs to those outputs, this window shows TX 3 and TX 4 coming back.'
-    Say "  4. Any other device's channels into $Name RX 5 to RX $Channels show up here too."
-    Say "  5. In ${Name}'s Device View, rename one transmit and one receive channel; this window"
-    Say '     says when Virgil sees it. Rename them back (or leave them: they stay in this test only).'
-    Say "  6. Screenshots of the routing view and of ${Name}'s Device View (Status, Latency) help."
-    Say 'Press Q to stop early (the results are kept).'
-    Say ''
+    Say 'Step 1, in Dante Controller (on this or any computer on this network):'
+    Say "  Wait for $Name to show up (a minute or two), then route $Name TX 1 -> AVIOAO2-2fc3a0 CH1"
+    Say '  (it replaces the old route from vd-test) and listen to AVIOAO2 CH1.'
+    Say "  If you can, also cable AVIOAO2's output CH1 into AVIOAI2-61b6ac's input CH1 and route"
+    Say "  AVIOAI2-61b6ac CH1 -> $Name RX 1: then this window hears the tone come back by itself."
+    $null = Ask 'Press Enter when the route is made'
+    Start-Sleep -Seconds 10
+    Show-Listen ((Get-Date) - $start).TotalSeconds
+    Save-MediaSample 'advertise-1ms'
+    $heard1 = Ask 'Do you hear a low tone (250 Hz) with a tick every second from AVIOAO2 CH1? [y/n]'
 
-    $start = Get-Date
-    $next = 20
-    while (-not $proc.HasExited) {
+    Say ''
+    Say "Step 2: $Name restarts the way it ran in the last test (its channels ask receivers for 6 ms)."
+    Say '  Keep the route and keep listening; the AVIO finds it again within half a minute.'
+    Stop-Virgil
+    if (-not (Start-Virgil '6000')) { return }
+    Start-Sleep -Seconds 30
+    Show-Listen ((Get-Date) - $start).TotalSeconds
+    Save-MediaSample 'advertise-6ms'
+    $heard2 = Ask 'Do you hear the tone now? [y/n]'
+    "with 1 ms: $heard1", "with 6 ms: $heard2" | Set-Content -Path (Join-Path $out 'answers.txt') -Encoding ascii
+
+    Say ''
+    Say "Step 3: $Name restarts as in step 1 for the rest of the test."
+    Stop-Virgil
+    if (-not (Start-Virgil '')) { return }
+    Say "  - Tesira: route $Name TX 3 and TX 4 to two of the Tesira's Dante inputs, and two of"
+    Say "    its Dante outputs to $Name RX 3 and RX 4. If the Tesira's design passes those"
+    Say '    inputs to those outputs, this window shows TX 3 and TX 4 coming back.'
+    Say "  - Any other device's channels into $Name RX 5 to RX $Channels show up here too."
+    Say "  - In ${Name}'s Device View, rename one transmit and one receive channel; this window"
+    Say '    says when Virgil sees it (the names stay in this test only).'
+    Say "  - Screenshots of the routing view and of AVIOAO2's and ${Name}'s Device View"
+    Say '    (Status, Latency) help.'
+    Say "Press Q to stop (the results are kept); it stops by itself after $Minutes minutes in all."
+    Say ''
+    $next = ((Get-Date) - $start).TotalSeconds + 20
+    while (-not $script:proc.HasExited) {
         Start-Sleep -Milliseconds 500
         $elapsed = ((Get-Date) - $start).TotalSeconds
         Show-VirgilLog
@@ -337,8 +403,7 @@ try {
         if (Test-Quit) { Say 'Stopping early.'; break }
         if ($elapsed -ge $secs) { break }
     }
-    if ($proc.HasExited) { Say "virgild stopped by itself (exit code $($proc.ExitCode))." }
-
+    if ($script:proc.HasExited) { Say "virgild stopped by itself (exit code $($script:proc.ExitCode))." }
     Say ''
     Say 'Saving Virgil''s status, network and diagnostics pages...'
     $null = Save-Page '/api/status' 'status.json'
@@ -346,21 +411,16 @@ try {
     $null = Save-Page '/api/diagnostics' 'diagnostics.json'
     $null = Save-Page '/api/diagnostics/report' 'diagnostics-report.txt'
     $null = Save-Page '/api/config' 'config.json'
-    # Stop the audio engine the way the control panel does, so the device
-    # leaves the network properly, then end the daemon.
-    try {
-        $null = Invoke-WebRequest -UseBasicParsing -TimeoutSec 10 -Method Post -Uri "$panel/api/stop" -Headers @{ 'X-Virgil-Request' = '1' }
-        Start-Sleep -Seconds 2
-    } catch { Add-Content -Path $log -Value "POST /api/stop failed: $($_.Exception.Message)" -Encoding utf8 }
-    Show-VirgilLog
+    Stop-Virgil
+    Say "Heard from AVIOAO2 CH1: with 1 ms '$heard1', with 6 ms '$heard2'."
     $report = Join-Path $out 'diagnostics-report.txt'
     if (Test-Path $report) {
         Say 'Virgil''s diagnostics:'
         Get-Content $report | Where-Object { $_ -match '\S' } | Select-Object -First 25 | ForEach-Object { Say "  $_" }
     }
 } finally {
-    if ($player -and -not $player.HasExited) { Stop-Process -Id $player.Id -Force -ErrorAction SilentlyContinue }
-    if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue }
+    if ($script:player -and -not $script:player.HasExited) { Stop-Process -Id $script:player.Id -Force -ErrorAction SilentlyContinue }
+    if ($script:proc -and -not $script:proc.HasExited) { Stop-Process -Id $script:proc.Id -Force -ErrorAction SilentlyContinue }
     Stop-Capture
     if ($admin -and -not $NoCapture) { & pktmon filter remove | Out-Null }
     if ($ruleAdded) { Remove-NetFirewallRule -DisplayName $rule -ErrorAction SilentlyContinue }

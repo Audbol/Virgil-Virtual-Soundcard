@@ -222,3 +222,14 @@ fn frames_and_packing() {
     ring.set(1024 + 5, 2, 7);
     assert_eq!(ring.get(5, 2), 7);
 }
+
+#[test]
+fn frames_sent_ahead_may_go_out_later() {
+    // On time: as late as the latency receivers add.
+    assert_eq!(late_limit(4_000_000, 0, 48_000), 192);
+    // Virgil's rings on Windows: 1 ms advertised, frames due 2.5 ms before
+    // their media time.
+    assert_eq!(late_limit(1_000_000, -2_500_000, 48_000), 168);
+    // Sent after their media time: less room, never none.
+    assert_eq!(late_limit(1_000_000, 3_000_000, 48_000), 1);
+}

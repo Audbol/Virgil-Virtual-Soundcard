@@ -1545,6 +1545,23 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   run 8). Read with the rule above, its packets come about 8.4 ms before
   their media time, steadily (inferred; Elite1 cannot see that unicast
   flow, so **NEEDS CAPTURE** to confirm).
+* Virgil 0.8.8's daemon on virgil-dante (Virgil check 1, Elite1, 2026-12-09
+  evening): its channels advertised `latency_ns=6000000` (Virgil's
+  transmit latency on Windows, 6 ms; 98 announcements) [cap]. AVIO-DAO2's
+  CH1 and CH2 took vd-virgil's TX 1 and TX 2, status 0x0009, rx status
+  0x0101 [cap] Virgil's network scan. For the last 50 s of the run its
+  heartbeat carried 0x8003 entry 0 from 339 to 367 samples (7.1 to 7.6 ms;
+  by the rule above, setting 6 ms plus packets about 1.3 ms early, as
+  Virgil's rings send them: section 5) and its 0x8004 entry stayed 0
+  [cap] `captures/owner-shop/elite1-2026-12-09-virgil-check-1-dao2.pcapng`.
+  Nothing was heard from CH1 [hw] the owner, 2026-12-09. With our own
+  flows at 4 ms (vd-test) it played. Whether it plays a flow whose
+  latency is 6 ms at all is **NEEDS HARDWARE** (Virgil check 2 compares 1
+  and 6 ms on the same routes).
+* Until vd-virgil's route replaced it, AVIO-DAO2 asked for `vd-test` by mDNS
+  every 10 s (41 queries in 7 minutes): a receiver keeps a subscription to
+  a device that has gone and keeps looking for it; Dante Controller still
+  showed it [cap] the same file, [hw] the owner.
 * AVIO-DAO2's Device View, Status tab: Manufacturer Audinate, Model Name
   AVIO-DAO2, Product Version 1.3.4, Dante Model DAO2, Dante Firmware
   Version 4.2.4.1, Hardware Version 4.2.3.4, ROM/Boot Version 2.0.0, Sync

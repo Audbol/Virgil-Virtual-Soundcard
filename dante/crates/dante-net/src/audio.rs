@@ -456,6 +456,15 @@ struct Local {
     wakeups: u64,
 }
 
+/// How many frames past their send time frames may still go out: receivers
+/// play them at their media time plus `latency_ns` (what our channels
+/// advertise), and they are due `send_delay_ns` after their media time, so
+/// the latency less the send delay; more when frames go out ahead of their
+/// media time, as Virgil's do.
+fn late_limit(latency_ns: i64, send_delay_ns: i64, rate: u32) -> u64 {
+    frame_of(latency_ns.saturating_sub(send_delay_ns), rate).max(1)
+}
+
 /// Media time `ns` in frames at `rate`.
 pub fn frame_of(ns: i64, rate: u32) -> u64 {
     let ns = ns.max(0) as u64;
@@ -714,11 +723,9 @@ impl State {
     fn send(&mut self, now: i64) {
         let rate = self.config.sample_rate;
         // Every frame up to `due` may go out.
-        let due = frame_of(
-            now - self.shared.send_delay_ns.load(Ordering::Relaxed),
-            rate,
-        );
-        let max_lag = frame_of(self.plan.tx_latency_ns, rate).max(1);
+        let send_delay = self.shared.send_delay_ns.load(Ordering::Relaxed);
+        let due = frame_of(now - send_delay, rate);
+        let max_lag = late_limit(self.plan.tx_latency_ns, send_delay, rate);
         let ring = self.config.tx.clone();
         let encoding = self.config.encoding;
         for f in 0..self.plan.tx.len().min(MAX_FLOWS) {
