@@ -10,6 +10,10 @@
 #   cmake --build build/virgil --config Release
 #   ctest --test-dir build/virgil -C Release
 #
+# -DVIRGIL_STATIC_RUNTIME=ON (Windows) links the C and C++ runtimes into the
+# programs, Rust's too, so they run without the Visual C++ Redistributable:
+# the shop test kit is built that way.
+#
 # cargo builds the library into build/virgil/cargo.
 cmake_minimum_required(VERSION 3.19)
 project(virgil_on_virgil_dante LANGUAGES C CXX)
@@ -24,6 +28,12 @@ message(STATUS "Virgil ${VIRGIL_VERSION} from ${VIRGIL_SRC}")
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(VIRGIL_STATIC_RUNTIME "Windows: link the C and C++ runtimes in" OFF)
+set(VD_CARGO_ENV "")
+if(MSVC AND VIRGIL_STATIC_RUNTIME)
+  set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+  set(VD_CARGO_ENV ${CMAKE_COMMAND} -E env "RUSTFLAGS=-Ctarget-feature=+crt-static")
+endif()
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
   set(CMAKE_BUILD_TYPE Release)
 endif()
@@ -47,7 +57,7 @@ else()
   set(VD_LIB "${VD_CARGO_DIR}/release/libvirgil_dante.a")
 endif()
 add_custom_target(virgil_dante_cargo
-  COMMAND cargo build --release -p virgil-dante-capi --target-dir "${VD_CARGO_DIR}"
+  COMMAND ${VD_CARGO_ENV} cargo build --release -p virgil-dante-capi --target-dir "${VD_CARGO_DIR}"
   WORKING_DIRECTORY "${VD_ROOT}"
   BYPRODUCTS "${VD_LIB}"
   USES_TERMINAL)
@@ -117,6 +127,10 @@ add_executable(virgil_tone ${S}/tests/tone_tool.cpp)
 target_link_libraries(virgil_tone PRIVATE virgil_client)
 
 # A C program that calls every function of the interface (ours).
+# The shop check's signal and listener (tools/virgil-check.ps1), ours.
+add_executable(vd_tone "${CMAKE_CURRENT_SOURCE_DIR}/vd_tone.cpp")
+target_link_libraries(vd_tone PRIVATE virgil_client)
+
 add_executable(capi_smoke "${CMAKE_CURRENT_SOURCE_DIR}/capi_smoke.c")
 target_include_directories(capi_smoke PRIVATE "${VD_ROOT}/include")
 target_link_libraries(capi_smoke PRIVATE virgil_dante)

@@ -8,7 +8,7 @@
 #
 #   sudo tools/virgil-e2e.sh BUILD_DIR [SECS]
 #
-# BUILD_DIR holds virgild, virgil_tone and capi_smoke; `route` comes from
+# BUILD_DIR holds virgild, virgil_tone, vd_tone and capi_smoke; `route` comes from
 # target/release/examples (cargo build --release -p dante-net --examples).
 # Needs tools/netns-pair.sh up. Logs go to results/virgil-e2e-<time>/.
 set -u
@@ -62,6 +62,12 @@ pids+=($!)
 sleep 1
 VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/virgil_tone" listen "$secs" | tee "$out/tone-listen.log"
 status=${PIPESTATUS[0]}
+
+echo "--- vd_tone (the shop check's signal) A -> B, every receive channel of B"
+VIRGIL_SHM_NAME=vd-e2e-a ip netns exec vd-a "$build/vd_tone" play 8 >"$out/vd-tone-play.log" 2>&1 &
+pids+=($!)
+sleep 1
+VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/vd_tone" listen 4 | tee "$out/vd-tone-listen.log"
 
 echo "--- B's receive channels as A sees them"
 ip netns exec vd-a "$route" 10.77.0.1 10.77.0.2 0 | head -4

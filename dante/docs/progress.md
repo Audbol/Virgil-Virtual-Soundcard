@@ -72,10 +72,26 @@ against the working tree, WSL:
 The late packets in both runs come with the VM's wake-ups over 1 ms late (10
 of them in vd-a before, 9 in vd-b after), not with the ring.
 
+### The shop kit
+
+`tools/virgil-check.ps1` (with `virgil-check-README.txt`) runs Virgil's
+daemon, built on the crate with the runtimes linked in
+(`-DVIRGIL_STATIC_RUNTIME=ON`: only Windows' own DLLs), as `vd-virgil` with
+its own settings, shared memory and control panel port. It stops the
+installed Virgil service for the run and starts it again. `vd_tone` (ours,
+on Virgil's client interface) sends 250 x n Hz on transmit channel n with a
+click each second, and reports for every receive channel its level, which
+transmit channel it carries, the click's delay and gaps. On the bench
+(A -> B, two channels): 250 and 500 Hz back at -23.0 dBFS, click +384
+frames (8 ms), 0 gaps. Dry runs on the soak server (no Dante devices):
+Virgil up on the crate, free-running, every page saved, the engine stopped
+through the panel, results zipped.
+
 ### Not done yet
 
-- A test build for the owner's shop (AVIOs, the Tesira FORTÉ DAN; a RedNet
-  elsewhere) and a Windows run of the daemon on a real network.
+- The shop run: AVIOs, the Tesira FORTÉ DAN; a RedNet elsewhere. Stopping
+  and restarting an installed Virgil service is not tried yet (the soak
+  server has none).
 - Dante Controller changing the latency does not move the ring offsets
   (they keep the latencies Virgil started with).
 - The clock answer says Locked as soon as Virgil names a leader; Virgil does
