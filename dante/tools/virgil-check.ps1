@@ -197,6 +197,18 @@ function Start-Virgil([string]$advertiseUs) {
     }
     $script:player = Start-Process -FilePath $tone -ArgumentList 'play', ($secs + 600) -NoNewWindow -PassThru `
         -RedirectStandardOutput (Join-Path $out "tone-out-$tag.txt") -RedirectStandardError (Join-Path $out "tone-errors-$tag.txt")
+    # Virgil plays on its own clock until it locks to the Dante leader's, and
+    # the AVIO plays nothing until then: wait for the lock (and the step it
+    # takes to it) before anyone listens.
+    Say 'Waiting for vd-virgil to lock to the Dante clock (up to a minute)...'
+    $locked = $false
+    foreach ($try in 1..60) {
+        Start-Sleep -Seconds 1
+        if ($script:proc.HasExited) { break }
+        if ((& $virgild --status -c $conf 2>&1 | Out-String) -match 'clock\s+ptp-locked') { $locked = $true; break }
+    }
+    if ($locked) { Start-Sleep -Seconds 2; Say 'Locked.' }
+    else { Say 'vd-virgil has not locked to the Dante clock. Going on anyway; the answers will show it.' }
     return $true
 }
 
@@ -384,7 +396,7 @@ try {
     Say "Step 3: $Name restarts as in step 1 for the rest of the test."
     Stop-Virgil
     if (-not (Start-Virgil '')) { return }
-    Say "  - Tesira: route $Name TX 3 and TX 4 to two of the Tesira's Dante inputs, and two of"
+    Say "  - Tesira, if it is there: route $Name TX 3 and TX 4 to two of the Tesira's Dante inputs, and two of"
     Say "    its Dante outputs to $Name RX 3 and RX 4. If the Tesira's design passes those"
     Say '    inputs to those outputs, this window shows TX 3 and TX 4 coming back.'
     Say "  - Any other device's channels into $Name RX 5 to RX $Channels show up here too."

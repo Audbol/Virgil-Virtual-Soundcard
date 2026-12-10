@@ -37,11 +37,25 @@ static int play(Client& c, double seconds) {
   const uint64_t lead = rate / 50;  // 20 ms ahead
   double now = 0;
   while (!c.frame_now(&now)) virgil::sleep_until_ns(virgil::mono_ns() + 5000000);
+  uint64_t steps = c.clock_steps();
   uint64_t next = c.tx_horizon() + lead;
+  int restarts = 0;
   const int64_t end = virgil::mono_ns() + int64_t(seconds * 1e9);
   std::vector<float> buf;
   while (virgil::mono_ns() < end) {
-    c.frame_now(&now);
+    const uint64_t s = c.clock_steps();
+    if (!c.frame_now(&now)) {
+      virgil::sleep_until_ns(virgil::mono_ns() + 5000000);
+      continue;
+    }
+    // A clock step (Virgil locking to a Dante leader moves media time by
+    // decades) starts a new timeline: write from its present, as drivers do.
+    if (s != steps || now + rate < double(next) || double(next) + rate < now) {
+      steps = s;
+      next = c.tx_horizon() + lead;
+      std::fprintf(stderr, "vd_tone: clock step, playing from frame %llu\n", (unsigned long long)next);
+      ++restarts;
+    }
     const uint64_t until = uint64_t(now) + 2 * lead;
     if (until > next) {
       const uint32_t n = uint32_t(until - next);
@@ -60,6 +74,7 @@ static int play(Client& c, double seconds) {
     virgil::sleep_until_ns(virgil::mono_ns() + 5000000);
   }
   c.release_tx_slot();
+  if (restarts) std::fprintf(stderr, "vd_tone: followed %d clock step(s)\n", restarts);
   return 0;
 }
 
@@ -102,6 +117,7 @@ static int listen(Client& c, double seconds) {
   // Capture is complete up to now - one tick and kept for half a ring.
   const uint64_t behind = 4 * c.period_frames();
   uint64_t pos = uint64_t(now) - behind;
+  uint64_t steps = c.clock_steps();
   const int64_t end = virgil::mono_ns() + int64_t(seconds * 1e9);
   std::vector<float> buf(size_t(rate) * ch);
   std::vector<std::vector<Second>> seen(ch);
@@ -110,8 +126,17 @@ static int listen(Client& c, double seconds) {
     for (uint32_t got = 0; got < rate;) {
       virgil::sleep_until_ns(virgil::mono_ns() + 20000000LL);
       c.touch();
-      c.frame_now(&now);
+      const uint64_t s = c.clock_steps();
+      if (!c.frame_now(&now)) continue;
       const uint64_t ready = uint64_t(now) - behind;
+      // A clock step: this second is lost, start one on the new timeline.
+      if (s != steps || ready + rate < pos + got || pos + got + 2 * rate < ready) {
+        steps = s;
+        pos = ready;
+        got = 0;
+        std::fprintf(stderr, "vd_tone: clock step, listening from frame %llu\n", (unsigned long long)pos);
+        continue;
+      }
       if (ready <= pos + got) continue;
       const uint32_t n = uint32_t(std::min<uint64_t>(ready - (pos + got), rate - got));
       c.read_rx(pos + got, buf.data() + size_t(got) * ch, n, ch);

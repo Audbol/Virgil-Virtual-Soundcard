@@ -42,14 +42,22 @@ conf VirgilA vd-e2e-a false
 conf VirgilB vd-e2e-b true
 HOME=$out/home-a ip netns exec vd-a "$build/virgild" -c "$out/VirgilA.conf" -i eth0 >"$out/a.log" 2>&1 &
 pids+=($!)
-HOME=$out/home-b ip netns exec vd-b "$build/virgild" -c "$out/VirgilB.conf" -i eth0 >"$out/b.log" 2>&1 &
+# B keeps time as Dante devices do, in seconds since power-on: A steps its
+# clock by decades when it follows B, as Virgil does on a real Dante network.
+HOME=$out/home-b VIRGIL_TEST_PTP_EPOCH_S=1000 ip netns exec vd-b "$build/virgild" -c "$out/VirgilB.conf" -i eth0 >"$out/b.log" 2>&1 &
+pids+=($!)
+# vd_tone plays into A from before that step (the shop check starts it so).
+sleep 0.5
+VIRGIL_SHM_NAME=vd-e2e-a ip netns exec vd-a "$build/vd_tone" play 120 >"$out/vd-tone-play.log" 2>&1 &
 pids+=($!)
 
-echo "waiting for A to follow B's clock..."
+echo "waiting for A to follow B's clock and step to it..."
 for _ in $(seq 60); do
-  grep -q "following master" "$out/a.log" 2>/dev/null && break
+  grep -q "stepped clock" "$out/a.log" 2>/dev/null && break
   sleep 0.5
 done
+# Virgil's virgil_tone, unlike vd_tone, does not follow a clock step: it
+# starts once A is on B's timeline.
 sleep 3
 grep -E "virgil-dante|ptp|follow|master|error|Error" "$out/a.log" "$out/b.log" | head -20
 
@@ -58,16 +66,18 @@ ip netns exec vd-a "$route" 10.77.0.1 10.77.0.2 2 1 | tee "$out/route.log"
 
 echo "--- tone A -> B"
 VIRGIL_SHM_NAME=vd-e2e-a ip netns exec vd-a "$build/virgil_tone" play $((secs + 2)) >"$out/tone-play.log" 2>&1 &
-pids+=($!)
+tone=$!
+pids+=($tone)
 sleep 1
 VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/virgil_tone" listen "$secs" | tee "$out/tone-listen.log"
 status=${PIPESTATUS[0]}
 
-echo "--- vd_tone (the shop check's signal) A -> B, every receive channel of B"
-VIRGIL_SHM_NAME=vd-e2e-a ip netns exec vd-a "$build/vd_tone" play 8 >"$out/vd-tone-play.log" 2>&1 &
-pids+=($!)
+echo "--- vd_tone (the shop check's signal) A -> B, every receive channel of B, started before A's clock step"
+wait "$tone"  # its 1 kHz would mix into channel 1, for 40 ms more
 sleep 1
 VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/vd_tone" listen 4 | tee "$out/vd-tone-listen.log"
+cat "$out/vd-tone-play.log"
+grep -q "tx 2 of vd_tone" "$out/vd-tone-listen.log" || { echo "FAIL: no vd_tone across the clock step"; status=1; }
 
 echo "--- B's receive channels as A sees them"
 ip netns exec vd-a "$route" 10.77.0.1 10.77.0.2 0 | head -4

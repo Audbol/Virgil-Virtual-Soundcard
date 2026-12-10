@@ -113,9 +113,32 @@ in each.
 The check also showed AVIO-DAO2 still subscribed to the old kits'
 `vd-test`, asking for it every 10 s: what Dante Controller still showed.
 
+### Virgil check 2 (Elite1, 2026-12-09 evening)
+
+Silent at 1 ms and at 6 ms. Decoding our packets to the AVIO answered why:
+every sample was 0. Virgil steps its clock by decades when it locks to a
+Dante leader (the PC's time to the leader's time since power-on), and
+`vd_tone play` kept writing at the frames it chose before the step, so
+Virgil mixed silence into our ring. The library read the right place, and
+the AVIO counted no late packets at 1 ms. Check 1 had the same fault, so
+its 6 ms conclusion above does not stand. The step had not happened on the
+bench (both Virgils started on the PC's time) or on the soak server (no
+leader).
+
+Fixed in the test, not the library: vd_tone play and listen realign on
+Virgil's `clock_steps`, as Virgil's drivers do. `tools/virgil-e2e.sh` now
+starts Virgil B on a Dante-like time base and vd_tone before A's step;
+before the fix it heard nothing ("rx 1 silent"), after it 250 / 500 Hz at
+-23.0 dBFS, +384 frames, 4 of 4 s steady, 0 gaps. Virgil's own
+`virgil_tone` does not realign either, so the bench starts it after the
+step. The shop kit waits for the clock lock before asking anyone to
+listen. Check 3 is the same three steps with sound.
+
 ### Not done yet
 
-- The shop run of check 2: AVIOs, the Tesira FORTÉ DAN; a RedNet elsewhere. Stopping
+- The shop run of check 3: AVIOs; the Tesira FORTÉ DAN when it is
+  available; a RedNet elsewhere. Whether AVIO-DAO2 plays a 6 ms flow from
+  Virgil (check 3, step 2). Stopping
   and restarting an installed Virgil service is not tried yet (the soak
   server has none).
 - Dante Controller changing the latency does not move the ring offsets

@@ -1554,10 +1554,29 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   by the rule above, setting 6 ms plus packets about 1.3 ms early, as
   Virgil's rings send them: section 5) and its 0x8004 entry stayed 0
   [cap] `captures/owner-shop/elite1-2026-12-09-virgil-check-1-dao2.pcapng`.
-  Nothing was heard from CH1 [hw] the owner, 2026-12-09. With our own
-  flows at 4 ms (vd-test) it played. Whether it plays a flow whose
-  latency is 6 ms at all is **NEEDS HARDWARE** (Virgil check 2 compares 1
-  and 6 ms on the same routes).
+  Nothing was heard from CH1 [hw] the owner, 2026-12-09. That says nothing
+  about the 6 ms: the test signal was silence (next entry). Whether
+  AVIO-DAO2 plays a flow advertising 6 ms on top of stamps 6 ms ahead is
+  **NEEDS HARDWARE** (Virgil check 3 plays 1 ms, then 6 ms, with sound).
+* Virgil check 2 (Elite1, 2026-12-09 evening), vd-virgil advertising 1 ms:
+  every sample in its audio packets to AVIO-DAO2 was 0 (400 packets of 32
+  frames, first byte 2, the first 12 frames of each captured) [cap]
+  `captures/owner-shop/elite1-2026-12-09-virgil-check-2-media-1ms.pcapng`,
+  and nothing was heard [hw] the owner. The cause was the test, not the
+  wire: Virgil stepped its clock by 1,796,676,320 s when it locked to
+  AVIO-DAI2 [log] Virgil's log in the check's results, and our test signal
+  (`vd_tone play`) kept writing at its pre-step frames, so Virgil mixed
+  silence. A Virgil client is told of a step by `clock_steps` [vsrc]
+  `include/virgil/client.h`; vd_tone now realigns on it, and
+  `tools/virgil-e2e.sh` reproduces the step on the netns bench by starting
+  Virgil B on a Dante-like time base, `VIRGIL_TEST_PTP_EPOCH_S` [vsrc]
+  `src/common/ptp.cpp`. AVIO-DAO2's
+  heartbeat meanwhile carried 0x8003 entry 0 from 99 to 127 samples (2.1
+  to 2.6 ms: setting 1 ms plus packets about 1.2 ms early) and its 0x8004
+  entry stayed at 5099 for the 17 s recorded [cap]
+  `captures/owner-shop/elite1-2026-12-09-virgil-check-2-dao2-1ms.pcapng`:
+  no packet came late at 1 ms. (0x8004 counts up only in the first second
+  of a subscription, which matches Virgil's stream starting.)
 * Until vd-virgil's route replaced it, AVIO-DAO2 asked for `vd-test` by mDNS
   every 10 s (41 queries in 7 minutes): a receiver keeps a subscription to
   a device that has gone and keeps looking for it; Dante Controller still
