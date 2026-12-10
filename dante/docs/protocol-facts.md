@@ -1626,6 +1626,41 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   Version 4.2.4.1, Hardware Version 4.2.3.4, ROM/Boot Version 2.0.0, Sync
   Status Locked, Frequency Offset 1 ppm [hw] the owner's screenshot,
   2026-12-09.
+* Virgil check 4 (Elite1, 2026-12-10 morning): the tone heard in all three
+  steps, with 1 ms, 6 ms and 1 ms again [hw] the owner. AVIO-DAO2's 0x8003
+  entry read 96 to 128 samples at 1 ms and 328 to 372 at 6 ms [cap]
+  `captures/owner-shop/elite1-2026-12-10-virgil-check-4-avio-step-1.pcapng`,
+  `-step-2.pcapng`, `-step-3.pcapng` (AVIO traffic only).
+* AVIO-DAO2 kept its subscription to vd-virgil TX 1 through both restarts of
+  vd-virgil and asked the new one for the flow by itself (a 0x0100 to our
+  flow control port answered about 5 s after vd-virgil stopped), with no
+  one touching Dante Controller [cap] the step 2 and step 3 files.
+* AVIO-DAO2 asks as soon as vd-virgil is back, which is before Virgil steps
+  its clock to the leader (4 to 11 s after start [log] Virgil's log). For
+  that time AVIO-DAO2's 0x8003 entry read 96287 or 96047 samples (2.0 s) and
+  its 0x8004 entry (netaudio: late packets) rose, by about 1500 a second, to
+  3535 (step 1), 13365 (step 2) and 3320 (step 3); after the step 0x8003
+  settled and 0x8004 stayed flat, one more in step 3 about a minute later
+  [cap] the three files. So the "first 4 to 5 s of a new subscription" seen
+  in check 3 are our packets stamped with the computer's time before the
+  step (inferred).
+* vd-virgil, stopped, released its receive flow from AVIO-DAI2 (0x0101 to
+  AVIO-DAI2's port 4455), and the restarted vd-virgil never asked for it
+  again: no 0x0100 from vd-virgil to AVIO-DAI2 in steps 2 and 3, RX 1 silent
+  from then on [cap] the step 2 and step 3 files, [log] the kit's listener,
+  and no route into vd-virgil in Dante Controller at the end [hw] the
+  owner's screenshot. Our device keeps receive subscriptions in memory only.
+* Renames from Dante Controller reached Virgil (RX 1 at 11:56:16, TX 1 at
+  11:56:21), which saved both in its configuration file [log] Virgil's log
+  and `vd-virgil.conf`. Afterwards AVIO-DAO2 CH1 still named `TX 1` of
+  vd-virgil, status 0x0009, rx status 0x0101 [log] Virgil's network page.
+* vd-virgil's Device View, Status tab: Manufacturer virgil-dante, Model
+  Name Virgil, Firmware Version 0.8.8 (the version Virgil sets), Dante Model
+  virgil-dante, Dante Firmware Version 4.1.6.2, Hardware Version 4.1.3.1,
+  ROM/Boot Version 1.0.0, Sync Status Locked, Frequency Offset 22 ppm, Tx
+  Utilization 5 Mbps; the routing view showed a warning triangle on
+  AVIOAO2 CH1's route from vd-virgil [hw] the owner's screenshots,
+  2026-12-10. What the triangle stands for is not established.
 
 ### Messages to 224.0.0.231:8702
 

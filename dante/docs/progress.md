@@ -167,16 +167,39 @@ working tree, WSL:
 The late packets come with the VM's wake-ups over 1 ms late (9 in vd-a
 before, 5 in vd-b after). Check 4 asks again in step 3.
 
+### Virgil check 4 (Elite1, 2026-12-10 morning)
+
+Heard in all three steps: 1 ms, 6 ms, and 1 ms again after the restart
+that went silent in check 3. Renames from Dante Controller reached Virgil
+both ways and Virgil saved them. Dante Controller shows Virgil's version
+(0.8.8) as vd-virgil's Firmware Version, and Sync Locked.
+
+Found:
+
+- The analog loop came back only in step 1. vd-virgil released its receive
+  flow from AVIO-DAI2 when it stopped, and the restarted vd-virgil never
+  asked for it again: our receive subscriptions live in memory only, while
+  AVIO-DAO2 kept its route to vd-virgil through both restarts and asked
+  again by itself.
+- AVIO-DAO2 asks as soon as vd-virgil is back, 4 to 11 s before Virgil steps
+  its clock to the leader, and counts the packets of that time in its
+  late-packet entry (3535, 13365, 3320). Nothing is heard then; the count
+  stays.
+- Dante Controller showed a warning triangle on AVIOAO2 CH1's route from
+  vd-virgil, while the AVIO itself reported the route as subscribed
+  (0x0009). Not explained yet; the late-packet count is one candidate.
+- The kit's listener called the returning tone "255 Hz, not vd_tone": at
+  -42.7 dBFS, noise adds zero crossings.
+
 ### Not done yet
 
-- The shop run of check 4: AVIOs; the Tesira FORTÉ DAN when it is
-  available; a RedNet elsewhere.
+- Receive subscriptions are not kept across a restart.
+- vd-virgil sends audio before Virgil's clock has stepped to the leader.
+- The Tesira FORTÉ DAN when it is available; a RedNet elsewhere.
 - Dante Controller changing the latency does not move the ring offsets
   (they keep the latencies Virgil started with).
 - The clock answer says Locked as soon as Virgil names a leader; Virgil does
   not say how settled its servo is.
-- The version Virgil sets goes into the make-and-model answer; which field
-  Dante Controller shows as the software version is not checked.
 
 ## M5: PTP (follower and leader built, 2026-12-09)
 
