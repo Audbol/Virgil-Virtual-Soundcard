@@ -204,11 +204,29 @@ Found:
 - The kit's listener called the returning tone "255 Hz, not vd_tone": at
   -42.7 dBFS, noise adds zero crossings.
 
+### Virgil check 5 (Elite1, 2026-12-10 midday)
+
+Heard in all three steps, and this time the tone cabled back through
+AVIO-DAI2 reached vd-virgil RX 1 in all three: after each restart
+vd-virgil restored its route from the routes file and asked AVIO-DAI2 for
+the flow 3.5 s later, with no one touching Dante Controller. The click came
+back 6 ms later with the channels advertising 6 ms, as the AVIO plays at
+the advertised latency. The listener now names the returning tone (254
+Hz, within its tolerance; the click ringing through the converters may
+add the rest).
+
+The window before Virgil's clock step now shows both ways: AVIO-DAO2
+counted 13389 late packets in the 10 s before the step, and vd-virgil
+dropped 5612 packets from AVIO-DAI2 as late (57 years old by its clock),
+which Virgil's diagnostics report as "older than the receive latency" with
+a worst age of 1796921187598 ms. One 8.3 ms gap in step 3 came with a
+sending-thread wake-up 11 ms late, Elite1's stalls.
+
 ### Not done yet
 
-- The shop run of check 5: receive routes kept across vd-virgil's restarts
-  (the bench restart passes).
-- vd-virgil sends audio before Virgil's clock has stepped to the leader.
+- vd-virgil sends, and takes in, audio before Virgil's clock has stepped
+  to the leader (4 to 11 s after start); both AVIOs' counters and Virgil's
+  diagnostics show it.
 - The Tesira FORTÉ DAN when it is available; a RedNet elsewhere.
 - Dante Controller changing the latency does not move the ring offsets
   (they keep the latencies Virgil started with).

@@ -1661,6 +1661,27 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   Utilization 5 Mbps; the routing view showed a warning triangle on
   AVIOAO2 CH1's route from vd-virgil [hw] the owner's screenshots,
   2026-12-10. What the triangle stands for is not established.
+* Virgil check 5 (Elite1, 2026-12-10 midday), with our receive routes kept
+  across restarts: heard in all three steps [hw] the owner, and the tone
+  cabled back through AVIO-DAI2 reached vd-virgil RX 1 in all three, with
+  no one routing it again [log] the kit's listener. 3.5 s after each
+  restart vd-virgil sent AVIO-DAI2 a 0x0100 for the route it had restored,
+  answered at once [cap]
+  `captures/owner-shop/elite1-2026-12-10-virgil-check-5-avio-step-2.pcapng`,
+  `-step-3.pcapng`; step 1's came when the owner made the route [cap]
+  `-step-1.pcapng`.
+* With vd-virgil's channels advertising 6 ms the click came back 796 frames
+  (16.58 ms) after its second, against 556 (11.58 ms) at 1 ms: 6 ms more,
+  the advertised latency AVIO-DAO2 plays at [log] the kit's listener.
+* The pre-step window again, both ways: AVIO-DAO2's 0x8003 entry read 96047
+  and its 0x8004 entry rose by 1500 a second from vd-virgil's start (AVIO-DAO2
+  asked for the flow within the second) until Virgil's step 10 s later, to
+  13389, then settled [cap] the step 1 file, [log] Virgil's log. The
+  packets vd-virgil received from AVIO-DAI2 in that window were 57 years old
+  by its clock: Virgil reported 5612 packets older than the receive latency
+  and a worst age of 1796921187598 ms [log] its diagnostics report. Our
+  audio thread drops a packet older than the receive latency and counts it
+  late (`crates/dante-net/src/audio.rs`, `receive`).
 
 ### Messages to 224.0.0.231:8702
 
