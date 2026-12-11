@@ -1,8 +1,9 @@
-//! The device's receive routes, kept across restarts. A Dante receiver
-//! keeps its subscriptions and asks for them again by itself
-//! (`docs/protocol-facts.md` section 7, Virgil check 4); Virgil's interface
-//! has no place for them, so the library keeps them, in a file per device
-//! name, in the format of [`dante_net::dante_proto::routes`].
+//! The device's receive routes, and the latency a controller set, kept
+//! across restarts. A Dante receiver keeps its subscriptions and asks for
+//! them again by itself (`docs/protocol-facts.md` section 7, Virgil check
+//! 4), and keeps its latency; Virgil's interface has no place for either,
+//! so the library keeps them, in a file per device name, in the format of
+//! [`dante_net::dante_proto::routes`].
 //!
 //! The folder is `VIRGIL_DANTE_STATE_DIR` (set but empty: routes are not
 //! kept); else `%ProgramData%\virgil-dante` on Windows and, elsewhere,
@@ -16,7 +17,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use dante_net::dante_proto::control::RxSlot;
-use dante_net::dante_proto::routes::{self, Route};
+use dante_net::dante_proto::routes::{self, Latency, Route};
 
 /// The routes file of one device, and what was last read or written.
 #[derive(Debug)]
@@ -39,25 +40,29 @@ impl Saved {
     }
 
     /// The routes in the file, (receive channel, transmit channel,
-    /// transmit device); none when there is no file yet.
-    pub(crate) fn load(&mut self) -> io::Result<Vec<(u16, String, String)>> {
+    /// transmit device), and its latency; nothing when there is no file
+    /// yet.
+    pub(crate) fn load(&mut self) -> io::Result<Loaded> {
         let text = match fs::read_to_string(&self.path) {
             Ok(text) => text,
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Loaded::default()),
             Err(e) => return Err(e),
         };
-        let routes = routes::parse(&text)
-            .map(|r| (r.rx, r.channel.to_owned(), r.device.to_owned()))
-            .collect();
+        let loaded = Loaded {
+            routes: routes::parse(&text)
+                .map(|r| (r.rx, r.channel.to_owned(), r.device.to_owned()))
+                .collect(),
+            latency: routes::latency(&text),
+        };
         self.last = Some(text);
-        Ok(routes)
+        Ok(loaded)
     }
 
-    /// Writes the routes of `rx` when they differ from the file's; returns
-    /// the receive channels whose route cannot be kept (a name the format
-    /// does not take).
-    pub(crate) fn save(&mut self, rx: &[RxSlot]) -> io::Result<Vec<u16>> {
-        let (text, lost) = text_of(rx);
+    /// Writes the routes of `rx` and `latency` when they differ from the
+    /// file's; returns the receive channels whose route cannot be kept (a
+    /// name the format does not take).
+    pub(crate) fn save(&mut self, rx: &[RxSlot], latency: Option<Latency>) -> io::Result<Vec<u16>> {
+        let (text, lost) = text_of(rx, latency);
         if self.last.as_deref() != Some(text.as_str()) {
             write_whole(&self.path, &text)?;
             self.last = Some(text);
@@ -66,8 +71,18 @@ impl Saved {
     }
 }
 
-/// The file's text for the routes of `rx`, and the channels left out.
-pub(crate) fn text_of(rx: &[RxSlot]) -> (String, Vec<u16>) {
+/// What a routes file holds.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct Loaded {
+    /// (receive channel, transmit channel, transmit device).
+    pub(crate) routes: Vec<(u16, String, String)>,
+    /// The latency a controller set.
+    pub(crate) latency: Option<Latency>,
+}
+
+/// The file's text for the routes of `rx` and `latency`, and the channels
+/// left out.
+pub(crate) fn text_of(rx: &[RxSlot], latency: Option<Latency>) -> (String, Vec<u16>) {
     let all = rx.iter().zip(1u16..).filter_map(|(slot, n)| {
         let (channel, device) = slot.source.as_ref()?;
         Some(Route {
@@ -79,7 +94,7 @@ pub(crate) fn text_of(rx: &[RxSlot]) -> (String, Vec<u16>) {
     let lost = all.clone().filter(|r| !r.valid()).map(|r| r.rx).collect();
     let mut text = String::new();
     // Writing to a String does not fail.
-    let _ = routes::write(&mut text, all);
+    let _ = routes::write(&mut text, all, latency);
     (text, lost)
 }
 
@@ -209,7 +224,7 @@ mod tests {
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("deeper").join(file_name("vd-virgil"));
         let mut saved = Saved::at(path.clone());
-        assert_eq!(saved.load().unwrap(), []);
+        assert_eq!(saved.load().unwrap(), Loaded::default());
 
         let mut rx = vec![
             slot(1, Some(("CH1", "AVIOAI2-61b6ac"))),
@@ -217,7 +232,7 @@ mod tests {
             slot(3, Some(("Gr\u{fc}n", "dev"))),
             slot(4, Some(("TX 2", "vd-virgil"))),
         ];
-        assert_eq!(saved.save(&rx).unwrap(), [3]);
+        assert_eq!(saved.save(&rx, None).unwrap(), [3]);
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(
             text,
@@ -225,18 +240,25 @@ mod tests {
         );
         // Unchanged: not written again.
         fs::write(&path, "changed behind our back").unwrap();
-        saved.save(&rx).unwrap();
+        saved.save(&rx, None).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "changed behind our back"
         );
         rx[0].source = None;
-        saved.save(&rx).unwrap();
+        let latency = Latency {
+            ns: 10_000_000,
+            replaced_ns: 4_000_000,
+        };
+        saved.save(&rx, Some(latency)).unwrap();
 
         let mut again = Saved::at(path.clone());
         assert_eq!(
             again.load().unwrap(),
-            [(4, "TX 2".to_owned(), "vd-virgil".to_owned())]
+            Loaded {
+                routes: vec![(4, "TX 2".to_owned(), "vd-virgil".to_owned())],
+                latency: Some(latency),
+            }
         );
         assert!(!dir.join("deeper").join("vd-virgil.routes.new").exists());
         fs::remove_dir_all(&dir).unwrap();

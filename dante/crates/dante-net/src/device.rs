@@ -87,6 +87,11 @@ pub struct AudioSettings {
     /// this many frames; 0 when the ring is indexed by the stamps (Virgil:
     /// its receive latency).
     pub rx_ring_offset: u64,
+    /// Whether, instead of `rx_ring_offset`, the offset is the receive
+    /// latency in frames, moved when a controller changes the latency:
+    /// Virgil's rings, where a frame stamped `w` is played at `w` + the
+    /// receive latency (`docs/protocol-facts.md` section 5).
+    pub rx_ring_follows_latency: bool,
     /// The transmit ring to use instead of one of the device's own: the
     /// caller's memory ([`Ring::from_raw`]). It must have `tx` channels.
     pub tx_ring: Option<Arc<Ring>>,
@@ -111,6 +116,7 @@ impl Default for AudioSettings {
             rx_ring: None,
             tx_ring_offset: 0,
             rx_ring_offset: 0,
+            rx_ring_follows_latency: false,
         }
     }
 }
@@ -539,6 +545,17 @@ fn record<'a>(
     device
 }
 
+/// Where received frames go in the receive ring, given the receive
+/// latency (see [`AudioSettings::rx_ring_follows_latency`]), rounded to the
+/// nearest frame as Virgil rounds.
+fn rx_ring_offset(settings: &AudioSettings, rx_latency_ns: u32) -> u64 {
+    if settings.rx_ring_follows_latency {
+        (u64::from(rx_latency_ns) * u64::from(settings.sample_rate) + 500_000_000) / 1_000_000_000
+    } else {
+        settings.rx_ring_offset
+    }
+}
+
 fn chan_label(channel: &str, device: &str) -> String {
     format!("{channel}@{device}")
 }
@@ -717,7 +734,7 @@ impl Device {
                 rx: rx_ring.clone(),
                 realtime: settings.realtime,
                 tx_ring_offset: settings.tx_ring_offset,
-                rx_ring_offset: settings.rx_ring_offset,
+                rx_ring_offset: rx_ring_offset(settings, control.rx_latency_ns),
             },
             tx_sockets,
             rx_sockets,
@@ -824,7 +841,7 @@ impl Device {
                 return false;
             }
             let now = self.now();
-            self.republish_channel(n, false, now);
+            self.republish_channel(n, now);
             true
         } else {
             self.control.set_rx_name(n, name).is_ok()
@@ -940,6 +957,12 @@ impl Device {
     /// The current send delay, ns.
     pub fn send_delay_ns(&self) -> i64 {
         self.audio.send_delay()
+    }
+
+    /// Where received frames go in the receive ring now, frames after
+    /// their stamps.
+    pub fn rx_ring_offset(&self) -> u64 {
+        self.audio.rx_ring_offset()
     }
 
     /// Whether the audio thread is still running.
@@ -1255,9 +1278,9 @@ impl Device {
         Ok(())
     }
 
-    /// Withdraws and republishes transmit channel `n`'s renamed instance, or
-    /// with `all` both of its instances (their TXT changed).
-    fn republish_channel(&mut self, n: u16, all: bool, now: u64) {
+    /// Withdraws transmit channel `n`'s renamed instance and publishes the
+    /// new one.
+    fn republish_channel(&mut self, n: u16, now: u64) {
         let i = usize::from(n) - 1;
         let Some(slot) = self.control.tx().get(i) else {
             return;
@@ -1266,11 +1289,6 @@ impl Device {
         let old = std::mem::replace(&mut self.published[i], slot.name.clone());
         let default = slot.default_name.clone();
         let new = slot.name.clone();
-        if all {
-            let _ = self
-                .responder
-                .remove_service(&chan_label(&default, &device), &discovery::CHAN);
-        }
         if old != default {
             let _ = self
                 .responder
@@ -1289,11 +1307,34 @@ impl Device {
                 );
             }
         };
-        if all {
-            add(&default, true);
-        }
         if new != default {
             add(&new, false);
+        }
+    }
+
+    /// Puts transmit channel `n`'s current TXT data (its latency) in its
+    /// published instances in place: they stay published, where withdrawing
+    /// and probing them again took them away from controllers for a second.
+    fn update_channel_txt(&mut self, n: u16, now: u64) {
+        let i = usize::from(n) - 1;
+        let Some(slot) = self.control.tx().get(i) else {
+            return;
+        };
+        let device = self.control.name().to_owned();
+        let default = slot.default_name.clone();
+        let renamed = Some(self.published[i].clone()).filter(|p| *p != default);
+        let channels = self.control.tx_channels();
+        let record = record(&self.config, &self.control, &channels);
+        let instances = core::iter::once((default, true)).chain(renamed.map(|r| (r, false)));
+        for (name, is_default) in instances {
+            if let Ok(txt) = record.chan_txt(n, is_default) {
+                let _ = self.responder.update_txt(
+                    &chan_label(&name, &device),
+                    &discovery::CHAN,
+                    &txt,
+                    now,
+                );
+            }
         }
     }
 
@@ -1304,7 +1345,7 @@ impl Device {
             self.monitor.on_event(event);
             match event {
                 Event::DeviceName => rename = true,
-                Event::TxName(n) if !rename => self.republish_channel(n, false, now),
+                Event::TxName(n) if !rename => self.republish_channel(n, now),
                 Event::Routed(n) | Event::Unrouted(n) => {
                     let source = self.control.rx()[usize::from(n) - 1].source.clone();
                     let source = source.as_ref().map(|(c, d)| (c.as_str(), d.as_str()));
@@ -1322,13 +1363,16 @@ impl Device {
         }
         if latency {
             self.update_plan();
+            let settings = &self.config.audio;
+            self.audio
+                .set_rx_ring_offset(rx_ring_offset(settings, self.control.rx_latency_ns));
         }
         if rename {
             self.publish(now)?;
         } else if self.control.latency_ns() != self.published_latency {
             self.published_latency = self.control.latency_ns();
             for n in 1..=self.control.tx().len() as u16 {
-                self.republish_channel(n, true, now);
+                self.update_channel_txt(n, now);
             }
         }
         Ok(())
@@ -1577,5 +1621,26 @@ impl Device {
 impl Drop for Device {
     fn drop(&mut self) {
         self.close();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_ring_offset_follows_the_latency_as_virgil_rounds() {
+        let mut settings = AudioSettings {
+            rx_ring_offset: 7,
+            ..AudioSettings::default()
+        };
+        assert_eq!(rx_ring_offset(&settings, 4_000_000), 7);
+        settings.rx_ring_follows_latency = true;
+        assert_eq!(rx_ring_offset(&settings, 4_000_000), 192);
+        assert_eq!(rx_ring_offset(&settings, 10_000_000), 480);
+        settings.sample_rate = 44_100;
+        // 6.615 frames: Virgil rounds to the nearest.
+        assert_eq!(rx_ring_offset(&settings, 150_000), 7);
+        assert_eq!(rx_ring_offset(&settings, 1_000_000), 44);
     }
 }

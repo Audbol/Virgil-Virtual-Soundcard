@@ -246,6 +246,50 @@ fn virgils_rings_are_offset_from_the_stamps() {
 }
 
 #[test]
+fn the_receive_ring_offset_can_move_while_running() {
+    // As when Dante Controller changes a Virgil's latency: received frames
+    // go 240 frames after their stamps, then 720, then 240 again.
+    let (tx_ring, rx_ring, mut sender, mut receiver) = run_offset(60_000_000, 0, (0, 240));
+    for offset in [720, 240] {
+        receiver.set_rx_ring_offset(offset);
+        assert_eq!(receiver.rx_ring_offset(), offset);
+        std::thread::sleep(Duration::from_millis(300));
+        let now = frame_of(sys::tai_ns(), 48_000);
+        for f in now - 7_200..now - 2_400 {
+            let sent = f - offset;
+            assert_eq!(
+                rx_ring.get(f, 0),
+                tx_ring.get(sent, 0),
+                "offset {offset}, frame {f}"
+            );
+            assert_eq!(rx_ring.get(f, 3), tx_ring.get(sent, 2));
+        }
+    }
+    sender.stop();
+    receiver.stop();
+    let rx = &receiver.shared().stats;
+    assert_eq!(Stats::get(&rx.late_packets), 0);
+    assert_eq!(Stats::get(&rx.early_packets), 0);
+    assert_eq!(Stats::get(&rx.gaps), 0);
+}
+
+#[test]
+fn packets_from_too_far_ahead_are_dropped() {
+    // Stamped 200 ms ahead, past half the receive ring (8192 frames, 171
+    // ms): they would wrap round onto frames still to be played.
+    let (_, rx_ring, mut sender, mut receiver) = run(60_000_000, -200_000_000);
+    sender.stop();
+    receiver.stop();
+    let rx = &receiver.shared().stats;
+    assert_eq!(Stats::get(&rx.rx_packets), 0);
+    assert!(Stats::get(&rx.early_packets) > 500);
+    assert_eq!(Stats::get(&rx.late_packets), 0);
+    assert!((0..FRAMES as u64).all(|f| rx_ring.get(f, 0) == 0 && rx_ring.get(f, 3) == 0));
+    // Still known, for keepalives.
+    assert_ne!(receiver.shared().sources[0].load(Ordering::Relaxed), 0);
+}
+
+#[test]
 fn frames_and_packing() {
     assert_eq!(frame_of(1_000_000_000, 48_000), 48_000);
     assert_eq!(frame_of(1_500_000_000, 48_000), 72_000);

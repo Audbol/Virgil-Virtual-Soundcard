@@ -76,6 +76,10 @@ either, the device shows "Sync Status: Disabled" in Dante Controller [log, markw
   one of our unique names during probing is a conflict. On shutdown, send
   every record again with TTL 0 ("goodbye"). [std] RFC 6762 §8.1, §8.3,
   §10.1.
+* When a record's data changes, announce it again (twice, as above); with
+  the cache-flush bit set, other hosts' caches replace the old data, so a
+  unique record such as a TXT is updated without a goodbye or a new probe.
+  [std] RFC 6762 §8.4, §10.2.
 * TTLs: 120 s for records that carry a host name (A, SRV), 4500 s for the
   others. A querier refreshes a record at 80, 85, 90 and 95 % of its TTL
   (plus up to 2 %), and repeats a browse question at intervals that at least
@@ -944,6 +948,22 @@ stamps on the wire:
   frame read about the receive latency too early: Virgil counted 0.72 s of
   10 s late and the rest missing (netns bench, two Virgils on
   virgil-dante, 2026-12-09).
+* The receive latency there is Virgil's own setting (`latency_us`, 4 ms by
+  default), passed as `rx_latency_ns` [vsrc] `include/virgil/config.h`,
+  `src/daemon/engine.cpp`. Virgil's receive ring for the bridge holds at
+  least 2 × (that latency + 200 ms + 8 ticks), so that a packet "lands
+  within half a ring" [vsrc] `src/common/config.cpp`
+  (`dante_rx_ring_frames`); 200 ms is its largest latency
+  (`kMaxLatencyUs`, for Wi-Fi) [vsrc] `include/virgil/config.h`. Its
+  clients read 3 ticks behind the media clock (`rx_latency_frames`) [vsrc]
+  `include/virgil/config.h`, `include/virgil/shm_layout.h`.
+* Released Virgil does not answer 0x1101 (section 3), so a latency set from
+  Dante Controller changes nothing there [vcap]. Through the C interface
+  it does: received frames then go to their stamp + the latency set, so a
+  frame plays that much after its stamp (plus Virgil's 3 ticks), as a
+  Dante receiver's latency means. Moving it later leaves that many frames
+  silent once; sooner, skips that many once. On the bench, 4 ms to 10 ms
+  moved Virgil B's received click 288 frames later (tools/virgil-e2e.sh).
 
 ## 6. Clock
 

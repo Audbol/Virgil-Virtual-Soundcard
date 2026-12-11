@@ -347,6 +347,38 @@ fn goodbyes() {
 }
 
 #[test]
+fn txt_data_changes_in_place() {
+    let mut r = ready_responder();
+    let new = txt(&["txtvers=2", "fpp=32,2", "latency_ns=10000000"]);
+    r.update_txt("02@dev", &CHAN, &new, 5000).unwrap();
+    // Announced at once and a second later, with the cache-flush bit and no
+    // goodbye: the instance never goes away.
+    let mut sent = Vec::new();
+    while let Some(at) = r.next_timeout() {
+        r.poll(at);
+        sent.extend(drain(&mut r).into_iter().map(|t| (at, t.packet)));
+    }
+    assert_eq!(sent.len(), 2);
+    assert_eq!(sent[0].0, 5000);
+    assert_eq!(sent[1].0 - sent[0].0, ANNOUNCE_INTERVAL);
+    for (_, packet) in &sent {
+        let name = "02@dev._netaudio-chan._udp.local.".to_string();
+        assert_eq!(answers_of(packet), [(name, TYPE_TXT, true, TTL_OTHER)]);
+        let msg = Message::parse(packet).unwrap();
+        let record = msg.answers().next().unwrap();
+        assert!(matches!(record.data, RData::Txt(t) if t.bytes() == new.as_slice()));
+    }
+    // The same data again: nothing to send. No such instance: an error.
+    r.update_txt("02@dev", &CHAN, &new, 9000).unwrap();
+    assert_eq!(r.next_timeout(), None);
+    assert_eq!(
+        r.update_txt("03@dev", &CHAN, &new, 9000),
+        Err(Error::BadValue)
+    );
+    assert!(r.update_txt("02@dev", &CHAN, &[9, b'x'], 9000).is_err());
+}
+
+#[test]
 fn large_sets_are_split() {
     let mut r = Responder::new("big", [10, 77, 0, 1], 5).unwrap();
     let long_txt = txt(&[

@@ -201,7 +201,7 @@ pub struct Config {
     pub tx_ring_offset: u64,
     /// A received frame stamped `w` goes into the receive ring at `w` +
     /// this many frames; 0 when the ring is indexed by the stamps (Virgil:
-    /// its receive latency).
+    /// its receive latency). [`Audio::set_rx_ring_offset`] changes it.
     pub rx_ring_offset: u64,
 }
 
@@ -216,6 +216,9 @@ pub struct Stats {
     /// Media packets received while muted ([`Audio::set_muted`]), dropped
     /// and counted nowhere else.
     pub muted_packets: AtomicU64,
+    /// Packets stamped so far ahead of the media time that they would wrap
+    /// round the receive ring onto frames still to be played: dropped.
+    pub early_packets: AtomicU64,
     /// Holes in a stream.
     pub gaps: AtomicU64,
     /// Frames that never came, per channel.
@@ -297,6 +300,8 @@ pub struct Shared {
     pub sources: Box<[AtomicU64]>,
     /// [`Config::send_delay_ns`], changeable while running.
     send_delay_ns: AtomicI64,
+    /// [`Config::rx_ring_offset`], changeable while running.
+    rx_ring_offset: AtomicU64,
     /// [`Audio::set_muted`].
     muted: AtomicBool,
     stop: AtomicBool,
@@ -326,6 +331,7 @@ impl Audio {
             stats: Stats::default(),
             sources: rx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
             send_delay_ns: AtomicI64::new(config.send_delay_ns),
+            rx_ring_offset: AtomicU64::new(config.rx_ring_offset),
             muted: AtomicBool::new(false),
             stop: AtomicBool::new(false),
         });
@@ -374,6 +380,20 @@ impl Audio {
     /// See [`Audio::set_send_delay`].
     pub fn send_delay(&self) -> i64 {
         self.shared.send_delay_ns.load(Ordering::Relaxed)
+    }
+
+    /// Received frames stamped `w` go into the receive ring at `w` +
+    /// `frames` from the next tick on (see [`Config::rx_ring_offset`]).
+    /// Moving it later leaves that many frames silent once; moving it
+    /// sooner skips that many frames of audio once (newer audio is written
+    /// over them), as when a Dante receiver's latency changes.
+    pub fn set_rx_ring_offset(&self, frames: u64) {
+        self.shared.rx_ring_offset.store(frames, Ordering::Relaxed);
+    }
+
+    /// See [`Audio::set_rx_ring_offset`].
+    pub fn rx_ring_offset(&self) -> u64 {
+        self.shared.rx_ring_offset.load(Ordering::Relaxed)
     }
 
     /// Mutes from the next tick on, as a Dante device mutes while its clock
@@ -461,6 +481,7 @@ struct Local {
     rx_packets: u64,
     late_packets: u64,
     muted_packets: u64,
+    early_packets: u64,
     gaps: u64,
     missing: u64,
     max_age: u64,
@@ -671,8 +692,9 @@ impl State {
         let ring = self.config.rx.clone();
         // Silence the frames half a ring ahead, so a frame no packet
         // filled plays as silence rather than old audio.
-        let offset = self.config.rx_ring_offset;
-        let ahead = now_frame + offset + ring.frames() / 2;
+        let offset = self.shared.rx_ring_offset.load(Ordering::Relaxed);
+        let horizon = now_frame + ring.frames() / 2;
+        let ahead = horizon.saturating_add(offset);
         if self.cleared == 0 || ahead < self.cleared || ahead - self.cleared > ring.frames() {
             self.cleared = ahead;
         }
@@ -729,6 +751,14 @@ impl State {
                         self.local.late_packets += 1;
                         continue;
                     }
+                    let end = first.saturating_add(frames as u64);
+                    if end > horizon {
+                        // Past the frames just cleared: it would land on
+                        // frames that are cleared again before they play,
+                        // or wrap onto frames still to be played.
+                        self.local.early_packets += 1;
+                        continue;
+                    }
                     match state.expected {
                         Some(expected) if first > expected => {
                             self.local.gaps += 1;
@@ -736,7 +766,6 @@ impl State {
                         }
                         _ => {}
                     }
-                    let end = first + frames as u64;
                     state.expected = Some(state.expected.map_or(end, |e| e.max(end)));
                     let samples = frames * slots;
                     let Some(scratch) = self.scratch.get_mut(..samples) else {
@@ -873,6 +902,7 @@ impl State {
         add(&s.rx_packets, &mut l.rx_packets);
         add(&s.late_packets, &mut l.late_packets);
         add(&s.muted_packets, &mut l.muted_packets);
+        add(&s.early_packets, &mut l.early_packets);
         add(&s.gaps, &mut l.gaps);
         add(&s.missing_samples, &mut l.missing);
         add(&s.recv_errors, &mut l.recv_errors);

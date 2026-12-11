@@ -548,6 +548,37 @@ impl Responder {
         Ok(())
     }
 
+    /// Replaces the TXT data of `<instance>.<service>.local` and announces
+    /// it again, twice, with the cache-flush bit (RFC 6762 section 8.4), so
+    /// other hosts' caches drop the old data while the instance stays
+    /// published, where [`Responder::remove_service`] and
+    /// [`Responder::add_service`] would withdraw it and probe it again.
+    /// [`Error::BadValue`] if no such service is published.
+    pub fn update_txt(
+        &mut self,
+        instance: &str,
+        service: &[&str],
+        txt: &[u8],
+        now: u64,
+    ) -> Result<(), Error> {
+        Txt::parse(txt)?;
+        let service = local_name(service)?;
+        let instance = prepend(instance.as_bytes(), &service)?;
+        let entry = self
+            .entries
+            .iter_mut()
+            .find(|e| e.unique && wire_eq(&e.name, &instance) && matches!(e.data, Data::Txt(_)))
+            .ok_or(Error::BadValue)?;
+        if matches!(&entry.data, Data::Txt(old) if old.as_slice() == txt) {
+            return Ok(());
+        }
+        entry.data = Data::Txt(txt.to_vec());
+        if entry.answers() {
+            entry.phase = Phase::Announce { sent: 0, at: now };
+        }
+        Ok(())
+    }
+
     /// Withdraws a service: its records are sent once more with TTL 0.
     pub fn remove_service(&mut self, instance: &str, service: &[&str]) -> Result<(), Error> {
         let service = local_name(service)?;

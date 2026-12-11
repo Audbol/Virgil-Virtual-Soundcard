@@ -4,7 +4,8 @@
 # Virgil's PTP leader). B's receive channels 1-2 are routed to A's transmit
 # channels 1-2 with our `route` example; Virgil's tone tool plays into A and
 # listens on B. B then restarts and must route those channels again by
-# itself (its routes file). Then tools/arc-client.py checks A as a controller would,
+# itself (its routes file), and a controller sets B's latency, which must move
+# where B's audio plays. Then tools/arc-client.py checks A as a controller would,
 # renaming two channels and back, and Virgil's control panel scans the network.
 #
 #   sudo tools/virgil-e2e.sh BUILD_DIR [SECS]
@@ -53,7 +54,7 @@ start_b() {  # log
 start_b b.log
 # vd_tone plays into A from before that step (the shop check starts it so).
 sleep 0.5
-VIRGIL_SHM_NAME=vd-e2e-a ip netns exec vd-a "$build/vd_tone" play 120 >"$out/vd-tone-play.log" 2>&1 &
+VIRGIL_SHM_NAME=vd-e2e-a ip netns exec vd-a "$build/vd_tone" play 180 >"$out/vd-tone-play.log" 2>&1 &
 pids+=($!)
 
 echo "waiting for A to follow B's clock and step to it..."
@@ -119,6 +120,27 @@ grep -E "audio (un)?muted|stepped clock" "$out/a.log" | tail -4
 grep -q "2 receive route(s) restored" "$out/b2.log" || { echo "FAIL: B did not restore its 2 routes"; status=1; }
 VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/vd_tone" listen 4 | tee "$out/vd-tone-listen-restart.log"
 grep -q "tx 2 of vd_tone" "$out/vd-tone-listen-restart.log" || { echo "FAIL: no vd_tone after B restarted"; status=1; }
+
+echo "--- a controller sets B's latency from 4 to 10 ms: B plays A's audio 6 ms (288 frames) later"
+# Virgil's rings: a frame stamped w plays at w + the receive latency, also
+# after Dante Controller changes it (docs/protocol-facts.md section 5).
+ip netns exec vd-a python3 "$ROOT/tools/arc-client.py" 10.77.0.1 10.77.0.2 --latency 10000 >"$out/arc-latency.log" 2>&1 \
+  || { echo "FAIL: arc-client against B with --latency"; grep FAIL "$out/arc-latency.log" | head -5; status=1; }
+grep -E "0x1101|latency read back" "$out/arc-latency.log"
+sleep 1
+grep "latency" "$out/b2.log" | tail -1
+VIRGIL_SHM_NAME=vd-e2e-b ip netns exec vd-b "$build/vd_tone" listen 4 | tee "$out/vd-tone-listen-latency.log"
+click() { grep -m1 "^rx  1 .*tx 1 of vd_tone" "$1" | sed -n 's/.*click +\([0-9]*\) frames.*/\1/p'; }
+before=$(click "$out/vd-tone-listen-restart.log")
+after=$(click "$out/vd-tone-listen-latency.log")
+echo "click before ${before:-none}, after ${after:-none} frames"
+if [ -z "$before" ] || [ -z "$after" ] || [ "$after" -ne $((before + 288)) ]; then
+  echo "FAIL: B's click did not move 288 frames later with its latency"
+  status=1
+fi
+# Kept for B's next start, with Virgil's own 4 ms it replaced.
+cat "$out/state-b/VirgilB.routes"
+grep -qP '^latency\t10000000\t4000000\r?$' "$out/state-b/VirgilB.routes" || { echo "FAIL: B did not keep its new latency"; status=1; }
 
 echo "--- B's receive channels as A sees them"
 ip netns exec vd-a "$route" 10.77.0.1 10.77.0.2 0 | head -4

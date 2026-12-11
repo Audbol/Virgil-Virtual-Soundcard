@@ -14,7 +14,9 @@
 //! estimates Virgil gives.
 //!
 //! Receive routes are kept across restarts in a file per device name
-//! ([`saved`]); a started device asks for them again.
+//! ([`saved`]); a started device asks for them again. So is the latency a
+//! controller set, while Virgil's own setting stays what it was then; it
+//! also moves where received audio goes in Virgil's ring.
 //!
 //! Every function catches panics (in builds that unwind) and answers as it
 //! would on a failure.
@@ -36,13 +38,14 @@ use dante_net::dante_proto::conmon::{self, Identity};
 use dante_net::dante_proto::control::{valid_channel_name, Event};
 use dante_net::dante_proto::external_clock::ExternalLock;
 use dante_net::dante_proto::ptp::Clock;
+use dante_net::dante_proto::routes::Latency;
 use dante_net::device::{Config, Device};
 use dante_net::sys;
 
 mod saved;
 mod scan;
 
-use saved::Saved;
+use saved::{Loaded, Saved};
 
 /// `VgDanteConfig`.
 #[repr(C)]
@@ -320,6 +323,18 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     if c.rx_latency_ns != 0 {
         config.rx_latency_ns = c.rx_latency_ns;
     }
+    // What the last run kept: the latency now, the routes once started.
+    let (mut kept, routes) = match Saved::for_device(name) {
+        Some(saved) => {
+            let (kept, routes) = Kept::load(saved, config.rx_latency_ns, log);
+            (Some(kept), routes)
+        }
+        None => (None, Vec::new()),
+    };
+    if let Some(latency) = kept.as_ref().and_then(|k| k.latency) {
+        config.tx_latency_ns = latency.ns;
+        config.rx_latency_ns = latency.ns;
+    }
     let mut identity = Identity::virgil_dante("Virgil");
     if let Some((major, minor, patch)) = *lock(&VERSION) {
         identity.firmware = conmon::version(major, minor, patch);
@@ -338,10 +353,10 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     // Virgil's rings: transmit frame f is stamped f + the transmit latency
     // and sent at media time f + the send delay, so the stamp's send delay
     // is their difference; a received stamp w goes to frame w + the receive
-    // latency (`docs/protocol-facts.md` section 5, "Virgil's rings").
-    let rx_latency = config.rx_latency_ns;
+    // latency (`docs/protocol-facts.md` section 5, "Virgil's rings"), also
+    // after Dante Controller changes it.
     settings.tx_ring_offset = frames(tx_latency, settings.sample_rate);
-    settings.rx_ring_offset = frames(rx_latency, settings.sample_rate);
+    settings.rx_ring_follows_latency = true;
     settings.send_delay_ns = i64::from(c.tx_send_delay_ns) - i64::from(tx_latency);
     settings.clock = media.clone();
     settings.tx_ring = Some(tx_ring);
@@ -379,9 +394,11 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
         INFO,
         "virgil-dante: audio stays muted until Virgil's clock has locked to the PTP leader",
     );
-    let mut saved = Saved::for_device(name);
-    if let Some(saved) = &mut saved {
-        restore_routes(&mut device, saved, log);
+    if let Some(kept) = &mut kept {
+        restore_routes(&mut device, &routes, &kept.path(), log);
+        if kept.stale {
+            kept.save(&device, log);
+        }
     }
     let live = Arc::new(Live {
         stop: AtomicBool::new(false),
@@ -409,7 +426,7 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
         let live = live.clone();
         std::thread::Builder::new()
             .name("virgil-dante".into())
-            .spawn(move || drive(device, &live, saved, log))?
+            .spawn(move || drive(device, &live, kept, log))?
     };
     *live_slot = Some(live.clone());
     Ok(Handle {
@@ -557,22 +574,105 @@ fn adapter_of(address: Ipv4Addr) -> (Option<[u8; 6]>, Option<Ipv4Addr>) {
 
 /// The device thread: runs the device, passes the clock leader on and
 /// tells the caller about renames.
-/// The receive routes saved by the last run, routed again: the device asks
-/// for their flows as it would for a controller's.
-fn restore_routes(device: &mut Device, saved: &mut Saved, log: Log) {
-    let path = saved.path.display().to_string();
-    let routes = match saved.load() {
-        Ok(routes) => routes,
-        Err(e) => {
+/// What the device keeps across restarts ([`saved`]).
+struct Kept {
+    saved: Saved,
+    /// The latency a controller set, kept while Virgil's own setting is
+    /// `own_ns`.
+    latency: Option<Latency>,
+    own_ns: u32,
+    /// Whether the file holds a latency no longer kept.
+    stale: bool,
+    /// Whether the last save failed (said once).
+    failing: bool,
+}
+
+impl Kept {
+    /// Reads what the last run kept; returns the routes to restore once the
+    /// device runs. Virgil's own receive latency is `own_ns`.
+    fn load(mut saved: Saved, own_ns: u32, log: Log) -> (Self, Vec<(u16, String, String)>) {
+        let path = saved.path.display().to_string();
+        let loaded = saved.load().unwrap_or_else(|e| {
             log.say(
                 WARNING,
-                &format!("virgil-dante: cannot read the receive routes in {path}: {e}"),
+                &format!("virgil-dante: cannot read the receive routes and latency in {path}: {e}"),
             );
-            return;
+            Loaded::default()
+        });
+        let latency = match loaded.latency {
+            Some(l) if l.replaced_ns == own_ns => {
+                log.say(
+                    INFO,
+                    &format!(
+                        "virgil-dante: latency {} us, as a controller set it ({path}); Virgil's own setting is still {} us",
+                        l.ns / 1000,
+                        own_ns / 1000
+                    ),
+                );
+                Some(l)
+            }
+            Some(l) => {
+                log.say(
+                    INFO,
+                    &format!(
+                        "virgil-dante: a controller had set the latency to {} us over Virgil's {} us; Virgil's setting is now {} us, so that applies",
+                        l.ns / 1000,
+                        l.replaced_ns / 1000,
+                        own_ns / 1000
+                    ),
+                );
+                None
+            }
+            None => None,
+        };
+        let kept = Kept {
+            saved,
+            latency,
+            own_ns,
+            stale: loaded.latency.is_some() && latency.is_none(),
+            failing: false,
+        };
+        (kept, loaded.routes)
+    }
+
+    fn path(&self) -> String {
+        self.saved.path.display().to_string()
+    }
+
+    /// Saves the receive routes and latency after a change; says so once
+    /// when that fails, and when a route cannot be kept.
+    fn save(&mut self, device: &Device, log: Log) {
+        match self.saved.save(device.control.rx(), self.latency) {
+            Ok(lost) => {
+                self.failing = false;
+                self.stale = false;
+                for n in lost {
+                    log.say(
+                        WARNING,
+                        &format!("virgil-dante: receive channel {n}'s route has a name the routes file does not take; it is not kept across a restart"),
+                    );
+                }
+            }
+            Err(e) if !self.failing => {
+                self.failing = true;
+                log.say(
+                    WARNING,
+                    &format!(
+                        "virgil-dante: cannot save the receive routes and latency in {}: {e}",
+                        self.path()
+                    ),
+                );
+            }
+            Err(_) => {}
         }
-    };
+    }
+}
+
+/// The receive routes kept by the last run, routed again: the device asks
+/// for their flows as it would for a controller's.
+fn restore_routes(device: &mut Device, routes: &[(u16, String, String)], path: &str, log: Log) {
     let mut restored = 0;
-    for (n, channel, from) in &routes {
+    for (n, channel, from) in routes {
         match device.set_route(*n, Some((channel, from))) {
             Ok(true) => restored += 1,
             Ok(false) => log.say(
@@ -593,33 +693,6 @@ fn restore_routes(device: &mut Device, saved: &mut Saved, log: Log) {
     }
 }
 
-/// Saves the receive routes after a change; says so once when that fails,
-/// and when a route cannot be kept.
-fn save_routes(device: &Device, saved: &mut Saved, failing: &mut bool, log: Log) {
-    match saved.save(device.control.rx()) {
-        Ok(lost) => {
-            *failing = false;
-            for n in lost {
-                log.say(
-                    WARNING,
-                    &format!("virgil-dante: receive channel {n}'s route has a name the routes file does not take; it is not kept across a restart"),
-                );
-            }
-        }
-        Err(e) if !*failing => {
-            *failing = true;
-            log.say(
-                WARNING,
-                &format!(
-                    "virgil-dante: cannot save the receive routes in {}: {e}",
-                    saved.path.display()
-                ),
-            );
-        }
-        Err(_) => {}
-    }
-}
-
 /// The leader Virgil's clock follows and whether it has locked to it.
 fn clock_lock() -> (Option<[u8; 6]>, bool) {
     let clock = lock(&CLOCK);
@@ -629,12 +702,11 @@ fn clock_lock() -> (Option<[u8; 6]>, bool) {
 /// How long audio may stay muted before the log says so.
 const MUTED_WARNING: Duration = Duration::from_secs(30);
 
-fn drive(mut device: Device, live: &Live, mut saved: Option<Saved>, log: Log) {
+fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
     let mut clock = clock_lock();
     let mut muted = device.muted();
     let mut muted_since = std::time::Instant::now();
     let mut warned = false;
-    let mut failing = false;
     while !live.stop.load(Ordering::Relaxed) {
         let now = clock_lock();
         if now != clock {
@@ -646,13 +718,25 @@ fn drive(mut device: Device, live: &Live, mut saved: Option<Saved>, log: Log) {
             live.healthy.store(false, Ordering::Relaxed);
             break;
         }
-        let mut routed = false;
+        let (mut routed, mut latency) = (false, false);
         while let Some(event) = device.pop_event() {
             routed |= matches!(event, Event::Routed(_) | Event::Unrouted(_));
+            if matches!(event, Event::Latency) {
+                latency = true;
+                log.say(INFO, &latency_message(&device));
+            }
             renamed(&mut device, live, event);
         }
-        if let (true, Some(saved)) = (routed, &mut saved) {
-            save_routes(&device, saved, &mut failing, log);
+        if let Some(kept) = &mut kept {
+            if latency {
+                kept.latency = Some(Latency {
+                    ns: device.control.rx_latency_ns,
+                    replaced_ns: kept.own_ns,
+                });
+            }
+            if routed || latency {
+                kept.save(&device, log);
+            }
         }
         if device.muted() != muted {
             muted = device.muted();
@@ -674,6 +758,15 @@ fn drive(mut device: Device, live: &Live, mut saved: Option<Saved>, log: Log) {
         }
     }
     device.shutdown();
+}
+
+/// What the log says when a controller sets the latency.
+fn latency_message(device: &Device) -> String {
+    format!(
+        "virgil-dante: a controller set the latency to {} us: received audio now goes into Virgil's ring that long after its stamps ({} frames), and our channels ask their receivers for it",
+        device.control.rx_latency_ns / 1000,
+        device.rx_ring_offset()
+    )
 }
 
 /// What the log says when audio mutes or unmutes.
@@ -926,7 +1019,10 @@ pub unsafe extern "C" fn vg_dante_rx_stats(out: *mut VgDanteRxStats) {
                     gaps: Stats::get(&s.gaps),
                     missing_samples: Stats::get(&s.missing_samples),
                     max_age_samples: s.take_max_age(),
-                    recv_errors: Stats::get(&s.recv_errors),
+                    // Packets stamped too far ahead to place in the ring
+                    // are unusable too; the header has no field of their own.
+                    recv_errors: Stats::get(&s.recv_errors)
+                        .saturating_add(Stats::get(&s.early_packets)),
                 }
             });
         // SAFETY: as the caller promises.

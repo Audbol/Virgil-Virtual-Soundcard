@@ -241,6 +241,52 @@ which Virgil's diagnostics report as "older than the receive latency" with
 a worst age of 1796921187598 ms. One 8.3 ms gap in step 3 came with a
 sending-thread wake-up 11 ms late, Elite1's stalls.
 
+### Dante Controller's latency (2026-12-11, bench)
+
+A latency set from Dante Controller (0x1101) changed what our channels
+advertise and when a received packet counts as late, but Virgil's receive
+ring kept the offset of the latency Virgil started with, so received audio
+still played that latency after its stamps. Now:
+
+- Received frames go to their stamp + the latency set, rounded as Virgil
+  rounds (`AudioSettings::rx_ring_follows_latency`; the audio thread reads
+  the offset once a tick, as it reads the send delay:
+  `Audio::set_rx_ring_offset`). Virgil's log says so.
+- The latency set is kept with the routes (a `latency` line in the routes
+  file, which the earlier reader skips), together with Virgil's own
+  setting it replaced, and comes back at the next start while Virgil's
+  own setting is still that one; a later change in Virgil's own settings
+  wins.
+- On a latency change the channels' TXT records are updated in place and
+  announced twice with the cache-flush bit (`Responder::update_txt`, RFC
+  6762 section 8.4), where they used to be withdrawn and probed again,
+  gone from controllers for about a second.
+- A received packet stamped more than half the receive ring ahead of the
+  media time is dropped (`Stats::early_packets`; the C interface counts it
+  in `recv_errors`): it would have been written round the ring onto frames
+  still to be played. Seen in the code after check 5, never on the wire.
+- `tools/arc-client.py --latency US` sets a device's latency as Dante
+  Controller does and reads it back; `tools/virgil-e2e.sh` uses it on B
+  and checks that B's click moves by the difference.
+
+Bench: B's latency from 4 to 10 ms moved vd_tone's click from +384 to +672
+frames (288 = 6 ms), 4 of 4 s steady, 0 gaps, and B's routes file gained
+`latency 10000000 4000000`. The bridge's mDNS in that run: at the change B
+sent its 16 chan TXT records with `latency_ns=10000000` (33 in all, two
+announcements and one answer), and no goodbye or probe; its only goodbyes
+were at its restart, 18 s earlier. Before and after (HEAD against the working
+tree, WSL):
+
+| | Before | After |
+|---|---|---|
+| 64 channels one way, library only (two runs) | sender 7.8, 8.3 %; receiver 3.9, 4.2 % | sender 7.7, 8.3 %; receiver 4.0, 4.3 % |
+| `pair 8 45`, CPU per device | 4.7 %, 4.7 % | 4.7 %, 4.7 % |
+| Wrong samples | 0 | 0 |
+| Late / gaps (vd-a, vd-b) | 0 / 0, 0 / 0 | 0 / 0, 0 / 0 |
+
+Not tried yet with Dante Controller itself: its latency menu on
+vd-virgil, and a capture of it, which `docs/plan.md` asks for.
+
 ### Not done yet
 
 - Check 6 on the shop's AVIOs: muting until the lock, and whether
@@ -250,8 +296,7 @@ sending-thread wake-up 11 ms late, Elite1's stalls.
   which message carries Mute Status: Dante Controller showed our device
   "Unmuted" (needs a capture of an AVIO starting up).
 - The Tesira FORTÉ DAN when it is available; a RedNet elsewhere.
-- Dante Controller changing the latency does not move the ring offsets
-  (they keep the latencies Virgil started with).
+- Dante Controller's own latency menu against vd-virgil (above).
 
 ## M5: PTP (follower and leader built, 2026-12-09)
 
@@ -738,7 +783,7 @@ requests for each opcode.
   show whether it needs them.
 - **Latency change:** it withdraws and re-probes every chan record, so the
   channels drop out of a controller for about a second. Updating the TXT in
-  place would avoid that.
+  place would avoid that. (Done in M6, 2026-12-11.)
 - **Notices for rx channels above 8** carry 0 until a capture shows the
   layout.
 - **Ctrl-C:** the `device` example has no handler, so killing it sends no

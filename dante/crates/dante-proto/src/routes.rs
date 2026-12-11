@@ -1,14 +1,18 @@
-//! The receive routes a device keeps across restarts, as text: our own
-//! format, read by nothing but this library (a Dante receiver keeps its
-//! subscriptions and asks for them again by itself: `docs/protocol-facts.md`
-//! section 7, Virgil check 4).
+//! The receive routes a device keeps across restarts, and the latency a
+//! controller set, as text: our own format, read by nothing but this
+//! library (a Dante receiver keeps its subscriptions and asks for them
+//! again by itself: `docs/protocol-facts.md` section 7, Virgil check 4; and
+//! keeps its latency).
 //!
-//! A first line [`HEADER`], then one line per routed receive channel:
-//! its number (from 1), a tab, the transmit channel's name, a tab, the
-//! transmit device's name. Names are those [`valid_channel_name`] and
-//! [`valid_device_name`] accept, so neither holds a tab or a line break.
-//! Lines may end in CR LF. Blank lines and lines starting with `#` are
-//! ignored, and so is any line that is not a valid route.
+//! A first line [`HEADER`]; then, if a controller set the latency, a line
+//! [`LATENCY`], a tab, that latency in ns, a tab, the device's own setting
+//! it replaced in ns (both decimal, from 1); then one line per routed
+//! receive channel: its number (from 1), a tab, the transmit channel's
+//! name, a tab, the transmit device's name. Names are those
+//! [`valid_channel_name`] and [`valid_device_name`] accept, so neither holds
+//! a tab or a line break. Lines may end in CR LF. Blank lines and lines
+//! starting with `#` are ignored, and so is any line that is not a valid
+//! route or latency; a reader of routes alone skips the latency line.
 
 use core::fmt::{self, Write};
 
@@ -16,6 +20,27 @@ use crate::control::{valid_channel_name, valid_device_name};
 
 /// The first line of a routes file.
 pub const HEADER: &str = "# virgil-dante receive routes, version 1";
+
+/// The first word of the latency line.
+pub const LATENCY: &str = "latency";
+
+/// The latency a controller set (Dante Controller's 0x1101), with the
+/// device's own setting at the time. Restore it only while the device's
+/// own setting is still `replaced_ns`: a later change there wins.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Latency {
+    /// The latency the controller set, ns.
+    pub ns: u32,
+    /// The device's own setting it replaced, ns.
+    pub replaced_ns: u32,
+}
+
+impl Latency {
+    /// Whether it can be written and read back.
+    pub fn valid(&self) -> bool {
+        self.ns != 0 && self.replaced_ns != 0
+    }
+}
 
 /// One saved route: receive channel `rx` takes `channel` of `device`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,13 +60,18 @@ impl Route<'_> {
     }
 }
 
-/// Writes [`HEADER`] and the routes that are [`Route::valid`], one per
-/// line; returns how many were left out as not valid.
+/// Writes [`HEADER`], the latency if it is [`Latency::valid`], and the
+/// routes that are [`Route::valid`], one per line; returns how many routes
+/// were left out as not valid.
 pub fn write<'a>(
     out: &mut impl Write,
     routes: impl IntoIterator<Item = Route<'a>>,
+    latency: Option<Latency>,
 ) -> Result<usize, fmt::Error> {
     writeln!(out, "{HEADER}")?;
+    if let Some(latency) = latency.filter(Latency::valid) {
+        writeln!(out, "{LATENCY}\t{}\t{}", latency.ns, latency.replaced_ns)?;
+    }
     let mut skipped = 0;
     for route in routes {
         if route.valid() {
@@ -53,27 +83,51 @@ pub fn write<'a>(
     Ok(skipped)
 }
 
-/// The valid routes in `text`, in order.
-pub fn parse(text: &str) -> impl Iterator<Item = Route<'_>> {
+/// The lines of `text` that are not comments, each split at its tabs into
+/// exactly three fields.
+fn fields(text: &str) -> impl Iterator<Item = [&str; 3]> {
     text.split('\n').filter_map(|line| {
         let line = line.strip_suffix('\r').unwrap_or(line);
         if line.starts_with('#') {
             return None;
         }
         let mut fields = line.split('\t');
-        let rx = fields.next()?;
-        let channel = fields.next()?;
-        let device = fields.next()?;
-        if fields.next().is_some() || rx.is_empty() || !rx.bytes().all(|b| b.is_ascii_digit()) {
-            return None;
-        }
+        let three = [fields.next()?, fields.next()?, fields.next()?];
+        fields.next().is_none().then_some(three)
+    })
+}
+
+/// A decimal number of plain digits.
+fn number<T: core::str::FromStr>(text: &str) -> Option<T> {
+    if text.is_empty() || !text.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+/// The valid routes in `text`, in order.
+pub fn parse(text: &str) -> impl Iterator<Item = Route<'_>> {
+    fields(text).filter_map(|[rx, channel, device]| {
         let route = Route {
-            rx: rx.parse().ok()?,
+            rx: number(rx)?,
             channel,
             device,
         };
         route.valid().then_some(route)
     })
+}
+
+/// The latency in `text`: the last valid latency line's, if any.
+pub fn latency(text: &str) -> Option<Latency> {
+    fields(text)
+        .filter_map(|[word, ns, replaced]| {
+            let latency = Latency {
+                ns: number(ns)?,
+                replaced_ns: number(replaced)?,
+            };
+            (word == LATENCY && latency.valid()).then_some(latency)
+        })
+        .last()
 }
 
 #[cfg(test)]
@@ -96,12 +150,60 @@ mod tests {
             route(64, "a channel, with = and @", "Dev-2"),
         ];
         let mut text = String::new();
-        assert_eq!(write(&mut text, routes), Ok(0));
+        assert_eq!(write(&mut text, routes, None), Ok(0));
         assert_eq!(
             text,
             "# virgil-dante receive routes, version 1\n1\tCH1\tAVIOAI2-61b6ac\n2\tTX 1\tvd-virgil\n64\ta channel, with = and @\tDev-2\n"
         );
         assert!(parse(&text).eq(routes));
+        assert_eq!(latency(&text), None);
+    }
+
+    #[test]
+    fn keeps_the_latency_a_controller_set() {
+        let set = Latency {
+            ns: 10_000_000,
+            replaced_ns: 4_000_000,
+        };
+        let mut text = String::new();
+        assert_eq!(write(&mut text, [route(1, "CH1", "dev")], Some(set)), Ok(0));
+        assert_eq!(
+            text,
+            "# virgil-dante receive routes, version 1\nlatency\t10000000\t4000000\n1\tCH1\tdev\n"
+        );
+        assert_eq!(latency(&text), Some(set));
+        // A reader of routes alone skips it.
+        assert!(parse(&text).eq([route(1, "CH1", "dev")]));
+        // One that cannot be read back is not written.
+        let mut text = String::new();
+        let zero = Latency { ns: 0, ..set };
+        assert_eq!(write(&mut text, [], Some(zero)), Ok(0));
+        assert_eq!(text, "# virgil-dante receive routes, version 1\n");
+    }
+
+    #[test]
+    fn reads_the_last_valid_latency() {
+        let text = "latency\t1000000\t4000000\r\n\
+                    latency\t2000000\t4000000\textra\n\
+                    latency\t0\t4000000\n\
+                    latency\t+3\t4000000\n\
+                    latency\t5000000\t4294967296\n\
+                    Latency\t6000000\t4000000\n\
+                    # latency\t7000000\t4000000\n\
+                    1\tCH1\tdev";
+        let first = Latency {
+            ns: 1_000_000,
+            replaced_ns: 4_000_000,
+        };
+        assert_eq!(latency(text), Some(first));
+        assert_eq!(
+            latency("latency\t1\t1\nlatency\t2\t3"),
+            Some(Latency {
+                ns: 2,
+                replaced_ns: 3
+            })
+        );
+        assert_eq!(latency(""), None);
     }
 
     #[test]
@@ -115,7 +217,7 @@ mod tests {
             route(4, "CH1", "dev"),
             route(5, "Gr\u{fc}n", "dev"),
         ];
-        assert_eq!(write(&mut text, routes), Ok(5));
+        assert_eq!(write(&mut text, routes, None), Ok(5));
         assert!(parse(&text).eq([route(4, "CH1", "dev")]));
     }
 

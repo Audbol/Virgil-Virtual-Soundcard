@@ -160,3 +160,33 @@ fn latencies_in_frames_round_as_virgil_rounds() {
     assert_eq!(frames(10_000, 44_100), 0);
     assert_eq!(frames(u32::MAX, 192_000), 824_634);
 }
+
+#[test]
+fn a_latency_a_controller_set_is_kept_while_virgils_own_stays() {
+    let dir = std::env::temp_dir().join(format!("vd-kept-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join(saved::file_name("vd-virgil"));
+    let set = Latency {
+        ns: 10_000_000,
+        replaced_ns: 4_000_000,
+    };
+    let mut saved = Saved::at(path.clone());
+    saved.save(&[], Some(set)).unwrap();
+
+    // Virgil still starts with 4 ms: the controller's 10 ms applies.
+    let (kept, routes) = Kept::load(Saved::at(path.clone()), 4_000_000, Log(None));
+    assert_eq!(kept.latency, Some(set));
+    assert!(!kept.stale);
+    assert!(routes.is_empty());
+
+    // Virgil's own setting changed since (2 ms): that wins, and the file
+    // is to lose the old latency.
+    let (kept, _) = Kept::load(Saved::at(path.clone()), 2_000_000, Log(None));
+    assert_eq!(kept.latency, None);
+    assert!(kept.stale);
+
+    // No file: nothing kept.
+    let (kept, _) = Kept::load(Saved::at(dir.join("none.routes")), 4_000_000, Log(None));
+    assert_eq!((kept.latency, kept.stale), (None, false));
+    std::fs::remove_dir_all(&dir).unwrap();
+}

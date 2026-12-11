@@ -6,13 +6,16 @@ the Rust codecs, so that a misreading shared by our encoder and decoder
 cannot hide. Python 3 standard library only.
 
     arc-client.py LOCAL_IP DEVICE_IP [--write] [--source CH@DEV | --source-from IP]
+                  [--latency US]
 
 Reads the device's name, counts, info, tx pages, tx names, rx pages and
 properties over ARC (UDP 4440), its control address over the cmc port (8800),
 and waits for its heartbeat (224.0.0.233:8708). With --write it also
 subscribes rx 1 to a source (--source, or the first tx channel of the device
 at --source-from; default 01@nobody), renames tx 1 and rx 1, checks the pages
-and the change notices (224.0.0.231:8702), and puts everything back.
+and the change notices (224.0.0.231:8702), and puts everything back. With
+--latency it sets the device's latency (0x1101, as Dante Controller does) and
+reads it back from the properties; it leaves it set.
 
 Prints PASS / FAIL / INFO lines; exits 1 if anything failed.
 """
@@ -241,22 +244,46 @@ def read_all(arc, args):
             report(False, f'{opcode:#06x} {label}', str(e))
             out[key] = []
 
-    ids = [0x0210, 0x0213, 0x0214, 0x8205, 0x8301]
-    reply = arc.call(0x1100, bytes([0, len(ids)]) + struct.pack(f'>{len(ids)}H', *ids))
-    if report(header_ok(reply) and u16(reply, 8) == SUCCESS, '0x1100 properties'):
-        rows = {u16(reply, 12 + 4 * i): u16(reply, 14 + 4 * i) for i in range(reply[11])}
-        shown = []
-        for pid in ids:
-            if pid not in rows:
-                shown.append(f'{pid:#06x} -')
-            elif pid & 0x8000:
-                at = rows[pid]
-                shown.append(f'{pid:#06x} {u32(reply, at)} ns' if 12 + 4 * reply[11] <= at <= len(reply) - 4
-                             else f'{pid:#06x} ?')
-            else:
-                shown.append(f'{pid:#06x} {rows[pid]}')
-        info('properties', ', '.join(shown))
+    values = properties(arc, [0x0210, 0x0213, 0x0214, 0x8205, 0x8301])
+    if report(values is not None, '0x1100 properties'):
+        info('properties', ', '.join(f'{pid:#06x} ' + ('-' if v is None else '?' if v is False
+                                                       else f'{v} ns' if pid & 0x8000 else str(v))
+                                     for pid, v in values.items()))
     return out
+
+
+def properties(arc, ids):
+    """Reads properties with 0x1100: {id: value}, None for an id not
+    answered, False for a pointer outside the reply; None if refused."""
+    reply = arc.call(0x1100, bytes([0, len(ids)]) + struct.pack(f'>{len(ids)}H', *ids))
+    if not (header_ok(reply) and u16(reply, 8) == SUCCESS):
+        return None
+    rows = {u16(reply, 12 + 4 * i): u16(reply, 14 + 4 * i) for i in range(reply[11])}
+    values = {}
+    for pid in ids:
+        if pid not in rows:
+            values[pid] = None
+        elif pid & 0x8000:
+            at = rows[pid]
+            values[pid] = u32(reply, at) if 12 + 4 * reply[11] <= at <= len(reply) - 4 else False
+        else:
+            values[pid] = rows[pid]
+    return values
+
+
+LATENCY_PREAMBLE = bytes.fromhex('05048205002002110004830100240310000483028306')
+
+
+def set_latency(arc, us):
+    """Sets the latency as Dante Controller does (0x1101: the preamble, then
+    the latency in ns twice) and reads it back (0x8205 unicast, 0x8301
+    receive)."""
+    ns = us * 1000
+    reply = arc.call(0x1101, LATENCY_PREAMBLE + struct.pack('>II', ns, ns))
+    if not report(header_ok(reply) and u16(reply, 8) == SUCCESS, f'0x1101 set latency {us} us'):
+        return
+    values = properties(arc, [0x8205, 0x8301])
+    report(values == {0x8205: ns, 0x8301: ns}, 'latency read back', repr(values))
 
 
 def write_all(arc, args, state, notices):
@@ -340,6 +367,7 @@ def main():
     p.add_argument('--source-from', default=None)
     p.add_argument('--arc-port', type=int, default=ARC_PORT)
     p.add_argument('--cmc-port', type=int, default=CMC_PORT)
+    p.add_argument('--latency', type=int, default=None, metavar='US')
     args = p.parse_args()
 
     heartbeats = Listener(args.local, HEARTBEAT)
@@ -379,6 +407,9 @@ def main():
             write_all(arc, args, state, notices)
         except (ValueError, struct.error, StopIteration, TypeError) as e:
             report(False, 'write checks', f'{type(e).__name__}: {e}')
+
+    if args.latency is not None and state:
+        set_latency(arc, args.latency)
 
     print(f'== {failures} failed')
     sys.exit(1 if failures else 0)
