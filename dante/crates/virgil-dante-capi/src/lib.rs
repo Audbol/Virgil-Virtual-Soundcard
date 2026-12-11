@@ -35,7 +35,7 @@ use std::time::Duration;
 use dante_net::audio::{Ring, Shared, Stats};
 use dante_net::clock::MediaClock;
 use dante_net::dante_proto::conmon::{self, Identity};
-use dante_net::dante_proto::control::{valid_channel_name, Event};
+use dante_net::dante_proto::control::{valid_channel_name, Event, LatencyLimits};
 use dante_net::dante_proto::external_clock::ExternalLock;
 use dante_net::dante_proto::ptp::Clock;
 use dante_net::dante_proto::routes::Latency;
@@ -106,6 +106,11 @@ type LogFn = unsafe extern "C" fn(c_int, *const c_char);
 const SLICE: Duration = Duration::from_millis(50);
 /// Most channels each way.
 const MAX_CHANNELS: u32 = 512;
+/// The receive latencies Virgil takes: 500 us to its `kMaxLatencyUs`
+/// (`src/common/config.cpp`, `include/virgil/config.h`); its receive ring
+/// holds the largest.
+const VIRGIL_MIN_LATENCY_NS: u32 = 500_000;
+const VIRGIL_MAX_LATENCY_NS: u32 = 200_000_000;
 
 /// The rename callback. Held while it runs, so clearing it waits for a
 /// rename in flight, as Virgil expects (`src/daemon/engine.cpp`, `stop`).
@@ -323,6 +328,13 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     if c.rx_latency_ns != 0 {
         config.rx_latency_ns = c.rx_latency_ns;
     }
+    // A controller may set only what Virgil takes as its receive latency
+    // (its config.cpp); its receive ring holds the largest.
+    let limits = LatencyLimits {
+        min_ns: VIRGIL_MIN_LATENCY_NS,
+        max_ns: VIRGIL_MAX_LATENCY_NS,
+    };
+    config.latency_limits = Some(limits);
     // What the last run kept: the latency now, the routes once started.
     let (mut kept, routes) = match Saved::for_device(name) {
         Some(saved) => {
@@ -332,8 +344,10 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
         None => (None, Vec::new()),
     };
     if let Some(latency) = kept.as_ref().and_then(|k| k.latency) {
-        config.tx_latency_ns = latency.ns;
-        config.rx_latency_ns = latency.ns;
+        if limits.allows(latency.ns) {
+            config.tx_latency_ns = latency.ns;
+            config.rx_latency_ns = latency.ns;
+        }
     }
     let mut identity = Identity::virgil_dante("Virgil");
     if let Some((major, minor, patch)) = *lock(&VERSION) {

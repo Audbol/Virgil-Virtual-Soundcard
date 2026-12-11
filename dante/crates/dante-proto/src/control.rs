@@ -133,9 +133,30 @@ pub struct Control {
     latency_ns: u32,
     /// Receive latency, ns, as properties show it.
     pub rx_latency_ns: u32,
+    /// The latencies a controller may set; `None`: any.
+    pub latency_limits: Option<LatencyLimits>,
     tx: Vec<TxSlot>,
     rx: Vec<RxSlot>,
     events: VecDeque<Event>,
+}
+
+/// The latencies a controller may set with 0x1101. Not shown in the
+/// properties (0x8306, 0x8302): given those, Dante Controller offers a
+/// latency menu but sends nothing when it is used (`docs/protocol-facts.md`,
+/// 0x1100).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LatencyLimits {
+    /// Smallest, ns.
+    pub min_ns: u32,
+    /// Largest, ns.
+    pub max_ns: u32,
+}
+
+impl LatencyLimits {
+    /// Whether a controller may set `ns`.
+    pub fn allows(&self, ns: u32) -> bool {
+        (self.min_ns..=self.max_ns).contains(&ns)
+    }
 }
 
 /// Default name of channel `n`: two digits at least, as Virgil's `01`.
@@ -182,6 +203,7 @@ impl Control {
             },
             latency_ns: 4_000_000,
             rx_latency_ns: 4_000_000,
+            latency_limits: None,
             tx,
             rx,
             events: VecDeque::new(),
@@ -398,7 +420,7 @@ impl Control {
         let Ok((_, latency, _)) = arc::parse_set_latency(datagram) else {
             return reply(out, header, status::FRONTEND_UNAVAILABLE);
         };
-        if latency == 0 {
+        if latency == 0 || self.latency_limits.is_some_and(|l| !l.allows(latency)) {
             return reply(out, header, REFUSED);
         }
         if latency != self.latency_ns {

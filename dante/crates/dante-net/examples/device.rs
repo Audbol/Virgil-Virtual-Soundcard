@@ -9,7 +9,7 @@
 //! end the counters. `--trace` also prints every request received: ARC and
 //! cmc requests with the answer's result, status queries, mDNS questions.
 //! `--id` sets the 8-byte device id (16 hex digits) instead of the
-//! interface's MAC + 0000. `--speed` sets the link speed the status answers
+//! interface's MAC + 0001. `--speed` sets the link speed the status answers
 //! report (on Linux it is read from /sys/class/net when not given).
 
 use std::net::Ipv4Addr;

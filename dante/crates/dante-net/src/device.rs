@@ -22,7 +22,7 @@ use std::time::{Duration, Instant};
 
 use dante_proto::arc;
 use dante_proto::conmon::{self, ClockState, ClockStatus, Group, Link, Monitor, Statistics};
-use dante_proto::control::{Control, Event};
+use dante_proto::control::{Control, Event, LatencyLimits};
 use dante_proto::discovery::{self, ChanInfo, TxChannel};
 use dante_proto::flow;
 use dante_proto::mdns::{self, Browser, Endpoint, Responder};
@@ -174,6 +174,8 @@ pub struct Config {
     pub tx_latency_ns: u32,
     /// Our receive latency, ns.
     pub rx_latency_ns: u32,
+    /// The latencies a controller may set; `None`: any.
+    pub latency_limits: Option<LatencyLimits>,
     /// What the make-and-model answer says: names and our version.
     pub identity: conmon::Identity,
     /// Transmit channel names to start with, from channel 1; an empty or
@@ -217,6 +219,7 @@ impl Config {
             mute_until_locked: false,
             tx_latency_ns: 4_000_000,
             rx_latency_ns: 4_000_000,
+            latency_limits: None,
             identity: conmon::Identity::virgil_dante("virgil-dante"),
             tx_names: Vec::new(),
             rx_names: Vec::new(),
@@ -225,10 +228,12 @@ impl Config {
 }
 
 impl Config {
-    /// Sets the id to `mac` followed by two zero bytes, and the MAC the
-    /// status answers report.
+    /// Sets the id to `mac` followed by `0001`, and the MAC the status
+    /// answers report. Not `0000`: Dante's monitoring service on the same
+    /// computer uses the MAC + `0000` itself and never reads a device with
+    /// its own id (`docs/protocol-facts.md`, "Identity").
     pub fn with_mac(mut self, mac: [u8; 6]) -> Self {
-        self.id = [mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 0];
+        self.id = [mac[0], mac[1], mac[2], mac[3], mac[4], mac[5], 0, 1];
         self.link.mac = mac;
         self
     }
@@ -584,6 +589,7 @@ impl Device {
         if config.rx_latency_ns != 0 {
             control.rx_latency_ns = config.rx_latency_ns;
         }
+        control.latency_limits = config.latency_limits;
         let mut config = config;
         let mdns = MdnsSocket::bind(config.interface).map_err(|e| {
             io::Error::new(
@@ -1642,5 +1648,14 @@ mod tests {
         // 6.615 frames: Virgil rounds to the nearest.
         assert_eq!(rx_ring_offset(&settings, 150_000), 7);
         assert_eq!(rx_ring_offset(&settings, 1_000_000), 44);
+    }
+
+    #[test]
+    fn the_id_from_a_mac_is_not_the_one_dantes_own_service_takes() {
+        let mac = [0xe0, 0xd5, 0x5e, 0xe2, 0x39, 0x1b];
+        let config = Config::new(Ipv4Addr::new(192, 168, 1, 65), "vd", 2, 2).with_mac(mac);
+        // The monitoring service on that PC is e0d55ee2391b0000.
+        assert_eq!(config.id, [0xe0, 0xd5, 0x5e, 0xe2, 0x39, 0x1b, 0, 1]);
+        assert_eq!(config.link.mac, mac);
     }
 }

@@ -1419,10 +1419,16 @@ pub mod property {
     pub const MAX_FPP: u16 = 0x0214;
     /// Receive frames per packet.
     pub const RX_FPP: u16 = 0x0310;
+    /// Default latency, ns, 32-bit.
+    pub const DEFAULT_LATENCY: u16 = 0x8204;
     /// Unicast (transmit) latency, ns, 32-bit.
     pub const UNICAST_LATENCY: u16 = 0x8205;
     /// Receive latency, ns, 32-bit.
     pub const RX_LATENCY: u16 = 0x8301;
+    /// Largest latency a controller may set, ns, 32-bit.
+    pub const MAX_LATENCY: u16 = 0x8302;
+    /// Smallest latency a controller may set, ns, 32-bit.
+    pub const MIN_LATENCY: u16 = 0x8306;
     /// Clock domain.
     pub const CLOCK_DOMAIN: u16 = 0x8021;
 }

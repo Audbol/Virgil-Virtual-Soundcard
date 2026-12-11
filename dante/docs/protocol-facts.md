@@ -354,6 +354,36 @@ Released Virgil 0.8.7 answers 99 bytes [vcap]: offsets 10–15 zero; 16 →
   packet, 0x0211 unicast frames per packet, 0x0213 / 0x0214 minimum / maximum
   frames per packet, 0x0310 receive frames per packet, 0x8205 unicast
   latency (ns, u32), 0x8301 receive latency (ns, u32), 0x8021 clock domain.
+* More 32-bit settings, by netaudio's names [na]
+  `packages/netaudio-core/src/responses/mod.rs`: 0x8204 default latency,
+  0x8205 configured latency, 0x8301 active latency, 0x8302 maximum latency,
+  0x8306 minimum latency (all ns), 0x8020 sample rate. netaudio offers the
+  latencies 0.15, 0.25, 0.5, 1, 2 and 5 ms that lie within a device's
+  reported minimum and maximum [na] `latency_configuration.rs`.
+* Dante Controller 4.16 on the owner's PC asks a device for 23 properties in
+  one 0x1100: 0x0201, 0x8204, 0x8205, 0x0210, 0x0211, 0x8218, 0x8219,
+  0x8301, 0x8302, 0x8306, 0x0310, 0x0311, 0x0303, 0x8021, 0x00F0, 0x8060,
+  0x0022, 0x0063, 0x0064, 0x0065, 0x0222, 0x0212, 0x8321 [cap]
+  `captures/owner-pc/dc-reads-vd-virgil-2026-12-11.pcapng`. Answered with only
+  0x8205 (1 ms) and 0x8301 (4 ms) known, its Device Config showed "Latency:
+  4.0 msec" with the menu disabled (as Rename and Reboot, which it also
+  disables for Dante Virtual Soundcard, whose latency it shows as a disabled
+  "0.0 msec") [hw] (its screen, 2026-12-11).
+* Answered also with 0x8306 = 0.5 ms, 0x8302 = 200 ms and 0x8204 = 4 ms, it
+  enabled the menu, offering 0.5, 1.0, 2.0, 4.0 and 5.0 msec, with "Warning:
+  This device is using a custom latency. Selecting another option will clear
+  the custom value." Choosing 5.0 asked "Changing device latency will
+  interrupt existing audio routes to and from this device. Are you sure you
+  want to change the latency of vd-virgil from 4 msec to 5 msec?"; after Yes
+  it showed 5.0, but sent nothing to the device (no datagram to its address,
+  which on the same PC goes over loopback; no packet on loopback carrying
+  5,000,000; Ethernet was captured for ports 5353, 8702 and 24440 to 24443
+  only), and
+  showed 4.0 again after "Reload device information" [hw] (its screen and a
+  capture, 2026-12-11). How Dante Controller sends a latency to a device
+  that takes one is not known yet.
+* Virgil takes a receive latency from 500 us to `kMaxLatencyUs` (200 ms)
+  [vsrc] `src/common/config.cpp`, `include/virgil/config.h`.
 * 0x1102 request is the 10-byte header; netaudio's responder answers the
   header and 2 zero bytes [na].
 * 0x1101 sets the latency: the result word, a 22-byte preamble
@@ -1230,6 +1260,28 @@ CAPTURE**: Dante Controller renaming a channel and changing latency.
   compared in lower case) and `process` (decimal, up to 5 digits) [na]
   `conmon_identity.rs` (`source_identifier`, `from_properties`). Virgil's
   process is 0 [vcap].
+* Dante's monitoring service on a Windows PC (conmon, which Dante Controller
+  and Dante Via install) puts the PC's adapter MAC + `0000` in the id field
+  (offset 8) of its status queries: `e0d55ee2391b0000` on the owner's PC
+  [cap] `captures/owner-pc/dc-id-collision-2026-12-11.pcapng`,
+  `ace2d31638240000` (queries 0x0734 and 0x0735 from 192.168.8.227) on
+  Elite1 [cap] `captures/owner-shop/elite1-2026-12-09-run2.pcapng`; and at
+  offset 12 of its cmc request 0x1001 [hw]
+  `captures/owner-pc/device-id-mac0000-2026-12-11.txt`.
+* A device on the same PC with that same id is never read there. The
+  monitoring service sent it only the 0x0061 status query, every 2 to 3 s,
+  and Dante Controller sent no ARC request: 12 minutes for vd-virgil (Virgil
+  on this library) [cap] `dc-id-collision-2026-12-11.pcapng`, 4 minutes
+  for `device --id e0d55ee2391b0000` (96 status queries) [hw]
+  `device-id-mac0000-2026-12-11.txt`; Device Config showed "Retrieving model
+  information - please wait.." and "Error: Cannot retrieve Device Latency."
+  The same device with id `e0d55ee2391b0001` got the status queries 0x0061,
+  0x00C1 and on (12 in 4 minutes) and Dante Controller's ARC requests 1.5 s
+  after it started, 31 in all [hw] `device-id-mac0001-2026-12-11.txt`.
+* AVIOs use their MAC with `fffe` between its halves (`001dc1fffe2fc3a0`)
+  [cap] `elite1-2026-12-09-run2.pcapng`. Released Virgil on Raspberry Pis
+  uses MAC + `0000` (`dca63251d97d0000`, `b827eb401d130000`) [cap]
+  `elite1-2026-12-09-run2.pcapng`.
 
 ### Monitoring port (the cmc SRV port; 8800 on Virgil)
 

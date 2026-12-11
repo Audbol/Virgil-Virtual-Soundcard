@@ -1,0 +1,198 @@
+device vd-dup (2 x 2) on 192.168.1.65, id e0d55ee2391b0000
+ARC port 4440, cmc port 24440, control port 24441 (other Dante software holds the standard ports)
+   1.51 s  cmc from 192.168.1.65:8800: protocol 0x1200 opcode 0x1001, 20 bytes, answered 0x0001, 32 bytes
+           12 00 00 14 00 16 10 01 00 00 00 00 e0 d5 5e e2 39 1b 00 00
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 26 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 27 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   3.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 28 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   3.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 29 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   6.27 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 2a 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   6.27 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 2b 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  16.30 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 2c 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  16.30 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 2d 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  18.31 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 2e 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  18.31 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 2f 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  21.32 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 30 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  21.32 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 31 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  31.35 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 32 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  31.35 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 33 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  33.36 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 34 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  33.36 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 35 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  36.37 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 36 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  36.37 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 37 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  46.40 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 38 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  46.40 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 39 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  48.41 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 3a 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  48.41 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 3b 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  51.42 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 3c 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  51.42 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 3d 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  61.45 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 3e 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  61.45 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 3f 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  63.46 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 40 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  63.46 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 41 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  66.47 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 42 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  66.47 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 43 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  76.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 44 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  76.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 45 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  78.52 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 46 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  78.52 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 47 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  81.28 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 48 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  81.28 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 49 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  91.31 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 4a 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  91.31 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 4b 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  93.31 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 4c 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  93.31 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 4d 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  96.32 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 4e 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  96.32 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 4f 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 106.36 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 50 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 106.36 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 51 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 108.37 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 52 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 108.37 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 53 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 111.38 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 54 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 111.38 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 55 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 121.43 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 56 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 121.43 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 57 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 123.44 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 58 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 123.44 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 59 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 126.45 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 5a 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 126.45 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 5b 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 136.48 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 5c 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 136.48 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 5d 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 138.49 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 5e 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 138.49 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 5f 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 141.50 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 60 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 141.50 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 61 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 151.28 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 62 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 151.53 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 63 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 153.29 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 64 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 153.29 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 65 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 156.29 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 66 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 156.29 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 67 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 166.33 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 68 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 166.33 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 69 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 168.34 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 6a 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 168.34 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 6b 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 171.34 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 6c 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 171.34 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 6d 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 181.38 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 6e 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 181.38 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 6f 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 183.38 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 70 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 183.38 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 71 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 186.39 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 72 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 186.39 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 73 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 196.43 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 74 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 196.43 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 75 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 198.44 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 76 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 198.44 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 77 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 201.45 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 78 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 201.45 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 79 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 211.48 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 7a 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 211.48 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 7b 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 213.49 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 7c 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 213.49 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 7d 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 216.49 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 7e 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 216.49 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 7f 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 226.53 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 80 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 226.53 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 81 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 228.54 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 82 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 228.54 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 83 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 231.29 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 84 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 231.29 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 85 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+arc 0 in, 0 out; cmc 1 in, 1 out; control 96 in, 96 status queries, 96 answers; 241 heartbeats, 2 notices; 0 mDNS conflicts, 0 send errors
+exit 0

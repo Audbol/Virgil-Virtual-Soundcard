@@ -316,9 +316,9 @@ The PC was in use meanwhile (a game was running, about half its CPU, at
 least by the end), the same for before and after, which ran in turns.
 virgild runs in the high priority class, so inside it the old thread was
 less starved than in this test; Elite1's stalls (which hit Virgil's own
-threads too) may have another cause, and the shop will tell: kit 6c
-(`target/virgil-dante-virgil-check-6c.zip`, check 6 on this build) carries
-it. The C library now needs avrt and winmm, which
+threads too) may have another cause, and the shop will tell: kit 6d
+(`target/virgil-dante-virgil-check-6d.zip`, check 6 on this build and the
+device id fix below) carries it. The C library now needs avrt and winmm, which
 `tools/build-virgil/CMakeLists.txt` links; virgild still loads only
 Windows' own DLLs. Built with Visual Studio: Virgil's unit and loopback
 tests and `capi_smoke` pass.
@@ -339,6 +339,37 @@ vd-a, with 10 gaps; none of the four above did. `sine`'s checker runs
 at normal priority and reads the ring behind the audio thread, so a long
 stall of it can read frames already reused.
 
+### Dante Controller on the same PC (2026-12-11, owner's PC)
+
+vd-virgil (this build of virgild, its own settings) on the owner's PC,
+with Dante Controller 4.16 open there and WSL's adapter disabled:
+
+- **Dante Controller never read it.** Device Info listed the name only;
+  Device Config said "Retrieving model information" and "Cannot retrieve
+  Device Latency"; in 12 minutes no ARC request came. The cause: our id was
+  the adapter's MAC + `0000`, which is also the id Dante's own monitoring
+  service on that PC uses (`docs/protocol-facts.md`, "Identity"). The
+  service kept asking the first status query every 2 to 3 s and never went
+  on. The same with the `device` example, so it is not Virgil's doing; with
+  only the last two bytes changed Dante Controller read the device 1.5 s
+  after it started. Elite1's own Dante software uses Elite1's MAC + `0000`
+  too, so every shop check since check 1 had the same clash there; it did
+  not show because the shop's Dante Controller runs on another PC.
+  **Fixed:** `Config::with_mac` makes MAC + `0001`. Dante Controller then
+  read vd-virgil at once: model, firmware 0.8.8, address, MAC, "Latency
+  4.0 msec" (disabled).
+- **Its latency menu does not reach us yet.** Telling it vd-virgil's range
+  (0x8306 0.5 ms, 0x8302 200 ms) enabled the menu (0.5, 1, 2, 5 ms and the
+  current 4.0); choosing 5.0 and confirming showed 5.0, but nothing went to
+  vd-virgil, and a reload showed 4.0 again. So the range stays out of the
+  answers (a menu that silently does nothing is worse than a disabled one),
+  and the C interface only refuses a 0x1101 outside Virgil's 0.5 to 200 ms,
+  which its receive ring holds. How Dante Controller sends a latency needs a
+  capture of it changing a device that takes one (an AVIO, from the shop's
+  Dante Controller PC).
+- Mute Status showed "Unmuted" while vd-virgil was muted waiting for a
+  clock (no PTP leader at home), as at the shop.
+
 ### Not done yet
 
 - Check 6 on the shop's AVIOs: muting until the lock, and whether
@@ -348,7 +379,9 @@ stall of it can read frames already reused.
   which message carries Mute Status: Dante Controller showed our device
   "Unmuted" (needs a capture of an AVIO starting up).
 - The Tesira FORTÉ DAN when it is available; a RedNet elsewhere.
-- Dante Controller's own latency menu against vd-virgil (above).
+- How Dante Controller sends a latency change: tried against vd-virgil
+  (above), where it sends nothing; needs a capture of it setting an AVIO's
+  latency.
 
 ## M5: PTP (follower and leader built, 2026-12-09)
 

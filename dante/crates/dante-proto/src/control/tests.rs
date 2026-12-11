@@ -151,6 +151,45 @@ fn properties_and_latency() {
 }
 
 #[test]
+fn latency_limits_hold_and_stay_unshown() {
+    let mut c = device(2, 2);
+    let mut buf = vec![0u8; 64];
+    // Without limits any latency is taken.
+    let n = encode_set_latency(&mut buf, protocol::ARC, 2, 300_000_000).unwrap();
+    assert_eq!(status_of(&ask(&mut c, &buf[..n]).unwrap()), status::SUCCESS);
+    assert_eq!(c.pop_event(), Some(Event::Latency));
+
+    c.latency_limits = Some(LatencyLimits {
+        min_ns: 500_000,
+        max_ns: 200_000_000,
+    });
+    // The range stays out of the properties (Dante Controller would offer a
+    // menu it does not act on).
+    let ids = [
+        property::MIN_LATENCY,
+        property::MAX_LATENCY,
+        property::DEFAULT_LATENCY,
+    ];
+    let n = encode_property_request(&mut buf, protocol::ARC, 3, &ids).unwrap();
+    let answer = ask(&mut c, &buf[..n]).unwrap();
+    let props = Properties::parse(&answer).unwrap();
+    for id in ids {
+        assert!(props.rows().any(|row| row == (0, id)), "{id:#06x}");
+    }
+    for (ns, status) in [
+        (499_999, REFUSED),
+        (200_000_001, REFUSED),
+        (500_000, status::SUCCESS),
+        (200_000_000, status::SUCCESS),
+    ] {
+        let n = encode_set_latency(&mut buf, protocol::ARC, 4, ns).unwrap();
+        assert_eq!(status_of(&ask(&mut c, &buf[..n]).unwrap()), status, "{ns}");
+    }
+    assert_eq!(c.latency_ns(), 200_000_000);
+    assert_eq!(c.rx_latency_ns, 200_000_000);
+}
+
+#[test]
 fn renames_show_in_pages() {
     let mut c = device(4, 4);
     let mut buf = vec![0u8; 64];

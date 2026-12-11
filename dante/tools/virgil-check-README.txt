@@ -1,4 +1,4 @@
-virgil-dante: Virgil check 6c
+virgil-dante: Virgil check 6d
 =============================
 
 This runs Virgil 0.8.8 on virgil-dante's Dante library (in place of the
@@ -13,11 +13,13 @@ now keeps its audio muted until its clock has locked, as Dante devices
 do, so after each start the window waits for it to unmute. Everything
 else is as in check 5.
 
-Check 6c is the same test on a newer build: vd-virgil's sending thread
+Check 6d is the same test on a newer build: vd-virgil's sending thread
 now gets the Windows scheduling Virgil gives its own audio threads (it
-ran at normal priority, which may be why the shop PC woke it late), and a
-latency set in Dante Controller now changes when vd-virgil plays what it
-receives. Nothing to do differently.
+ran at normal priority, which may be why the shop PC woke it late), and
+vd-virgil has a device id of its own (it shared one with the Dante
+software on the shop PC, which kept Dante Controller on that same PC from
+reading it). Dante Controller may list it as a new device. Nothing to do
+differently.
 
 1. Unzip the whole folder, then double-click run.cmd and allow administrator
    rights. If the installed Virgil is running, the window asks to stop it
