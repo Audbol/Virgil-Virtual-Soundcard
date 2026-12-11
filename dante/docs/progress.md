@@ -316,7 +316,12 @@ The PC was in use meanwhile (a game was running, about half its CPU, at
 least by the end), the same for before and after, which ran in turns.
 virgild runs in the high priority class, so inside it the old thread was
 less starved than in this test; Elite1's stalls (which hit Virgil's own
-threads too) may have another cause, and the shop will tell.
+threads too) may have another cause, and the shop will tell: kit 6c
+(`target/virgil-dante-virgil-check-6c.zip`, check 6 on this build) carries
+it. The C library now needs avrt and winmm, which
+`tools/build-virgil/CMakeLists.txt` links; virgild still loads only
+Windows' own DLLs. Built with Visual Studio: Virgil's unit and loopback
+tests and `capi_smoke` pass.
 
 On Linux only the shape of `make_realtime` changed. The WSL bench ran
 under the same load, so the previous build and this one in turns, `pair 8

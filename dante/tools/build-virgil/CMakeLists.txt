@@ -63,9 +63,11 @@ add_custom_target(virgil_dante_cargo
   USES_TERMINAL)
 add_library(virgil_dante INTERFACE)
 add_dependencies(virgil_dante virgil_dante_cargo)
-# What Rust's standard library needs (cargo rustc -- --print native-static-libs).
+# What the library and Rust's standard library need (cargo rustc --
+# --print native-static-libs); avrt and winmm for the audio thread's
+# scheduling.
 if(WIN32)
-  target_link_libraries(virgil_dante INTERFACE "${VD_LIB}" iphlpapi kernel32 legacy_stdio_definitions ntdll userenv ws2_32 dbghelp synchronization)
+  target_link_libraries(virgil_dante INTERFACE "${VD_LIB}" avrt winmm iphlpapi kernel32 legacy_stdio_definitions ntdll userenv ws2_32 dbghelp synchronization)
 else()
   target_link_libraries(virgil_dante INTERFACE "${VD_LIB}" Threads::Threads ${CMAKE_DL_LIBS} m)
 endif()
