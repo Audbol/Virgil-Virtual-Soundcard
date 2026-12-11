@@ -707,6 +707,7 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
     let mut muted = device.muted();
     let mut muted_since = std::time::Instant::now();
     let mut warned = false;
+    let mut scheduling_told = false;
     while !live.stop.load(Ordering::Relaxed) {
         let now = clock_lock();
         if now != clock {
@@ -752,6 +753,22 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
                     MUTED_WARNING.as_secs()
                 ),
             );
+        }
+        if !scheduling_told {
+            if let Some(granted) = live.audio.realtime() {
+                scheduling_told = true;
+                if granted {
+                    log.say(
+                        INFO,
+                        "virgil-dante: the audio thread runs with real-time scheduling",
+                    );
+                } else {
+                    log.say(
+                        WARNING,
+                        "virgil-dante: the audio thread was refused real-time scheduling; packets may go out late while the computer is busy",
+                    );
+                }
+            }
         }
         if !device.healthy() {
             live.healthy.store(false, Ordering::Relaxed);

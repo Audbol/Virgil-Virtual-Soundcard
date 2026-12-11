@@ -287,6 +287,53 @@ tree, WSL):
 Not tried yet with Dante Controller itself: its latency menu on
 vd-virgil, and a capture of it, which `docs/plan.md` asks for.
 
+### Windows: the audio thread's scheduling (2026-12-11)
+
+In vd-virgil our audio thread sends what Inferno's sending thread used to,
+and at the shop Virgil's diagnostics blamed it for late wake-ups (11 ms in
+check 5). On Windows it ran at normal priority: `sys::make_realtime` did
+nothing there. It now asks for what Virgil asks for its own audio threads
+(`docs/protocol-facts.md` section 5, "Virgil's audio threads on Windows"):
+MMCSS "Pro Audio" at critical priority, time-critical thread priority, no
+power throttling and a 1 ms timer period, undone when the thread ends; and
+it sleeps on a high-resolution waitable timer. Virgil's log says whether
+the thread got it (`Audio::realtime`).
+
+`cargo run --release -p dante-net --example wakeups -- 30 BUSY` (new: the
+audio thread alone, no network, with BUSY threads spinning at normal
+priority), this PC (6 logical CPUs), 30 s each, before and after:
+
+| Busy threads | | Wake-ups (of 30,000) | Late > 1 ms | Late > 2 ms | Late > 4 ms | Worst |
+|---|---|---|---|---|---|---|
+| 0 | before | 29,116 | 751 | 87 | 12 | 6.75 ms |
+| 0 | after | 29,819 | 189 | 0 | 0 | 1.90 ms |
+| 6 | before | 6,604 | 5,469 | 3,741 | 1,696 | 132 ms |
+| 6 | after | 29,988 | 4 | 0 | 0 | 1.65 ms |
+| 12 | before | 3,251 | 3,153 | 3,139 | 2,761 | 82 ms |
+| 12 | after | 30,004 | 3 | 0 | 0 | 1.69 ms |
+
+The PC was in use meanwhile (a game was running, about half its CPU, at
+least by the end), the same for before and after, which ran in turns.
+virgild runs in the high priority class, so inside it the old thread was
+less starved than in this test; Elite1's stalls (which hit Virgil's own
+threads too) may have another cause, and the shop will tell.
+
+On Linux only the shape of `make_realtime` changed. The WSL bench ran
+under the same load, so the previous build and this one in turns, `pair 8
+45`, twice each:
+
+| | Previous (a2f61d1) | This |
+|---|---|---|
+| CPU per device | 6.8, 6.7 %; 6.5, 6.6 % | 6.8, 6.9 %; 6.5, 6.5 % |
+| Late / gaps (vd-a, vd-b) | 5 / 5, 14 / 4; 5 / 1, 0 / 1 | 2 / 1, 1 / 1; 3 / 3, 0 / 1 |
+| Wrong samples | 0 | 0 |
+
+(4.7 % per device and nothing late on a quiet machine earlier today.) One
+earlier run of this build under the load counted 2,152 wrong samples on
+vd-a, with 10 gaps; none of the four above did. `sine`'s checker runs
+at normal priority and reads the ring behind the audio thread, so a long
+stall of it can read frames already reused.
+
 ### Not done yet
 
 - Check 6 on the shop's AVIOs: muting until the lock, and whether
@@ -639,7 +686,8 @@ Captures and counters are in `captures/owner-shop/`.
   following until M5.
 - **Windows:** the audio thread builds and its tests pass, with `send_to`
   and `recv_from` per datagram instead of the batched calls; it has not
-  been timed there.
+  been timed there. (Its wake-ups were timed in M6, 2026-12-11, and it now
+  gets real-time scheduling there.)
 
 ### How to run it
 

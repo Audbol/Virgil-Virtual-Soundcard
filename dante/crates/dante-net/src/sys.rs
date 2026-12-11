@@ -78,7 +78,14 @@ pub fn sleep_until_mono(deadline: i64) {
             )
         };
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
+    {
+        let left = deadline - mono_ns();
+        if left > 0 {
+            win::sleep_ns(left);
+        }
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
     {
         let left = deadline - mono_ns();
         if left > 0 {
@@ -87,9 +94,30 @@ pub fn sleep_until_mono(deadline: i64) {
     }
 }
 
-/// Asks for real-time scheduling (`SCHED_FIFO` at `priority`) for the
-/// calling thread. Linux only, and only with the right privileges.
-pub fn make_realtime(priority: i32) -> io::Result<()> {
+/// The real-time scheduling a thread asked for ([`make_realtime`]), kept
+/// until dropped (on the same thread).
+pub struct Realtime {
+    granted: io::Result<()>,
+    #[cfg(windows)]
+    _win: win::Realtime,
+    /// Not `Send`: it belongs to the thread that asked.
+    _thread: core::marker::PhantomData<*const ()>,
+}
+
+impl Realtime {
+    /// Whether it was granted, or why not (on Windows: whether MMCSS was).
+    pub fn granted(&self) -> Result<(), &io::Error> {
+        self.granted.as_ref().map(|_| ())
+    }
+}
+
+/// Asks for real-time scheduling for the calling thread: on Linux
+/// `SCHED_FIFO` at `priority` (with the right privileges); on Windows, as
+/// Virgil's own audio threads, MMCSS "Pro Audio" at critical priority,
+/// time-critical thread priority, no power throttling and a 1 ms timer
+/// period (`docs/protocol-facts.md` section 5, "Virgil's audio threads on
+/// Windows"). Keep the result for as long as the thread should keep it.
+pub fn make_realtime(priority: i32) -> Realtime {
     #[cfg(target_os = "linux")]
     {
         let param = libc::sched_param {
@@ -97,15 +125,204 @@ pub fn make_realtime(priority: i32) -> io::Result<()> {
         };
         // SAFETY: `param` is valid; pid 0 is the calling thread.
         let r = unsafe { libc::sched_setscheduler(0, libc::SCHED_FIFO, &param) };
-        if r != 0 {
-            return Err(io::Error::last_os_error());
+        Realtime {
+            granted: if r == 0 {
+                Ok(())
+            } else {
+                Err(io::Error::last_os_error())
+            },
+            _thread: core::marker::PhantomData,
         }
-        Ok(())
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(windows)]
     {
         let _ = priority;
-        Err(io::ErrorKind::Unsupported.into())
+        let (win, granted) = win::Realtime::start();
+        Realtime {
+            granted,
+            _win: win,
+            _thread: core::marker::PhantomData,
+        }
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        let _ = priority;
+        Realtime {
+            granted: Err(io::ErrorKind::Unsupported.into()),
+            _thread: core::marker::PhantomData,
+        }
+    }
+}
+
+/// The Windows calls: declared here, as the few the audio thread needs do
+/// not warrant a bindings crate.
+#[cfg(windows)]
+mod win {
+    use std::cell::Cell;
+    use std::ffi::c_void;
+    use std::io;
+
+    type Handle = *mut c_void;
+
+    const THREAD_PRIORITY_TIME_CRITICAL: i32 = 15;
+    const AVRT_PRIORITY_CRITICAL: i32 = 2;
+    const THREAD_POWER_THROTTLING: i32 = 3;
+    const CREATE_WAITABLE_TIMER_HIGH_RESOLUTION: u32 = 0x2;
+    const TIMER_ALL_ACCESS: u32 = 0x1F_0003;
+    const INFINITE: u32 = 0xFFFF_FFFF;
+
+    /// `THREAD_POWER_THROTTLING_STATE`.
+    #[repr(C)]
+    struct Throttling {
+        version: u32,
+        control_mask: u32,
+        state_mask: u32,
+    }
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThread() -> Handle;
+        fn SetThreadPriority(thread: Handle, priority: i32) -> i32;
+        fn SetThreadInformation(thread: Handle, class: i32, info: *const c_void, size: u32) -> i32;
+        fn CreateWaitableTimerExW(
+            attributes: *const c_void,
+            name: *const u16,
+            flags: u32,
+            access: u32,
+        ) -> Handle;
+        fn SetWaitableTimer(
+            timer: Handle,
+            due: *const i64,
+            period: i32,
+            routine: *const c_void,
+            argument: *const c_void,
+            resume: i32,
+        ) -> i32;
+        fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+
+    #[link(name = "avrt")]
+    extern "system" {
+        fn AvSetMmThreadCharacteristicsW(task: *const u16, index: *mut u32) -> Handle;
+        fn AvSetMmThreadPriority(handle: Handle, priority: i32) -> i32;
+        fn AvRevertMmThreadCharacteristics(handle: Handle) -> i32;
+    }
+
+    #[link(name = "winmm")]
+    extern "system" {
+        fn timeBeginPeriod(ms: u32) -> u32;
+        fn timeEndPeriod(ms: u32) -> u32;
+    }
+
+    /// What [`Realtime::start`] was granted, undone when dropped.
+    pub struct Realtime {
+        mmcss: Handle,
+        period: bool,
+    }
+
+    impl Realtime {
+        /// Everything Virgil asks for its own audio threads; an error if
+        /// MMCSS refused (the rest still applies).
+        pub fn start() -> (Self, io::Result<()>) {
+            // SAFETY: plain calls on the current thread with valid
+            // arguments; the task name is NUL-terminated UTF-16.
+            unsafe {
+                let period = timeBeginPeriod(1) == 0;
+                let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
+                let mut index = 0u32;
+                let mmcss = AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index);
+                let granted = if mmcss.is_null() {
+                    Err(io::Error::last_os_error())
+                } else {
+                    AvSetMmThreadPriority(mmcss, AVRT_PRIORITY_CRITICAL);
+                    Ok(())
+                };
+                let thread = GetCurrentThread();
+                SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
+                // Never slowed down for power: EcoQoS runs a thread it
+                // throttles on efficiency cores, which wakes it late.
+                let never = Throttling {
+                    version: 1,
+                    control_mask: 1,
+                    state_mask: 0,
+                };
+                SetThreadInformation(
+                    thread,
+                    THREAD_POWER_THROTTLING,
+                    (&never as *const Throttling).cast(),
+                    core::mem::size_of::<Throttling>() as u32,
+                );
+                (Realtime { mmcss, period }, granted)
+            }
+        }
+    }
+
+    impl Drop for Realtime {
+        fn drop(&mut self) {
+            // SAFETY: undoes what `start` got, on the same thread (the
+            // owner is not `Send`).
+            unsafe {
+                if !self.mmcss.is_null() {
+                    AvRevertMmThreadCharacteristics(self.mmcss);
+                }
+                if self.period {
+                    timeEndPeriod(1);
+                }
+            }
+        }
+    }
+
+    /// A high-resolution waitable timer, one per thread, closed when the
+    /// thread ends; null where Windows has none (before 10 1803).
+    struct Timer(Cell<Handle>);
+
+    impl Drop for Timer {
+        fn drop(&mut self) {
+            let handle = self.0.get();
+            if !handle.is_null() {
+                // SAFETY: our own handle, closed once.
+                unsafe { CloseHandle(handle) };
+            }
+        }
+    }
+
+    thread_local! {
+        static TIMER: Timer = Timer(Cell::new(
+            // SAFETY: no attributes, no name; a null result is handled.
+            unsafe {
+                CreateWaitableTimerExW(
+                    core::ptr::null(),
+                    core::ptr::null(),
+                    CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                    TIMER_ALL_ACCESS,
+                )
+            },
+        ));
+    }
+
+    /// Sleeps `ns` (more than 0) on the thread's high-resolution timer,
+    /// which wakes within a fraction of a millisecond; else as the
+    /// standard library does.
+    pub fn sleep_ns(ns: i64) {
+        let slept = TIMER
+            .try_with(|timer| {
+                let handle = timer.0.get();
+                if handle.is_null() {
+                    return false;
+                }
+                // Relative, in 100 ns units.
+                let due = -(ns / 100).max(1);
+                // SAFETY: our own timer; no completion routine.
+                unsafe {
+                    SetWaitableTimer(handle, &due, 0, core::ptr::null(), core::ptr::null(), 0) != 0
+                        && WaitForSingleObject(handle, INFINITE) == 0
+                }
+            })
+            .unwrap_or(false);
+        if !slept {
+            std::thread::sleep(std::time::Duration::from_nanos(ns as u64));
+        }
     }
 }
 
@@ -447,5 +664,30 @@ mod tests {
         assert!(tai_ns() > t);
         // TAI is past 2024 and ahead of UTC.
         assert!(t > 1_700_000_000 * 1_000_000_000);
+    }
+
+    #[test]
+    fn real_time_threads_sleep_to_the_deadline() {
+        // Asked for and given back on a thread of its own; granted or not
+        // (Linux needs privileges), sleeps still end at their deadline.
+        std::thread::spawn(|| {
+            let realtime = make_realtime(10);
+            if cfg!(windows) {
+                // MMCSS answers ordinary users.
+                assert!(realtime.granted().is_ok(), "{:?}", realtime.granted());
+            }
+            for step in [300_000, 1_000_000, 2_500_000] {
+                let start = mono_ns();
+                sleep_until_mono(start + step);
+                let late = mono_ns() - start - step;
+                assert!(late >= 0, "woke {late} ns early");
+            }
+            drop(realtime);
+            let start = mono_ns();
+            sleep_until_mono(start + 1_000_000);
+            assert!(mono_ns() >= start + 1_000_000);
+        })
+        .join()
+        .unwrap();
     }
 }

@@ -17,7 +17,7 @@
 
 use std::net::{Ipv4Addr, SocketAddrV4, UdpSocket};
 use std::ptr::NonNull;
-use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, AtomicI64, AtomicU64, AtomicU8, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -304,7 +304,20 @@ pub struct Shared {
     rx_ring_offset: AtomicU64,
     /// [`Audio::set_muted`].
     muted: AtomicBool,
+    /// [`Audio::realtime`]: 0 not asked (yet), 1 granted, 2 refused.
+    realtime: AtomicU8,
     stop: AtomicBool,
+}
+
+impl Shared {
+    /// See [`Audio::realtime`].
+    pub fn realtime(&self) -> Option<bool> {
+        match self.realtime.load(Ordering::Relaxed) {
+            1 => Some(true),
+            2 => Some(false),
+            _ => None,
+        }
+    }
 }
 
 /// The running audio thread.
@@ -333,6 +346,7 @@ impl Audio {
             send_delay_ns: AtomicI64::new(config.send_delay_ns),
             rx_ring_offset: AtomicU64::new(config.rx_ring_offset),
             muted: AtomicBool::new(false),
+            realtime: AtomicU8::new(0),
             stop: AtomicBool::new(false),
         });
         let (plans, plan_rx) = std::sync::mpsc::channel();
@@ -408,6 +422,13 @@ impl Audio {
     /// See [`Audio::set_muted`].
     pub fn muted(&self) -> bool {
         self.shared.muted.load(Ordering::Relaxed)
+    }
+
+    /// Whether the thread got the real-time scheduling
+    /// [`Config::realtime`] asks for ([`sys::make_realtime`]); `None` when
+    /// it was not asked for, or not yet.
+    pub fn realtime(&self) -> Option<bool> {
+        self.shared.realtime()
     }
 
     /// Hands the thread a new set of flows; frees plans it gave back.
@@ -562,9 +583,13 @@ impl State {
     }
 
     fn run(mut self) {
-        if let Some(priority) = self.config.realtime {
-            let _ = sys::make_realtime(priority);
-        }
+        // Kept until the thread ends.
+        let _realtime = self.config.realtime.map(|priority| {
+            let realtime = sys::make_realtime(priority);
+            let state = if realtime.granted().is_ok() { 1 } else { 2 };
+            self.shared.realtime.store(state, Ordering::Relaxed);
+            realtime
+        });
         let tick = self.config.tick_ns.max(100_000);
         let mut deadline = self.config.clock.now() / tick * tick + tick;
         while !self.shared.stop.load(Ordering::Relaxed) {

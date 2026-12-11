@@ -965,6 +965,27 @@ stamps on the wire:
   silent once; sooner, skips that many once. On the bench, 4 ms to 10 ms
   moved Virgil B's received click 288 frames later (tools/virgil-e2e.sh).
 
+### Virgil's audio threads on Windows
+
+Not Dante, but what the thread that replaces Inferno's runs beside:
+
+* Each of Virgil's audio threads asks for MMCSS "Pro Audio"
+  (`AvSetMmThreadCharacteristicsW`) at `AVRT_PRIORITY_CRITICAL`,
+  `THREAD_PRIORITY_TIME_CRITICAL`, never to be power-throttled
+  (`SetThreadInformation`, `ThreadPowerThrottling`, execution speed: "EcoQoS
+  / power throttling otherwise runs a background thread on efficiency cores
+  at low clock speeds, which wakes the audio threads late") and a 1 ms timer
+  period (`timeBeginPeriod(1)`), and undoes the MMCSS registration and the
+  period when the thread ends [vsrc] `src/common/platform.cpp`
+  (`set_realtime_priority`).
+* It sleeps on a high-resolution waitable timer
+  (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, Windows 10 1803 and later), one
+  per thread, then spins the last `spin_us` (50 µs by default) [vsrc]
+  `src/common/platform.cpp` (`sleep_until_ns`), `include/virgil/config.h`.
+* virgild runs in `HIGH_PRIORITY_CLASS` and opts the whole process out of
+  power throttling and timer-resolution throttling [vsrc]
+  `src/daemon/main.cpp`, `src/common/platform.cpp` (`tune_process_timers`).
+
 ## 6. Clock
 
 * Dante uses PTPv1 (IEEE 1588-2002) for its clock domain [std]. The AVIOs and
