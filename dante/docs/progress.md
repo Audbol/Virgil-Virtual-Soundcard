@@ -44,8 +44,43 @@ list was empty again. mDNS: the claim probed at 0.07, 0.32 and 0.57 s and
 announced at 0.82 and 1.82 s, the bund 0.1 s behind it, `b.64=1` and
 `b.64=2` at once, and goodbyes for the bund and the claim at the delete.
 
-Still to do for transmit: Dante Controller making a flow on vd-virgil at
-the shop, and AVIOAO2 playing it.
+### Shop check 7m: a multicast flow on vd-virgil (Elite1, 2026-12-14 14:39, run remotely)
+
+Kit 7m (the Virgil check with a step 5 and `-MulticastOnly`) ran over SSH
+(`-Unattended`; step 5 waits for a file made over SSH), Dante Controller on
+Elite1 through Remote Desktop. AVIOAO2 CH1 was already routed to vd-virgil
+TX 1 (unicast) from check 6e.
+
+- Dante Controller's multicast button on vd-virgil's Transmit tab offered
+  "up to 8 channels per flow"; TX 1 and TX 2 made "Multicast Flow 64: TX 1,
+  TX 2". Virgil logged `multicast flow 64 sends transmit channel(s) [1, 2]
+  to 239.255.19.68:4321`, and the routes file gained `multicast 64 1,2`.
+- AVIOAO2 moved CH1 to the flow by itself, and CH2 routed to TX 2 joined
+  it: both "Connected (multicast)". AVIOAO2's Latency tab for the flow:
+  setting 1 ms, average 2.8 ms, peak 3.1 ms, 0 late in 2 minutes (as for
+  unicast at Virgil's 1 ms in the earlier checks).
+- 10 s of the group (30,133 packets, 3001/s): all from Elite1 to
+  239.255.19.68:4321, IP TTL 32, DSCP 46 (Windows kept it), 113-byte
+  datagrams, every packet 16 frames after the one before, largest gap
+  2.7 ms. Placed by their timestamps, TX 1 holds 250 Hz and TX 2 500 Hz at
+  -20.0 dBFS with everything else below -103 dBFS, a click every 48,000
+  frames: the kit's signal, unchanged.
+- mDNS: `b.64=1` and `b.64=2` in the chan TXT at once; the claim of
+  `68.19.255.239.in-addr.local` and the bund probed three times and
+  announced at 0.9 s; TTL-0 records for both at the delete.
+- Deleting the flow in Dante Controller warned that AVIOAO2 was receiving
+  it; after Yes, AVIOAO2 asked for unicast flows 5 ms after the goodbyes
+  and showed "Connected (unicast)"; the routes file lost the line. CH2's
+  route was removed again afterwards.
+
+Found: the `b.<flow>` keys go out about a second before the bund is
+announced, and in that second AVIOAO2 sets up a unicast flow for the
+channel, which it stops when the bund comes. The AVIO announces its chan
+TXT and bund together; we should hold the keys until the bund is announced.
+
+The capture is `captures/owner-shop/elite1-2026-12-14-dc-multicast-flow-on-vd-virgil.pcapng`.
+Dante Controller and vd-virgil share Elite1, so their ARC exchange went
+over loopback and is not in it.
 
 ## M6: C interface and the Virgil swap (bench done, 2026-12-09)
 

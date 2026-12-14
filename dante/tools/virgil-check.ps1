@@ -33,8 +33,12 @@ param(
     [ValidateRange(2, 16)] [int]$Channels = 8,
     [switch]$NoCapture,
     [switch]$NoFirewallRule,
-    # No questions and no Explorer window: for running it over SSH.
-    [switch]$Unattended
+    # No questions and no Explorer window: for running it over SSH. Step 5
+    # then waits for a file go-multicast in the results folder instead of
+    # Enter.
+    [switch]$Unattended,
+    # Only step 5 (a multicast flow), not the restarts of steps 1 to 4.
+    [switch]$MulticastOnly
 )
 
 $ErrorActionPreference = 'Continue'
@@ -97,6 +101,19 @@ function Ask([string]$question) {
     $answer = Read-Host $question
     Add-Content -Path $log -Value "$question $answer" -Encoding utf8
     return $answer
+}
+
+# Waits for Enter, or when unattended for the file $flag in the results
+# folder (made over SSH once the step is done), showing Virgil's log.
+function Wait-Go([string]$question, [string]$flag) {
+    if (-not $Unattended) { $null = Ask $question; return }
+    $path = Join-Path $out $flag
+    Say "  Unattended: waiting for $flag in the results folder."
+    while (-not (Test-Path $path)) {
+        Start-Sleep -Milliseconds 500
+        Show-VirgilLog
+        if ($script:proc.HasExited) { return }
+    }
 }
 
 # Ends the check after a problem, as the trap above does.
@@ -405,6 +422,8 @@ try {
     Say ("Its transmit channels carry: " + ((1..$top | ForEach-Object { "TX $_ $(250 * $_) Hz" }) -join ', ') + ',')
     Say 'each with a click once a second. KEEP SPEAKER AND HEADPHONE VOLUME LOW.'
     Say ''
+    $heard1 = $heard2 = $heard3 = $heard4 = $menu = ''
+    if (-not $MulticastOnly) {
     Say 'Step 1, in Dante Controller (on this or any computer on this network):'
     Say "  Wait for $Name to show up (a minute or two), then route $Name TX 1 -> AVIOAO2-2fc3a0 CH1"
     Say '  (it replaces the old route from vd-test) and listen to AVIOAO2 CH1.'
@@ -450,6 +469,21 @@ try {
     "with 1 ms: $heard1", "with 6 ms: $heard2", "with 1 ms again: $heard3",
     "latency menu set 2 ms: $menu", "heard at 2 ms: $heard4" |
         Set-Content -Path (Join-Path $out 'answers.txt') -Encoding ascii
+    }
+
+    Say ''
+    Say "Step 5, a multicast flow, in Dante Controller: double-click $Name, open its Transmit tab, click"
+    Say '  the multicast flow button (the fourth in the toolbar), tick TX 1 and TX 2 and Create. Then route'
+    Say "  $Name TX 2 -> AVIOAO2-2fc3a0 CH2 and listen to AVIOAO2 CH2 (500 Hz): the AVIO takes it from"
+    Say '  the multicast flow, and the routing view says so when you hover over the route.'
+    Wait-Go 'Press Enter when the flow and the route are made' 'go-multicast'
+    Start-Sleep -Seconds 10
+    Show-Listen ((Get-Date) - $start).TotalSeconds
+    Save-MediaSample 'multicast'
+    $heard5 = Ask 'Do you hear the 500 Hz tone from AVIOAO2 CH2? [y/n]'
+    "with 1 ms: $heard1", "with 6 ms: $heard2", "with 1 ms again: $heard3",
+    "latency menu set 2 ms: $menu", "heard at 2 ms: $heard4", "multicast TX 2 heard: $heard5" |
+        Set-Content -Path (Join-Path $out 'answers.txt') -Encoding ascii
     Say "  - Tesira, if it is there: route $Name TX 3 and TX 4 to two of the Tesira's Dante inputs, and two of"
     Say "    its Dante outputs to $Name RX 3 and RX 4. If the Tesira's design passes those"
     Say '    inputs to those outputs, this window shows TX 3 and TX 4 coming back.'
@@ -479,7 +513,7 @@ try {
     $null = Save-Page '/api/diagnostics/report' 'diagnostics-report.txt'
     $null = Save-Page '/api/config' 'config.json'
     Stop-Virgil
-    Say "Heard from AVIOAO2 CH1: with 1 ms '$heard1', with 6 ms '$heard2', with 1 ms again '$heard3', at 2 ms '$heard4'."
+    Say "Heard from AVIOAO2 CH1: with 1 ms '$heard1', with 6 ms '$heard2', with 1 ms again '$heard3', at 2 ms '$heard4'; multicast on CH2: '$heard5'."
     $routes = Join-Path $out "state\$Name.routes"
     if (Test-Path $routes) {
         Say "${Name}'s saved receive routes:"

@@ -213,6 +213,19 @@ Facts from the field:
   then `2@AVIOAI2-61b6ac._netaudio-bund` (the flow named by CH1's `b.2=1`),
   which AVIOAI2 answered 0.1 s later; AVIOAO2's flow list then held the
   bund's address and port [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-audio.pcapng`.
+* A receiver moves an existing subscription to a multicast flow by itself,
+  and back. AVIOAO2 received vd-virgil TX 1 by unicast (flow 1) when
+  Dante Controller made multicast flow 64 of TX 1 and TX 2 on vd-virgil.
+  When TX 1's chan TXT gained `b.64=1`, AVIOAO2 asked for
+  `64@vd-virgil._netaudio-bund` within 2 ms and sent a 0x0100 for TX 1
+  (a second unicast flow); when the bund was announced 0.93 s later it
+  stopped that flow (0x0101) the same millisecond and received the
+  multicast flow; Dante Controller then showed "Connected (multicast)" for
+  it and for TX 2, routed afterwards. When the flow was deleted, AVIOAO2
+  sent a 0x0100 for both channels 5 ms after the bund's and the claim's
+  TTL-0 records (from a new source port), and Dante Controller showed
+  "Connected (unicast)". Before deleting, Dante Controller warned that
+  AVIOAO2 was receiving from the flow [cap] `captures/owner-shop/elite1-2026-12-14-dc-multicast-flow-on-vd-virgil.pcapng`.
 
 ## 3. ARC request/response header (UDP 4440)
 

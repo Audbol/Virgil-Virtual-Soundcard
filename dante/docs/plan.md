@@ -159,8 +159,11 @@ released Virgil answering Dante Controller's 0x2201/0x2200/0x2202, the
 family our device gets (`docs/protocol-facts.md`).
 
 Steps, transmit first (everything it needs is recorded). Steps 1 to 4 are
-built and passed the bench on 2026-12-14 (`docs/progress.md`); the shop
-test of step 4 is next.
+built, passed the bench and passed at the shop on 2026-12-14 (AVIOAO2
+received vd-virgil's flow; `docs/progress.md`, check 7m). Left from them:
+hold the `b.<flow>` keys until the bund is announced, as the AVIO does
+(AVIOAO2 makes a needless unicast flow for a second otherwise). Receive
+(step 5) is next.
 
 1. dante-proto `arc`: parse 0x2201 and 0x2202, write their answers and a
    transmit flow record in 0x2200. Unit tests against the recordings, fuzz
