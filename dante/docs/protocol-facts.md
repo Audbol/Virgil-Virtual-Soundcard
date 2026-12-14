@@ -274,7 +274,7 @@ Requests with protocol 0x2809/0x280C/0x280F must be answered with the same id
 | 0x2000 | tx channels, paged (layout below) | [na] `core/parser.rs`, `core/parser/audio.rs` |
 | 0x2010 | tx friendly names, paged (layout below) | [na] `core/parser.rs` |
 | 0x2013 | set tx channel name | [na] `commands/mod.rs`, `commands/device.rs` |
-| 0x2200 | transmit (multicast) flow operations. **NEEDS CAPTURE**: 0x2201/0x2202 bodies | [na] `endpoint_control/mod.rs` |
+| 0x2200 | transmit flow list; 0x2201 create and 0x2202 delete a multicast transmit flow, protocol 0x2729 (below) | [na] `endpoint_control/mod.rs`, [vcap] `captures/owner-shop/elite1-2026-12-14-dc-multicast-flow-virgil-pi4.pcapng` |
 | 0x2600 | transmit (multicast) flow list, protocol 0x2809 (below) | [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-flow.pcapng` |
 | 0x2601 | create a multicast transmit flow, protocol 0x2809 (below) | [cap] same |
 | 0x2602 | delete a multicast transmit flow, protocol 0x2809 (below) | [cap] same |
@@ -775,6 +775,50 @@ AVIOAI2-61b6ac CH1 to an AVIOAO2 channel while AVIOAI2 had flow 2 with CH1
   239.255.34.207, the group of AVIOAI2's flow; and at 108 (0x6c) `00 01 00
   02 00 00 01 00`. After the route was
   removed: 22 bytes, 16 = 0x02 0x00.
+
+### 0x2201, 0x2202 and 0x2200 with a multicast flow (protocol 0x2729)
+
+Dante Controller uses these for a device whose 0x1000 capability word lacks
+bit 0x1000 (ours and released Virgil's, 0x0030); for the AVIO it uses 0x2601
+(above). From Dante Controller on Elite1 to Virgil-CSL-PI4 (released Virgil
+on a Raspberry Pi, 192.168.8.245, 0x1000 reporting 64 transmit flows),
+making a flow of TX 1 and TX 2 and deleting it 26 s later [vcap] `captures/owner-shop/elite1-2026-12-14-dc-multicast-flow-virgil-pi4.pcapng`.
+Offsets are from the start of the packet.
+
+* 0x2201 request, 60 bytes, the layout netaudio builds [na]
+  `commands/flows.rs` (`build_fixed_multicast_flow`): 10 = 0x0101, 12 =
+  0x0010, 14 = 0x0080, 16 = 0x0040 (the flow number: 64, the last of the 64
+  transmit flows the device reports), 18 = 0x0002 (netaudio's
+  FLOW_FLAG_PERSISTENT), 20 to 27 zero (sample rate and encoding: the
+  device's own), 28 = 0 (no addresses given), 30 = 2 (channels), 32 =
+  0x0001 and 34 = 0x0002 (the channels), 36 = 0x0028 (pointer to a block),
+  at 40 (0x28) the block: 0x0A, zeros (frames per packet 0 at 48, no label
+  at 50), 0x0001 at 56 (media class).
+* Dante Controller 4 on the owner's PC sent the same to vd-home (2
+  channels, 64 transmit flows) with 0x0000 at 14 [cap] `captures/owner-pc/owner-pc-2026-12-14-dc-creates-flow-on-vd-home.pcapng`.
+* Answer, 16 bytes, result 0x0001: 10 = 0x0001, 12 = 0x0000, 14 = 0x0040
+  (the flow number).
+* 0x2200 answer with the flow, 104 bytes: capacity 16 at 10, count 1 at 11,
+  pointer 0x0050 at 12, the other 15 pointers zero; at 44 the flow's name
+  `64_0` NUL (padded to 52); at 52 an address `80 02 10 e1 ef ff b8 e0`
+  (port 4321, 239.255.184.224); at 60 a block: 0x0A, 0x0001 at 62, zeros at
+  64 and 66, 0x0010 at 68 (16 frames per packet), 0x002C at 70 (pointer to
+  the name), zeros to 79; at 80 the record: 0x0040 (flow), 0x0002 (the
+  request's flags), 0x0000BB80 (48000), 0x0000, 0x0018 (24 bits), 0x0001,
+  0x0002 (channels), 0x0034 (pointer to the address), 0x0001 0x0002 (the
+  channels), 0x003C (pointer to the block). These are the fields netaudio's
+  responder writes for a transmit flow [na] `endpoint_control/mod.rs`
+  (`flows`), with the request's flags at record + 2 where netaudio writes 1,
+  and zero (no receiver) for its receiver name pointers.
+* 0x2202 request, 16 bytes: 10 = 0x0001, 12 = 0x0000, 14 = 0x0040 (the
+  flow). Answer: the 10-byte header, result 0x0001. The 0x2200 that
+  followed was the 44-byte answer without flows.
+* At the creation the Pi asked four times, 0.4 s apart, for
+  `224.184.255.239.in-addr.local` (the group, reversed), then answered it
+  three times with an A record of its own address (TTL 120, with a TXT
+  record of its own besides). Its channels' chan TXT gained `b.64=1` (TX 1)
+  and `b.64=2` (TX 2): the flow number and the channel's slot in it. It sent
+  no `_netaudio-bund` record in the 100 s recorded (nobody asked for one).
 
 ### 0x2200 and 0x3200 flow lists
 
