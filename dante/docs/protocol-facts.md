@@ -329,6 +329,13 @@ Released Virgil 0.8.7 answers 44 bytes [vcap] `virgil-0.8.7-m3-control-{4,64}ch.
 | 28, 30 | 1, 1 | 1, 1 | constant |
 | 32–43 | zero | zero | |
 
+AVIOAI2-61b6ac (2 tx, 0 rx) answers 48 bytes to Dante Controller's Network
+View (protocol 0x27FF) [cap]
+`captures/owner-shop/elite1-2026-12-14-dc-sets-avio-latency.pcapng`: 10 =
+0x0DF9, 12 = 2, 14 = 0, 16 = 0, 18 = 2, 20 = 0, 22 = 2, 24 = 0, 26 = 2, 28 =
+1, 30 = 1, zero from 32 to 47. Bit 0x0100 of 0x0DF9 changes how Dante
+Controller reads a device (section 2, 0x1100, the latency notes).
+
 ### 0x1002 device name
 
 The response carries the name at offset 10, NUL-terminated. netaudio's parser
@@ -434,12 +441,32 @@ Released Virgil 0.8.7 answers 99 bytes [vcap]: offsets 10–15 zero; 16 →
 * The AVIO's 0x1100 answer at both latencies [cap] same: 0x8204 1 ms, 0x8205
   and 0x8301 the latency set, 0x8302 20.3125 ms (20,312,500), 0x8306 1 ms;
   inline 0x0201 = 1, 0x0210 = 0x0211 = 0x0310 = 0x0311 = 16 (unchanged at 2
-  ms), 0x0303 = 0, 0x0022 = 1, 0x0063 = 1; 0x8021 = 0; 0x8218, 0x8219 and
-  0x00F0 as unknown rows (0, id). The answer's entries have the same form as
+  ms), 0x0303 = 0, 0x0022 = 1, 0x0063 = 1; 0x8021 = 0; 0x8060 = 0xEF450000
+  (as an IPv4 address, 239.69.0.0); 0x8218, 0x8219 and 0x00F0 as unknown
+  rows (0, id). The answer's entries have the same form as
   the 0x1101 entries (the ids and inline values above, u32 values behind the
   offsets of ids with bit 0x8000).
 * Dante Controller's Network View polls from another socket (UDP port 62169
   on Elite1) with protocol id 0x27FF [cap] same.
+* Dante Controller 4.16 on the owner's PC, our device on the same PC
+  (2026-12-14) [cap] `captures/owner-pc/owner-pc-2026-12-14-dc-latency-menu-vd-home.pcapng`: with 0x0201 = 1, 0x8204 = 1 ms, 0x8302 =
+  20.3125 ms, 0x8306 = 1 ms, 0x0311 = 32, 0x0303 = 0, 0x8021 = 0, 0x0022 =
+  0x0063 = 1 answered as well (the AVIO's values), its Device Config enabled
+  the latency menu with 1.0, 2.0, 4.0 and 5.0 msec and the warning "This
+  device is using a custom latency" at 4 ms. Choosing 2 ms, then 1 ms, asked
+  "Are you sure you want to change the latency of vd-home from 4 msec to 2
+  msec?" and, after Yes, showed the new value, but sent no 0x1101 and nothing
+  else to the device: no request reached its ARC, cmc or control sockets
+  (its trace), and a loopback recording of all traffic at the time held
+  nothing else from Dante Controller [hw] (its screen; the full loopback
+  recording is not kept, as it held other programs' traffic). The same with
+  capability words (0x1000 offset 10) 0x00F9, 0x0430 and 0x0830 instead of
+  our 0x0030 [hw] (same screen, device traces).
+* With capability bit 0x0100 set (0x0D30 or 0x0DF9, the AVIO's word),
+  Dante Controller asked our device 0x1000, 0x1102 and 0x1003 over and over,
+  read no properties, and showed "Error: Cannot retrieve Device Latency."
+  [cap] `captures/owner-pc/owner-pc-2026-12-14-capability-0df9-loop.pcapng`; our 0x1102 answer was the result and two zero bytes. What a
+  device with that bit answers to 0x1102 and 0x1003 is **NEEDS CAPTURE**.
 * 0x1101 sets the latency: the result word, a 22-byte preamble
   `05 04 82 05 00 20 02 11 00 04 83 01 00 24 03 10 00 04 83 02 83 06`, then the
   latency in ns (u32) twice [na] `commands/mod.rs` (`LATENCY_SET_PREAMBLE`),

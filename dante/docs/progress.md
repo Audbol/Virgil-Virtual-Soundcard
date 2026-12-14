@@ -427,8 +427,14 @@ repository). The owner ran it at the shop with the loop cable in.
 - Dante Controller's latency change: recorded at the shop on 2026-12-14
   (it sends 0x1101 to the device, `docs/protocol-facts.md`). vd-virgil
   now reads the entries of 0x1101, so it takes Dante Controller's form as
-  well as netaudio's, and answers as the AVIO does. Next: find what makes
-  Dante Controller send it to vd-virgil; on the owner's PC it sent nothing.
+  well as netaudio's, and answers as the AVIO does. On the owner's PC
+  (2026-12-14) Dante Controller enables its latency menu once the minimum
+  and maximum are answered, but still sends nothing to our device; with the
+  AVIO's capability bit 0x0100 it reads the device through 0x1102 and 0x1003
+  instead and fails. Next: a recording of Dante Controller reading an AVIO
+  from the start (its 0x1102 and 0x1003 answers). Until then the minimum and
+  maximum stay unanswered, so the menu stays disabled rather than doing
+  nothing.
 
 ### Recordings for M7 (2026-12-14, Elite1)
 
