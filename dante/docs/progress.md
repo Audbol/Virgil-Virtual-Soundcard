@@ -5,6 +5,58 @@ hardware, captures or a machine this session did not have.
 
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
+### Step 6: 128 channels each way (bench, 2026-12-14)
+
+The netns pair in WSL2 Ubuntu 24.04 (vd-a 10.77.0.1, vd-b 10.77.0.2), two
+`sine` devices on TAI (`--no-ptp`), 48 kHz, 24 bits, 32 frames per packet,
+8 channels per flow, receive latency 4 ms, 1 ms tick. Nothing in the code
+changed: 128 channels already worked. The PC was about 45 % busy with
+other work throughout, so every figure below was taken in the same hour.
+
+| Test | Result |
+|---|---|
+| 128 × 128 both ways, 2 minutes, every sample checked | **pass.** 16 flows each way, 2.80 M packets each way. 714 M samples checked: 0 wrong. One stall of the VM at 100 s, in both devices at once (they woke 1.7 and 2.7 ms late; the oldest packet was 5.1 ms old against the 4 ms latency), dropped 32 and 35 packets as late; no other late packets or gaps after the start. Otherwise the oldest packet was 2.4 to 2.6 ms old. |
+| CPU, 128 × 128, library only | **pass:** 17.8 and 17.5 %, 17.9 and 19.7 % per process (two runs), where released Virgil 0.8.7 measured **28.0 and 29.9 %** at 64 × 64 in the same hour (`tools/baseline.sh 40 64`; 25.8 and 26.2 % in M0). With the test signal and the checker running: 23.3 and 23.1 %. |
+| 256 × 256, library only (samples not checked) | flows up: 32 each way, 1.7 M packets each way in 40 s, 33.1 and 32.8 % per process. |
+
+The plan's acceptance, "at or below the 64 ch CPU of today", reads against
+its targets table, where "today" is released Virgil 0.8.x.
+
+CPU, library only (`--no-sine --no-check`), 40 s runs, % of one core:
+
+| | 64 ch | 128 ch | 256 ch |
+|---|---|---|---|
+| Both ways, each process | 10.7, 10.7 | 17.5 to 19.7 | 32.8, 33.1 |
+| One way, sender | 9.0, 8.9 | 14.3, 14.0 | |
+| One way, receiver | 4.8, 4.8 | 6.9, 6.9 | |
+
+M4 recorded 7.7 % and 3.9 % for 64 channels one way. Its code (8bae094),
+built and run in the same hour alternately with today's, measured 8.9 and
+8.6 % (sender) and 4.7 and 4.5 % (receiver); today's 8.9 and 8.8 %, 4.7 and
+4.7 %. The rise is the busy PC, not the code.
+
+Where the audio thread's time goes at 128 × 128 (timed inside the thread,
+a change not kept), in points of one core: `sendmmsg` 10.1, `recvmmsg` 3.2,
+our own work 5.0 (clearing the receive ring ahead 0.65, decoding into the
+ring 2.1, reading the ring and encoding 2.2, publishing the counters
+0.01). On veth the sender's call also runs the receiving side's network
+stack, so on real Ethernet the sender pays less. Packets set the cost, not
+our code; fewer system calls (plan lever 3, one receive socket for every
+flow) would save some of the 3.2.
+
+Limits found: a device takes at most 32 transmit flows by default
+(`max_tx_flows`, a socket each). Receivers asking 8 channels per flow can
+take 256 channels; AVIOs, which take 2 per flow, would reach the limit at
+64. Receiving takes at most 64 flows (`MAX_RX_FLOWS`): 128 channels from
+two-channel flows, 512 from eight-channel ones.
+
+To run it:
+
+    sudo tools/audio-bench.sh pair 128 120 --no-ptp                        # checked, both ways
+    sudo tools/audio-bench.sh pair 128 40 --no-ptp --no-sine --no-check    # CPU
+    sudo ONEWAY=1 tools/audio-bench.sh pair 128 40 --no-ptp --no-sine --no-check
+    sudo tools/baseline.sh 40 64                                           # released Virgil
+
 ### Shop check 7r: vd-virgil receives AVIOAI2's multicast flow (Elite1, 2026-12-14 15:37, run remotely)
 
 Kit 7r (step 6 and `-ReceiveOnly`; unattended it waits for a go-receive
