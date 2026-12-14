@@ -5,6 +5,41 @@ hardware, captures or a machine this session did not have.
 
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
+### Shop check 7r: vd-virgil receives AVIOAI2's multicast flow (Elite1, 2026-12-14 15:37, run remotely)
+
+Kit 7r (step 6 and `-ReceiveOnly`; unattended it waits for a go-receive
+file) over SSH, Dante Controller through Remote Desktop. AVIOAO2 CH1 was
+still routed to vd-virgil TX 1 by unicast, and AVIOAO2's output CH1 is
+cabled into AVIOAI2's input CH1.
+
+- Dante Controller made "Multicast Flow 2: CH1,CH2" on AVIOAI2 ("supports
+  up to 2 channels per flow"); its bund: 239.255.109.137:4321, fpp 16.
+- Routing AVIOAI2 CH1 -> vd-virgil RX 1 and CH2 -> RX 2: vd-virgil joined
+  the group (IGMPv3) 0.33 s after looking up CH1 and sent AVIOAI2 no flow
+  request; Dante Controller showed "Connected (multicast)" for both.
+- RX 1 heard vd-virgil's own TX 1 (250 Hz) back through AVIOAO2, the cable
+  and AVIOAI2's multicast flow: -42.7 dBFS, steady, 0 gaps, 11.58 ms round
+  trip. RX 2 silent (nothing on AVIOAI2's input CH2).
+- The group's packets at Elite1 over 10 s: 30,065 (3001/s) from port
+  61440, TTL 32, DSCP 46, 113-byte UDP, at most 2.2 ms apart.
+- Deleting the flow while routed: AVIOAI2 sent its chan TXTs without `b.2`
+  1.08 s after the TTL-0 for its group claim; in that millisecond vd-virgil
+  asked AVIOAI2 for a unicast flow (0x0100, answered) and left the group;
+  Dante Controller showed "Connected (unicast)" and RX 1 kept the tone with
+  the same 11.58 ms round trip. Dante Controller gave no warning at the
+  delete (it did for AVIOAO2): our 0x3200 receive flow list is empty.
+- Routes and flows put back: vd-virgil unrouted, AVIOAI2 has no multicast
+  flow, AVIOAO2 CH1 <- vd-virgil TX 1 as before.
+- Virgil's diagnostics over the 12 minutes: one 1.3 ms network gap at
+  15:40:48, with a 2.7 ms stall of the computer in the same millisecond
+  (unicast by then), and 4 packets up to 5.0 ms old (receive latency 4 ms).
+
+To do from it: fall back when the group claim's TTL-0 comes (1 s sooner
+than the chan TXT); 0x3200 receive flow records, so Dante Controller knows
+what vd-virgil receives (needs a recording of a receiver's 0x3200 answer
+with flows, from released Virgil). The capture is
+`captures/owner-shop/elite1-2026-12-14-vd-virgil-receives-avio-multicast.pcapng`.
+
 ### Receive (step 5, bench done 2026-12-14)
 
 - Discovery reads a chan TXT's `b.<flow>=<slot>` (`ChanInfo::bundle`) and

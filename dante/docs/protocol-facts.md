@@ -233,6 +233,18 @@ Facts from the field:
   it was in the flow sent vd-virgil none, only a query for TX 2's chan
   record [cap] `captures/owner-shop/elite1-2026-12-14-dc-multicast-flow-on-vd-virgil.pcapng`. The packets reach a host once it has joined the
   group (section 5) with IGMP [std] RFC 3376.
+* A two-channel AVIO flow: Dante Controller made flow 2 of CH1 and CH2 on
+  AVIOAI2-61b6ac (15:38). CH1's chan TXT gained `b.2=1` and CH2's `b.2=2`;
+  the bund TXT had `nchan=2`, `fpp=16`, `a.0=239.255.109.137`, `p.0=4321`
+  (the group whose claim it had announced at the creation before, as
+  above; it announced `91.112.255.239.in-addr.local` now). At the delete
+  (15:40:01.97) it sent TTL 0 for `137.109.255.239.in-addr.local`, and its
+  chan TXTs without the `b.2` keys followed 1.08 s later; no TTL-0 record
+  for the bund came, and the cached bund was asked for again from 96 s
+  after its last answer, as RFC 6762 section 5.2 has a cache do. Dante
+  Controller deleted the flow without a warning while vd-virgil, whose
+  0x3200 receive flow list is empty, received it; it had warned when
+  AVIOAO2 received vd-virgil's flow [cap] `captures/owner-shop/elite1-2026-12-14-vd-virgil-receives-avio-multicast.pcapng`.
 
 ## 3. ARC request/response header (UDP 4440)
 
@@ -1114,6 +1126,9 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
   3000 a second, each media time 16 samples after the one before. They
   reached Elite1 once it had joined the group, and stopped with the 0x2602
   delete [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-audio.pcapng`.
+  Its flow of CH1 and CH2 to 239.255.109.137: 3001 packets a second from
+  port 61440, IP TTL 32, DSCP 46, 113-byte UDP datagrams (9 + 16 frames × 2
+  channels × 3 bytes), at most 2.2 ms apart in 10 s [cap] `captures/owner-shop/elite1-2026-12-14-vd-virgil-receives-avio-multicast.pcapng`.
 * The packet is 9 bytes of header plus whole frames; a frame is one sample per
   slot of the flow. netaudio rejects an empty payload, a partial frame and
   datagrams over 65,507 bytes [na] `native_audio/mod.rs` (`Packet::decode`).

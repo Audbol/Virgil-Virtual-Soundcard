@@ -162,8 +162,11 @@ Steps, transmit first (everything it needs is recorded). Steps 1 to 4 are
 built, passed the bench and passed at the shop on 2026-12-14 (AVIOAO2
 received vd-virgil's flow; `docs/progress.md`, check 7m). The `b.<flow>`
 keys now wait for the bund's first announcement, as from the AVIO. Step 5
-(receive) is built and passed the bench the same day; its shop test
-(vd-virgil receiving AVIOAI2's flow) is next, then step 6.
+(receive) is built, passed the bench and passed at the shop the same day
+(vd-virgil received AVIOAI2's flow and fell back to unicast at its delete;
+check 7r). Step 6 is next. Left from step 5: fall back on the group
+claim's goodbye, a second sooner; 0x3200 receive flow records (needs a
+recording of released Virgil's 0x3200 with flows).
 
 1. dante-proto `arc`: parse 0x2201 and 0x2202, write their answers and a
    transmit flow record in 0x2200. Unit tests against the recordings, fuzz

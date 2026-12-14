@@ -33,12 +33,14 @@ param(
     [ValidateRange(2, 16)] [int]$Channels = 8,
     [switch]$NoCapture,
     [switch]$NoFirewallRule,
-    # No questions and no Explorer window: for running it over SSH. Step 5
-    # then waits for a file go-multicast in the results folder instead of
-    # Enter.
+    # No questions and no Explorer window: for running it over SSH. Steps 5
+    # and 6 then wait for a file go-multicast or go-receive in the results
+    # folder instead of Enter.
     [switch]$Unattended,
-    # Only step 5 (a multicast flow), not the restarts of steps 1 to 4.
-    [switch]$MulticastOnly
+    # Only steps 5 and 6 (multicast flows), not the restarts of steps 1 to 4.
+    [switch]$MulticastOnly,
+    # Only step 6 (receiving an AVIO's multicast flow).
+    [switch]$ReceiveOnly
 )
 
 $ErrorActionPreference = 'Continue'
@@ -285,6 +287,10 @@ function Save-MediaSample([string]$tag) {
     [void]$filters.Add(@('vd-udp', '-i', $ip, '-t', 'UDP'))
     [void]$filters.Add(@('vd-ptp', '-t', 'UDP', '-p', '319'))
     [void]$filters.Add(@('vd-ptp-general', '-t', 'UDP', '-p', '320'))
+    # Multicast flows' audio (to a group, not our address) and our group
+    # joins (IGMP, protocol 2).
+    [void]$filters.Add(@('vd-multicast', '-t', 'UDP', '-p', '4321'))
+    [void]$filters.Add(@('vd-igmp', '-t', '2'))
     if (Start-Capture (Join-Path $out "media-$tag.etl") $filters 128) {
         Say '  Recording 10 s of the audio packets...'
         Start-Sleep -Seconds 10
@@ -422,8 +428,8 @@ try {
     Say ("Its transmit channels carry: " + ((1..$top | ForEach-Object { "TX $_ $(250 * $_) Hz" }) -join ', ') + ',')
     Say 'each with a click once a second. KEEP SPEAKER AND HEADPHONE VOLUME LOW.'
     Say ''
-    $heard1 = $heard2 = $heard3 = $heard4 = $menu = ''
-    if (-not $MulticastOnly) {
+    $heard1 = $heard2 = $heard3 = $heard4 = $heard5 = $menu = ''
+    if (-not ($MulticastOnly -or $ReceiveOnly)) {
     Say 'Step 1, in Dante Controller (on this or any computer on this network):'
     Say "  Wait for $Name to show up (a minute or two), then route $Name TX 1 -> AVIOAO2-2fc3a0 CH1"
     Say '  (it replaces the old route from vd-test) and listen to AVIOAO2 CH1.'
@@ -471,6 +477,7 @@ try {
         Set-Content -Path (Join-Path $out 'answers.txt') -Encoding ascii
     }
 
+    if (-not $ReceiveOnly) {
     Say ''
     Say "Step 5, a multicast flow, in Dante Controller: double-click $Name, open its Transmit tab, click"
     Say '  the multicast flow button (the fourth in the toolbar), tick TX 1 and TX 2 and Create. Then route'
@@ -484,6 +491,19 @@ try {
     "with 1 ms: $heard1", "with 6 ms: $heard2", "with 1 ms again: $heard3",
     "latency menu set 2 ms: $menu", "heard at 2 ms: $heard4", "multicast TX 2 heard: $heard5" |
         Set-Content -Path (Join-Path $out 'answers.txt') -Encoding ascii
+    }
+
+    Say ''
+    Say "Step 6, receiving a multicast flow, in Dante Controller: double-click AVIOAI2-61b6ac, open its"
+    Say '  Transmit tab, click the multicast flow button (the fourth in the toolbar), tick CH1 and CH2 and'
+    Say "  Create. Then route AVIOAI2-61b6ac CH1 -> $Name RX 1 and CH2 -> RX 2: $Name takes them from"
+    Say '  the multicast flow (hovering over the route shows "Connected (multicast)"). With AVIOAO2 CH1'
+    Say "  cabled into AVIOAI2 CH1, this window shows $Name TX 1 coming back on RX 1."
+    Wait-Go 'Press Enter when the flow and the routes are made' 'go-receive'
+    Start-Sleep -Seconds 10
+    Show-Listen ((Get-Date) - $start).TotalSeconds
+    $null = Save-Page '/api/status' 'status-receive.json'
+    Save-MediaSample 'receive'
     Say "  - Tesira, if it is there: route $Name TX 3 and TX 4 to two of the Tesira's Dante inputs, and two of"
     Say "    its Dante outputs to $Name RX 3 and RX 4. If the Tesira's design passes those"
     Say '    inputs to those outputs, this window shows TX 3 and TX 4 coming back.'
