@@ -370,6 +370,31 @@ with Dante Controller 4.16 open there and WSL's adapter disabled:
 - Mute Status showed "Unmuted" while vd-virgil was muted waiting for a
   clock (no PTP leader at home), as at the shop.
 
+### Virgil check 6e (Elite1, 2026-12-14 afternoon, run remotely)
+
+Kit 6e (44d7d86) is check 6d plus a step 4: Dante Controller's latency
+menu on vd-virgil. Run from the owner's PC: the kit over SSH (Tailscale,
+`-Unattended`), Dante Controller on Elite1 through Remote Desktop.
+
+- Dante Controller on Elite1 showed vd-virgil's Device Latency enabled
+  (4.0 msec, choices 0.5, 1, 2, 4, 5); 2.0 msec and Yes changed it, the
+  custom-latency warning went, and Virgil logged "a controller set the
+  latency to 2000 us"; the routes file kept `latency 2000000 4000000`.
+  The 0x1101 itself is not in the recording: Dante Controller ran on the
+  same PC, so it went over loopback, which pktmon's NIC capture misses.
+- AVIOAO2-2fc3a0 had no routes (since the multicast test that morning), so
+  steps 1 to 3 had nothing to play and the unattended run answered no
+  questions. Routed afterwards (AVIOAO2 CH1 <- vd-virgil TX 1): green, and
+  its Latency tab showed "vd-virgil @ 2 msec", average 3.3 ms, peak 3.7 ms,
+  late 0 over 30 s (early packets count as setting plus earliness, as in
+  run 7).
+- Run over SSH, the sending thread woke late more often than in 6d at the
+  console: over 0.5 ms 188,336 times (6d: 34,308), over 2 ms 7 (6d: 0),
+  worst 2.9 ms (6d: 1.9 ms), all within the 6 ms transmit latency, 0 late
+  sends. Whether the SSH session or the Remote Desktop session (or the
+  owner's Chrome Remote Desktop running on Elite1) made it worse is not
+  known.
+
 ### Virgil check 6d (Elite1, 2026-12-14 morning)
 
 Kit 6d: check 6 on the build with the Windows scheduling and the id
