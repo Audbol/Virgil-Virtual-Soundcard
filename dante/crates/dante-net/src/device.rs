@@ -335,6 +335,9 @@ pub struct Device {
     published_latency: u32,
     /// Multicast flows as last published (bund instances, group claims).
     published_bundles: Vec<MulticastFlow>,
+    /// New multicast flows whose `b.<flow>` keys wait for their bund
+    /// instance's first announcement.
+    held_bundles: Vec<u16>,
     /// Multicast flows whose group another device claimed: they move to
     /// another group.
     group_conflicts: Vec<u16>,
@@ -814,6 +817,7 @@ impl Device {
             published: Vec::new(),
             published_latency: control.latency_ns(),
             published_bundles: Vec::new(),
+            held_bundles: Vec::new(),
             group_conflicts: Vec::new(),
             control,
             stats: Stats::default(),
@@ -1378,6 +1382,7 @@ impl Device {
         self.published = self.control.tx().iter().map(|t| t.name.clone()).collect();
         self.published_latency = self.control.latency_ns();
         self.published_bundles = self.control.multicast().to_vec();
+        self.held_bundles.clear();
         Ok(())
     }
 
@@ -1405,26 +1410,75 @@ impl Device {
             if old.contains(flow) {
                 continue;
             }
-            if let Ok(txt) = record.bund_txt(bundle) {
-                let _ = self.responder.add_service(
-                    &discovery::bund_label(flow.flow, &device),
-                    &discovery::BUND,
-                    record.dbc_port,
-                    &txt,
-                    now,
-                );
-            }
+            let added = record.bund_txt(bundle).is_ok_and(|txt| {
+                self.responder
+                    .add_service(
+                        &discovery::bund_label(flow.flow, &device),
+                        &discovery::BUND,
+                        record.dbc_port,
+                        &txt,
+                        now,
+                    )
+                    .is_ok()
+            });
             if let Ok(name) = discovery::group_name(flow.group) {
                 let _ = self.responder.add_alias(&name, now);
             }
-            touched.extend(&flow.channels);
+            if added {
+                // Its channels get `b.<flow>` when the bund is announced.
+                self.held_bundles.push(flow.flow);
+            } else {
+                touched.extend(&flow.channels);
+            }
         }
+        self.held_bundles
+            .retain(|f| new.iter().any(|n| n.flow == *f));
+        self.held_bundles.sort_unstable();
+        self.held_bundles.dedup();
         touched.sort_unstable();
         touched.dedup();
         for n in touched {
             self.update_channel_txt(n, now);
         }
         self.published_bundles = new;
+    }
+
+    /// Puts the `b.<flow>` keys of each held multicast flow in its
+    /// channels' chan TXT once its bund instance is announced, so receivers
+    /// learn both at once, as from a Dante device. (At the shop, AVIOAO2
+    /// made a unicast flow for a channel in the second between them.)
+    fn release_bundles(&mut self, now: u64) {
+        if self.held_bundles.is_empty() {
+            return;
+        }
+        let device = self.control.name().to_owned();
+        let ready: Vec<u16> = self
+            .held_bundles
+            .iter()
+            .copied()
+            .filter(|&f| {
+                self.responder
+                    .is_announced(&discovery::bund_label(f, &device), &discovery::BUND)
+            })
+            .collect();
+        if ready.is_empty() {
+            return;
+        }
+        self.held_bundles.retain(|f| !ready.contains(f));
+        let mut touched: Vec<u16> = self
+            .control
+            .multicast()
+            .iter()
+            .filter(|f| ready.contains(&f.flow))
+            .flat_map(|f| f.channels.iter().copied())
+            .collect();
+        touched.sort_unstable();
+        touched.dedup();
+        for n in touched {
+            self.update_channel_txt(n, now);
+        }
+        // Their announcements go out with the bund's.
+        self.responder.poll(now);
     }
 
     /// Moves each multicast flow whose group another device claimed to
@@ -1486,7 +1540,14 @@ impl Device {
         let default = slot.default_name.clone();
         let renamed = Some(self.published[i].clone()).filter(|p| *p != default);
         let channels = self.control.tx_channels();
-        let bundles = bundles(self.control.multicast());
+        let shown: Vec<MulticastFlow> = self
+            .control
+            .multicast()
+            .iter()
+            .filter(|f| !self.held_bundles.contains(&f.flow))
+            .cloned()
+            .collect();
+        let bundles = bundles(&shown);
         let record = record(&self.config, &self.control, &channels, &bundles);
         let instances = core::iter::once((default, true)).chain(renamed.map(|r| (r, false)));
         for (name, is_default) in instances {
@@ -1738,6 +1799,7 @@ impl Device {
         loop {
             let now = self.now();
             self.responder.poll(now);
+            self.release_bundles(now);
             self.browser.poll(now);
             let clock = self.clock_status();
             if let Some(clock) = clock {

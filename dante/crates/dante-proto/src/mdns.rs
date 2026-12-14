@@ -581,6 +581,22 @@ impl Responder {
         Ok(())
     }
 
+    /// Whether `<instance>.<service>.local` is published and past its
+    /// probes (being announced, or announced). A device holds the
+    /// `b.<flow>` keys of a new multicast flow until its bund instance is,
+    /// so receivers learn both at once.
+    pub fn is_announced(&self, instance: &str, service: &[&str]) -> bool {
+        let Ok(service) = local_name(service) else {
+            return false;
+        };
+        let Ok(instance) = prepend(instance.as_bytes(), &service) else {
+            return false;
+        };
+        self.entries.iter().any(|e| {
+            e.unique && wire_eq(&e.name, &instance) && matches!(e.data, Data::Txt(_)) && e.answers()
+        })
+    }
+
     /// Publishes `name` (a wire name) as a unique A record of this host's
     /// address, probed first like the services. A device claims a
     /// multicast flow's group this way ([`crate::discovery::group_name`]);

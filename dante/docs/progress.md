@@ -77,6 +77,10 @@ Found: the `b.<flow>` keys go out about a second before the bund is
 announced, and in that second AVIOAO2 sets up a unicast flow for the
 channel, which it stops when the bund comes. The AVIO announces its chan
 TXT and bund together; we should hold the keys until the bund is announced.
+Done the same day: a new flow's keys wait for its bund's first
+announcement (`Responder::is_announced`); on the bench `b.64` now goes out
+in the bund's two announcements (0.99 s and 1.99 s after the first media
+packet) and not before.
 
 The capture is `captures/owner-shop/elite1-2026-12-14-dc-multicast-flow-on-vd-virgil.pcapng`.
 Dante Controller and vd-virgil share Elite1, so their ARC exchange went

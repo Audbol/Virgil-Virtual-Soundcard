@@ -734,3 +734,34 @@ fn aliases() {
         .any(|a| a.0 == "224.184.255.239.in-addr.local." && a.1 == TYPE_A && a.3 == TTL_HOST));
     assert_eq!(r.pop_event(), None);
 }
+
+#[test]
+fn announced_once_past_the_probes() {
+    // A device holds a new multicast flow's `b.<flow>` keys until its bund
+    // instance answers: not before start, not while it probes.
+    let bund = ["_netaudio-bund", "_udp"];
+    let mut r = Responder::new("dev", [10, 77, 0, 1], 3).unwrap();
+    r.add_service("64@dev", &bund, 4455, &txt(&["txtvers=1"]), 0)
+        .unwrap();
+    assert!(!r.is_announced("64@dev", &bund));
+    assert!(!r.is_announced("65@dev", &bund));
+    assert!(!r.is_announced("64@dev", &CHAN));
+    r.start(0);
+    let mut probes = 0;
+    while let Some(at) = r.next_timeout() {
+        r.poll(at);
+        let sent = drain(&mut r);
+        if sent
+            .iter()
+            .any(|t| Message::parse(&t.packet).unwrap().is_response())
+        {
+            break;
+        }
+        probes += sent.len();
+        assert!(!r.is_announced("64@dev", &bund), "still probing");
+    }
+    assert_eq!(probes, 3);
+    assert!(r.is_announced("64@dev", &bund));
+    r.remove_service("64@dev", &bund).unwrap();
+    assert!(!r.is_announced("64@dev", &bund));
+}

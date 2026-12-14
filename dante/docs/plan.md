@@ -160,9 +160,8 @@ family our device gets (`docs/protocol-facts.md`).
 
 Steps, transmit first (everything it needs is recorded). Steps 1 to 4 are
 built, passed the bench and passed at the shop on 2026-12-14 (AVIOAO2
-received vd-virgil's flow; `docs/progress.md`, check 7m). Left from them:
-hold the `b.<flow>` keys until the bund is announced, as the AVIO does
-(AVIOAO2 makes a needless unicast flow for a second otherwise). Receive
+received vd-virgil's flow; `docs/progress.md`, check 7m). The `b.<flow>`
+keys now wait for the bund's first announcement, as from the AVIO. Receive
 (step 5) is next.
 
 1. dante-proto `arc`: parse 0x2201 and 0x2202, write their answers and a
