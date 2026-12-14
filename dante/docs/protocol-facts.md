@@ -1335,6 +1335,30 @@ Not Dante, but what the thread that replaces Inferno's runs beside:
   power throttling and timer-resolution throttling [vsrc]
   `src/daemon/main.cpp`, `src/common/platform.cpp` (`tune_process_timers`).
 
+### Virgil's audio threads on macOS
+
+Not Dante either, but what the macOS build of the library runs beside:
+
+* Virgil's monotonic clock on macOS is `mach_absolute_time()` scaled to ns
+  with `mach_timebase_info`, so Core Audio's host time and Virgil's time
+  share one timebase [vsrc] `include/virgil/platform.h`,
+  `src/common/platform.cpp` (`mono_ns`).
+* It sleeps with `mach_wait_until` to the deadline in Mach time units, then
+  spins the last `spin_us` [vsrc] `src/common/platform.cpp`
+  (`sleep_until_ns`).
+* Each audio thread asks for `THREAD_TIME_CONSTRAINT_POLICY` on its own Mach
+  thread (`thread_policy_set`, `pthread_mach_thread_np(pthread_self())`):
+  period = the thread's wake-up period, computation = a quarter of the
+  period but at least 100 µs (the kernel refuses one below its 50 µs
+  real-time quantum or above the constraint), constraint = half the period
+  but not below the computation, preemptible. The priority number is not
+  used there [vsrc] `src/common/platform.cpp` (`set_realtime_priority`),
+  `include/virgil/platform.h`.
+* virgild's configuration on macOS is
+  `/Library/Application Support/Virgil/virgil.conf` (on Windows
+  `%ProgramData%\Virgil\virgil.conf`, on Linux `/etc/virgil/virgil.conf`)
+  [vsrc] `src/daemon/control.cpp` (`default_config_path`).
+
 ## 6. Clock
 
 * Dante uses PTPv1 (IEEE 1588-2002) for its clock domain [std]. The AVIOs and

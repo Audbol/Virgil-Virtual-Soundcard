@@ -1,6 +1,8 @@
 //! The few system calls the audio thread needs, with portable fallbacks:
-//! clocks, an absolute sleep, and batched UDP send and receive (`sendmmsg`
-//! and `recvmmsg` on Linux, one datagram per call elsewhere).
+//! clocks, an absolute sleep, real-time scheduling, and batched UDP send
+//! and receive (`sendmmsg` and `recvmmsg` on Linux, one datagram per call
+//! elsewhere). Linux, Windows and macOS each have their own clock, sleep
+//! and scheduling; other systems get the standard library's.
 //!
 //! The batches own their buffers, allocated once; sending and receiving
 //! allocate nothing.
@@ -31,13 +33,19 @@ pub fn tai_ns() -> i64 {
     }
 }
 
-/// A monotonic clock, ns from an arbitrary start.
+/// A monotonic clock, ns from an arbitrary start: `CLOCK_MONOTONIC` on
+/// Linux, on macOS `mach_absolute_time` in ns as Virgil's own
+/// (`docs/protocol-facts.md` section 5, "Virgil's audio threads on macOS").
 pub fn mono_ns() -> i64 {
     #[cfg(target_os = "linux")]
     {
         clock_ns(libc::CLOCK_MONOTONIC)
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::mono_ns()
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
     {
         use std::sync::OnceLock;
         static START: OnceLock<std::time::Instant> = OnceLock::new();
@@ -85,7 +93,11 @@ pub fn sleep_until_mono(deadline: i64) {
             win::sleep_ns(left);
         }
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        mac::sleep_until(deadline);
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let left = deadline - mono_ns();
         if left > 0 {
@@ -111,13 +123,17 @@ impl Realtime {
     }
 }
 
-/// Asks for real-time scheduling for the calling thread: on Linux
-/// `SCHED_FIFO` at `priority` (with the right privileges); on Windows, as
-/// Virgil's own audio threads, MMCSS "Pro Audio" at critical priority,
-/// time-critical thread priority, no power throttling and a 1 ms timer
-/// period (`docs/protocol-facts.md` section 5, "Virgil's audio threads on
-/// Windows"). Keep the result for as long as the thread should keep it.
-pub fn make_realtime(priority: i32) -> Realtime {
+/// Asks for real-time scheduling for the calling thread, which wakes every
+/// `period_ns`: on Linux `SCHED_FIFO` at `priority` (with the right
+/// privileges); on Windows, as Virgil's own audio threads, MMCSS "Pro
+/// Audio" at critical priority, time-critical thread priority, no power
+/// throttling and a 1 ms timer period; on macOS, as Virgil's, the
+/// time-constraint policy for `period_ns` (`docs/protocol-facts.md`
+/// section 5, "Virgil's audio threads on Windows" and "on macOS"). Keep the
+/// result for as long as the thread should keep it.
+pub fn make_realtime(priority: i32, period_ns: i64) -> Realtime {
+    #[cfg(not(target_os = "macos"))]
+    let _ = period_ns;
     #[cfg(target_os = "linux")]
     {
         let param = libc::sched_param {
@@ -144,7 +160,15 @@ pub fn make_realtime(priority: i32) -> Realtime {
             _thread: core::marker::PhantomData,
         }
     }
-    #[cfg(not(any(target_os = "linux", windows)))]
+    #[cfg(target_os = "macos")]
+    {
+        let _ = priority;
+        Realtime {
+            granted: mac::time_constraint(period_ns),
+            _thread: core::marker::PhantomData,
+        }
+    }
+    #[cfg(not(any(target_os = "linux", windows, target_os = "macos")))]
     {
         let _ = priority;
         Realtime {
@@ -322,6 +346,118 @@ mod win {
             .unwrap_or(false);
         if !slept {
             std::thread::sleep(std::time::Duration::from_nanos(ns as u64));
+        }
+    }
+}
+
+/// The macOS calls, declared here as on Windows: the `libc` crate marks its
+/// Mach clock functions deprecated and has no `mach_wait_until`. Values as
+/// in Apple's `mach/thread_policy.h` (and the `libc` crate's bindings).
+#[cfg(target_os = "macos")]
+mod mac {
+    use std::ffi::c_void;
+    use std::io;
+    use std::sync::OnceLock;
+
+    /// `THREAD_TIME_CONSTRAINT_POLICY`.
+    const TIME_CONSTRAINT_POLICY: u32 = 2;
+    /// `THREAD_TIME_CONSTRAINT_POLICY_COUNT`: the policy's size in 32-bit
+    /// words.
+    const TIME_CONSTRAINT_COUNT: u32 = 4;
+    /// The smallest computation Virgil asks for, ns: the kernel refuses
+    /// one under its real-time quantum.
+    const MIN_COMPUTATION_NS: i64 = 100_000;
+
+    /// `thread_time_constraint_policy`, in Mach time units.
+    #[repr(C)]
+    struct TimeConstraint {
+        period: u32,
+        computation: u32,
+        constraint: u32,
+        preemptible: u32,
+    }
+
+    /// `mach_timebase_info_data_t`: Mach time units times `numer / denom`
+    /// are ns.
+    #[repr(C)]
+    #[derive(Clone, Copy)]
+    struct Timebase {
+        numer: u32,
+        denom: u32,
+    }
+
+    extern "C" {
+        fn mach_absolute_time() -> u64;
+        fn mach_timebase_info(info: *mut Timebase) -> i32;
+        fn mach_wait_until(deadline: u64) -> i32;
+        fn pthread_self() -> *mut c_void;
+        fn pthread_mach_thread_np(thread: *mut c_void) -> u32;
+        fn thread_policy_set(thread: u32, flavor: u32, info: *mut i32, count: u32) -> i32;
+    }
+
+    fn timebase() -> Timebase {
+        static TIMEBASE: OnceLock<Timebase> = OnceLock::new();
+        *TIMEBASE.get_or_init(|| {
+            let mut t = Timebase { numer: 0, denom: 0 };
+            // SAFETY: `t` is a valid, writable timebase.
+            let ok = unsafe { mach_timebase_info(&mut t) } == 0;
+            if ok && t.numer != 0 && t.denom != 0 {
+                t
+            } else {
+                Timebase { numer: 1, denom: 1 }
+            }
+        })
+    }
+
+    /// Mach absolute time, ns.
+    pub fn mono_ns() -> i64 {
+        let t = timebase();
+        // SAFETY: no arguments, no preconditions.
+        let ticks = unsafe { mach_absolute_time() };
+        (u128::from(ticks) * u128::from(t.numer) / u128::from(t.denom)) as i64
+    }
+
+    /// `ns` (0 or more) in Mach time units.
+    fn ticks(ns: i64) -> u64 {
+        let t = timebase();
+        (u128::from(ns.max(0) as u64) * u128::from(t.denom) / u128::from(t.numer)) as u64
+    }
+
+    /// Sleeps until [`mono_ns`] reaches `deadline`; at once if it has.
+    pub fn sleep_until(deadline: i64) {
+        // SAFETY: a plain call; an interrupted wait only ends early.
+        unsafe { mach_wait_until(ticks(deadline)) };
+    }
+
+    /// The time-constraint policy Virgil gives its audio threads, for a
+    /// thread that wakes every `period_ns`: computation a quarter of the
+    /// period and at least 100 µs, constraint half of it and not below the
+    /// computation, preemptible.
+    pub fn time_constraint(period_ns: i64) -> io::Result<()> {
+        let computation = (period_ns / 4).max(MIN_COMPUTATION_NS);
+        let constraint = (period_ns / 2).max(computation);
+        let units = |ns: i64| ticks(ns).min(u64::from(u32::MAX)) as u32;
+        let mut policy = TimeConstraint {
+            period: units(period_ns),
+            computation: units(computation),
+            constraint: units(constraint),
+            preemptible: 1,
+        };
+        // SAFETY: the calling thread's own port (no reference to release);
+        // `policy` is the structure the flavor names, `TIME_CONSTRAINT_COUNT`
+        // words long, alive for the call.
+        let r = unsafe {
+            thread_policy_set(
+                pthread_mach_thread_np(pthread_self()),
+                TIME_CONSTRAINT_POLICY,
+                (&mut policy as *mut TimeConstraint).cast(),
+                TIME_CONSTRAINT_COUNT,
+            )
+        };
+        if r == 0 {
+            Ok(())
+        } else {
+            Err(io::Error::other(format!("thread_policy_set refused: {r}")))
         }
     }
 }
@@ -671,9 +807,10 @@ mod tests {
         // Asked for and given back on a thread of its own; granted or not
         // (Linux needs privileges), sleeps still end at their deadline.
         std::thread::spawn(|| {
-            let realtime = make_realtime(10);
-            if cfg!(windows) {
-                // MMCSS answers ordinary users.
+            let realtime = make_realtime(10, 1_000_000);
+            if cfg!(any(windows, target_os = "macos")) {
+                // MMCSS and the time-constraint policy answer ordinary
+                // users.
                 assert!(realtime.granted().is_ok(), "{:?}", realtime.granted());
             }
             for step in [300_000, 1_000_000, 2_500_000] {

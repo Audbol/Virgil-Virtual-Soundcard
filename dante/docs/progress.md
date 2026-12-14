@@ -58,6 +58,30 @@ Every run carried its packets (24,000 or 48,000 a second each way, at most
   adapter part of the receive work runs outside the process, so these are
   upper bounds for a device.
 
+### macOS: clock, sleep, real-time thread, state folder (2026-12-14)
+
+What Virgil does on macOS (`protocol-facts.md` section 5, "Virgil's audio
+threads on macOS"), now in `sys.rs` too, declared by hand as the Windows calls
+are (the `libc` crate marks its Mach clock calls deprecated and lacks
+`mach_wait_until`):
+
+- `mono_ns` is `mach_absolute_time` in ns, Virgil's own timebase (it was the
+  standard library's `Instant` from the first call).
+- The audio thread sleeps with `mach_wait_until` to the deadline (it slept a
+  relative `thread::sleep`).
+- `make_realtime` takes the tick period and asks for the time-constraint
+  policy as Virgil does: computation a quarter of the period (at least
+  100 µs), constraint half (not below the computation), preemptible. It was
+  "unsupported" before. Linux and Windows ignore the period.
+- The routes file goes to `/Library/Application Support/virgil-dante`,
+  beside Virgil's `/Library/Application Support/Virgil` (it would have gone
+  to `~/.local/state`). `VIRGIL_DANTE_STATE_DIR` still overrides it.
+
+Compile-only: clippy is clean for `aarch64-apple-darwin` (and Windows and the
+Pi); nothing has run on a Mac. Linux and Windows run as before: `load` at
+64 ch on Windows 17.6 % a device after the change (17.2 and 17.8 % before). The test `real_time_threads_sleep_to_the_deadline`
+expects the policy granted on macOS, as MMCSS is on Windows.
+
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
 ### Shop check 7w: Dante Controller and our 0x3200 (Elite1, 2026-12-14 17:26, run remotely)

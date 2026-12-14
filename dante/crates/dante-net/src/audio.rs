@@ -585,14 +585,14 @@ impl State {
     }
 
     fn run(mut self) {
+        let tick = self.config.tick_ns.max(100_000);
         // Kept until the thread ends.
         let _realtime = self.config.realtime.map(|priority| {
-            let realtime = sys::make_realtime(priority);
+            let realtime = sys::make_realtime(priority, tick);
             let state = if realtime.granted().is_ok() { 1 } else { 2 };
             self.shared.realtime.store(state, Ordering::Relaxed);
             realtime
         });
-        let tick = self.config.tick_ns.max(100_000);
         let mut deadline = self.config.clock.now() / tick * tick + tick;
         while !self.shared.stop.load(Ordering::Relaxed) {
             // Sleep on the monotonic clock until the media clock reaches

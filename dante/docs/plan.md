@@ -216,7 +216,7 @@ Nothing had been built or measured on the Pi.
    packet. USO/URO cannot help: each flow sends one or two packets a tick on
    its own socket.
 4. macOS: real-time scheduling for the audio thread, an absolute sleep and a
-   state folder. Compile-only: there is no Mac to run it on.
+   state folder. Done, compile-only: there is no Mac to run it on.
 5. A Pi build of vd-virgil; then `tools/measure-pi.sh` on the shop's Pi 4 with
    released Virgil and with vd-virgil, 64 ch each way (the user's OK for each
    run).

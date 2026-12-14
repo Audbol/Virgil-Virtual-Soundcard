@@ -6,10 +6,12 @@
 //! [`dante_net::dante_proto::routes`].
 //!
 //! The folder is `VIRGIL_DANTE_STATE_DIR` (set but empty: routes are not
-//! kept); else `%ProgramData%\virgil-dante` on Windows and, elsewhere,
-//! systemd's `$STATE_DIRECTORY`, `$XDG_STATE_HOME/virgil-dante` or
-//! `~/.local/state/virgil-dante`. The file is the device name and
-//! `.routes`.
+//! kept); else `%ProgramData%\virgil-dante` on Windows,
+//! `/Library/Application Support/virgil-dante` on macOS (beside Virgil's
+//! own `/Library/Application Support/Virgil`, `docs/protocol-facts.md`
+//! section 5) and, elsewhere, systemd's `$STATE_DIRECTORY`,
+//! `$XDG_STATE_HOME/virgil-dante` or `~/.local/state/virgil-dante`. The
+//! file is the device name and `.routes`.
 
 use std::ffi::OsString;
 use std::fs;
@@ -125,6 +127,9 @@ pub(crate) fn folder(var: impl Fn(&str) -> Option<OsString>) -> Option<PathBuf> 
         let data = set("ProgramData").unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
         return Some(data.join("virgil-dante"));
     }
+    if cfg!(target_os = "macos") {
+        return Some(PathBuf::from("/Library/Application Support/virgil-dante"));
+    }
     // systemd's StateDirectory= may list several, separated by colons.
     let systemd = var("STATE_DIRECTORY").and_then(|v| {
         let first = v.to_str()?.split(':').next()?.to_owned();
@@ -206,6 +211,10 @@ mod tests {
                 folder(env(&[])),
                 Some(PathBuf::from(r"C:\ProgramData\virgil-dante"))
             );
+        } else if cfg!(target_os = "macos") {
+            let library = Some(PathBuf::from("/Library/Application Support/virgil-dante"));
+            assert_eq!(folder(env(&[("HOME", "/h")])), library);
+            assert_eq!(folder(env(&[])), library);
         } else {
             let home = PathBuf::from("/h/.local/state/virgil-dante");
             assert_eq!(folder(env(&[("HOME", "/h")])), Some(home.clone()));
