@@ -14,7 +14,7 @@ The end goal is a drop-in replacement for the Dante side of Virgil. It must:
 | Measure | Virgil 0.8.x today | Target |
 |---|---|---|
 | CPU, 64 ch each way, x86 VM (netns pair) | sender 16 %, receiver 14 % of one core | ≤ 8 % / ≤ 7 % |
-| CPU, 64 ch each way, Raspberry Pi 4 | measure with `tools/measure-pi.sh` | half of today |
+| CPU, 64 ch each way, Raspberry Pi 4 | 62.7 % of one core, its Dante threads 48.7 % (0.8.7, `tools/measure-pi.sh`, 2026-12-14) | half of today |
 | Minimum transmit latency | 3.5 ms (1 ms tick), 2.5 ms (0.5 ms tick) | 2 ms on x86, 3 ms on the Pi |
 | Channels per direction | 64, unicast only | 128+, unicast and multicast |
 | Wake-ups per tick (both directions together) | several | 1 |
@@ -220,7 +220,10 @@ Nothing had been built or measured on the Pi.
 5. A Pi build of vd-virgil. Done: the library built for the Pi on Windows,
    Virgil compiled on the Pi with `tools/build-virgil/build-gxx.sh`.
 6. `tools/measure-pi.sh` on the shop's Pi 4 with released Virgil and with
-   vd-virgil, 64 ch each way (the user's OK for each run).
+   vd-virgil, 64 ch each way (the user's OK for each run). Done 2026-12-14
+   with `tools/measure-pi-ab.sh`: the Dante side costs 48 % of released
+   Virgil's (23.6 against 48.7 % of a core), the whole process 60 % (37.5
+   against 62.7 %); Virgil's own engine thread is the same in both.
 
 ## Things only the user can do
 

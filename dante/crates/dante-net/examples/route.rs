@@ -4,6 +4,7 @@
 //!
 //!   route TX_IP RX_IP [COUNT] [FIRST]
 //!   route CH@DEV[,CH@DEV...] RX_IP [FIRST]
+//!   route clear RX_IP COUNT [FIRST]
 //!
 //! Routes receive channels FIRST..FIRST+COUNT-1 of RX_IP to transmit channels
 //! 1..COUNT of TX_IP (by the names TX_IP reports). Default COUNT is every
@@ -11,7 +12,9 @@
 //! channel of RX_IP. ARC port 4440 on both.
 //!
 //! The second form names the sources itself, for a transmitter that does not
-//! answer ARC: the receiver has to find them over mDNS.
+//! answer ARC: the receiver has to find them over mDNS. The third clears
+//! receive channels FIRST..FIRST+COUNT-1: a 0x3010 record with no source
+//! (`docs/protocol-facts.md`, "0x3010 subscribe").
 //!
 //! The status is read ROUTE_WAIT_MS (default 500) after subscribing.
 
@@ -86,7 +89,8 @@ fn run() -> Result<(), String> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
         return Err(
-            "usage: route TX_IP RX_IP [COUNT] [FIRST] | route CH@DEV[,...] RX_IP [FIRST]".into(),
+            "usage: route TX_IP RX_IP [COUNT] [FIRST] | route CH@DEV[,...] RX_IP [FIRST] | route clear RX_IP COUNT [FIRST]"
+                .into(),
         );
     }
     let addr = |s: &str| -> Result<SocketAddr, String> {
@@ -106,12 +110,19 @@ fn run() -> Result<(), String> {
     let mut out = [0u8; arc::MAX_PACKET];
     let mut reply = [0u8; 2048];
 
-    let (sources, first): (Vec<(String, String)>, u16) = if args[0].contains('@') {
+    // Each receive channel's source; `None` clears it.
+    let (sources, first): (Vec<Option<(String, String)>>, u16) = if args[0] == "clear" {
+        let count = number(2, 0)?;
+        if count == 0 {
+            return Err("clear: how many channels?".into());
+        }
+        (vec![None; usize::from(count)], number(3, 1)?)
+    } else if args[0].contains('@') {
         let sources = args[0]
             .split(',')
             .map(|s| {
                 dante_proto::discovery::split_channel(s)
-                    .map(|(c, d)| (c.to_owned(), d.to_owned()))
+                    .map(|(c, d)| Some((c.to_owned(), d.to_owned())))
                     .ok_or(format!("bad source {s}"))
             })
             .collect::<Result<_, _>>()?;
@@ -126,7 +137,7 @@ fn run() -> Result<(), String> {
         let sources = names
             .into_iter()
             .take(usize::from(count))
-            .map(|n| (n, device.clone()))
+            .map(|n| Some((n, device.clone())))
             .collect();
         (sources, number(3, 1)?)
     };
@@ -136,9 +147,9 @@ fn run() -> Result<(), String> {
     let routes: Vec<Route> = sources
         .iter()
         .enumerate()
-        .map(|(i, (channel, device))| Route {
+        .map(|(i, source)| Route {
             rx_channel: first + i as u16,
-            source: Some((channel.as_str(), device.as_str())),
+            source: source.as_ref().map(|(c, d)| (c.as_str(), d.as_str())),
         })
         .collect();
     for chunk in routes.chunks(usize::from(arc::SUBSCRIBE_CAPACITY)) {

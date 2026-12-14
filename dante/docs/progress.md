@@ -106,6 +106,52 @@ cmake nor Rust, and `sudo` asks for a password. Its desktop was in use.
 
 Nothing Dante has run on the Pi yet: no vd-virgil device, no measurement.
 
+### Pi 4: released Virgil against vd-virgil, 64 ch each way (2026-12-14 18:48, shop)
+
+`tools/measure-pi-ab.sh` (new), started by the user with one `sudo` on the
+Pi: the Pi's own `virgild` service ran released Virgil 0.8.7
+(`/usr/bin/virgild`) and then vd-virgil (built above), each with a copy of the
+Pi's config at 64 x 64 channels, so both under the service's user,
+capabilities and limits, through a temporary override in `/run`. The peer
+was our `sine` example on Elite1 (64 x 64, Elite1's Virgil service stopped),
+routed both ways with `route`. Each phase was measured for 60 s with
+`tools/measure-pi.sh` once all 128 channels showed 0x0009 and packets flowed
+both ways. Back to back, same conditions: governor `performance`, never
+throttled, the Pi's desktop in use (Claude Desktop, Chromium) throughout.
+
+| Pi 4, 64 ch each way, latency 2 ms | released Virgil 0.8.7 | vd-virgil |
+|---|---|---|
+| process CPU (schedstat) | 62.7 % of one core | **37.5 %** |
+| its Dante threads | 48.7 % (`flows_TX` 24.1, `flows_RX` 16.9, `virgil-dante` 7.7) | **23.6 %** (`dante-audio` 23.1, control 0.5) |
+| Virgil's engine thread (`virgild`) | 13.5 % | 13.2 % |
+| context switches of the Dante threads | about 4,050/s | about 1,070/s |
+| UDP in / out | 12,209 / 12,202 per s | 12,153 / 12,133 per s |
+| system busy (4 cores) | 40.6 % | 20.8 % |
+
+No receive or send buffer errors on the Pi in either phase. What the peer
+received from the Pi had no late packets, gaps or missing samples in its
+whole 300 s.
+
+- The Dante side, which is what this library replaces, costs 48 % of
+  released Virgil's: the plan's "half of today" for the Pi. The whole process
+  costs 60 %, as Virgil's engine thread (about 13 %) is the same in both.
+- Afterwards the service was back on its own config (8 x 8) and Elite1's
+  Virgil service running.
+
+Seen on the way:
+
+- Released Virgil keeps its receive subscriptions across a restart, even to a
+  smaller channel count: back at 8 x 8 it had RX 1-8 subscribed to `vd-peer`
+  again. They were cleared with the new `route clear` (0x3010 with no
+  source), leaving the Pi as found, with no receive routes.
+- **Open:** our receiver (the `sine` peer) did not notice that its
+  transmitter restarted under the same name (released Virgil replaced by
+  vd-virgil, same name and address): its subscriptions stayed at 0x0009 and
+  no packets came until they were cleared and made again. A Dante receiver
+  should ask the restarted transmitter again. Not yet looked into.
+- Over SSH, Elite1's `sc stop Virgil` takes about 10 s (stop pending); the
+  peer must wait for it, or it cannot bind ARC port 4440.
+
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
 ### Shop check 7w: Dante Controller and our 0x3200 (Elite1, 2026-12-14 17:26, run remotely)
