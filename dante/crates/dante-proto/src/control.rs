@@ -140,10 +140,9 @@ pub struct Control {
     events: VecDeque<Event>,
 }
 
-/// The latencies a controller may set with 0x1101. Not shown in the
-/// properties (0x8306, 0x8302): given those, Dante Controller offers a
-/// latency menu but sends nothing when it is used (`docs/protocol-facts.md`,
-/// 0x1100).
+/// The latencies a controller may set with 0x1101, shown in the properties
+/// (0x8306, 0x8302). Dante Controller offers a latency menu only when it has
+/// them (`docs/protocol-facts.md`, 0x1100).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LatencyLimits {
     /// Smallest, ns.
@@ -366,7 +365,7 @@ impl Control {
                 };
                 arc::encode_device_info(out, &header, &info).ok()
             }
-            opcode::PROPERTY_DIRECTORY if bare => arc::encode_property_directory(out, &header).ok(),
+            opcode::PROPERTY_DIRECTORY if bare => self.property_directory(out, &header),
             opcode::CHANNEL_COUNTS
             | opcode::DEVICE_NAME
             | opcode::DEVICE_INFO
@@ -386,6 +385,27 @@ impl Control {
             opcode::CLEAR_RECEIVER => self.clear(datagram, &header, out),
             _ => reply(out, &header, status::FRONTEND_UNAVAILABLE),
         }
+    }
+
+    /// The properties [`Control::properties`] answers, the latencies
+    /// settable: Dante Controller sends 0x1101 only when they are
+    /// (`docs/protocol-facts.md`, 0x1102).
+    fn property_directory(&self, out: &mut [u8], header: &Header) -> Option<usize> {
+        use arc::access::{READ, SET};
+        const ENTRIES: [(u16, u16); 9] = [
+            (property::UNICAST_LATENCY, SET),
+            (property::DEFAULT_FPP, READ),
+            (property::UNICAST_FPP, READ),
+            (property::MIN_FPP, READ),
+            (property::MAX_FPP, READ),
+            (property::RX_LATENCY, SET),
+            (property::RX_FPP, READ),
+            // Answered only with limits.
+            (property::MIN_LATENCY, READ),
+            (property::MAX_LATENCY, READ),
+        ];
+        let n = if self.latency_limits.is_some() { 9 } else { 7 };
+        arc::encode_property_directory(out, header, &ENTRIES[..n]).ok()
     }
 
     fn properties(&self, datagram: &[u8], header: &Header, out: &mut [u8]) -> Option<usize> {
@@ -408,6 +428,12 @@ impl Control {
                     property::MAX_FPP => Some(PropertyValue::Word(self.fpp.max)),
                     property::UNICAST_LATENCY => Some(PropertyValue::Long(self.latency_ns)),
                     property::RX_LATENCY => Some(PropertyValue::Long(self.rx_latency_ns)),
+                    property::MIN_LATENCY => {
+                        self.latency_limits.map(|l| PropertyValue::Long(l.min_ns))
+                    }
+                    property::MAX_LATENCY => {
+                        self.latency_limits.map(|l| PropertyValue::Long(l.max_ns))
+                    }
                     _ => None,
                 };
                 (id, value)

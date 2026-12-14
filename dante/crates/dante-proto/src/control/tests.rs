@@ -1,9 +1,9 @@
 use super::*;
 use crate::arc::{
-    encode_clear, encode_header, encode_property_request, encode_range_request, encode_rename,
-    encode_set_device_name, encode_set_latency, encode_subscribe, parse_device_info,
-    parse_device_name, ChannelCounts, Properties, Route, RxChannelsPage, TxChannelsPage,
-    TxNamesPage, MAX_PACKET,
+    access, encode_clear, encode_header, encode_property_request, encode_range_request,
+    encode_rename, encode_set_device_name, encode_set_latency, encode_subscribe, parse_device_info,
+    parse_device_name, ChannelCounts, Properties, PropertyDirectory, Route, RxChannelsPage,
+    TxChannelsPage, TxNamesPage, MAX_PACKET,
 };
 use alloc::vec;
 
@@ -151,20 +151,24 @@ fn properties_and_latency() {
 }
 
 #[test]
-fn latency_limits_hold_and_stay_unshown() {
+fn latency_limits_hold_and_show() {
     let mut c = device(2, 2);
     let mut buf = vec![0u8; 64];
-    // Without limits any latency is taken.
+    // Without limits any latency is taken; the directory lists no range.
     let n = encode_set_latency(&mut buf, protocol::ARC, 2, 300_000_000).unwrap();
     assert_eq!(status_of(&ask(&mut c, &buf[..n]).unwrap()), status::SUCCESS);
     assert_eq!(c.pop_event(), Some(Event::Latency));
+    let answer = ask(&mut c, &request(opcode::PROPERTY_DIRECTORY)).unwrap();
+    let dir = PropertyDirectory::parse(&answer).unwrap();
+    assert_eq!(dir.access(property::UNICAST_LATENCY), Some(access::SET));
+    assert_eq!(dir.access(property::MIN_LATENCY), None);
 
     c.latency_limits = Some(LatencyLimits {
         min_ns: 500_000,
         max_ns: 200_000_000,
     });
-    // The range stays out of the properties (Dante Controller would offer a
-    // menu it does not act on).
+    // The range shows in the properties and in the directory, read only;
+    // the latencies are settable (Dante Controller's menu needs all three).
     let ids = [
         property::MIN_LATENCY,
         property::MAX_LATENCY,
@@ -173,8 +177,21 @@ fn latency_limits_hold_and_stay_unshown() {
     let n = encode_property_request(&mut buf, protocol::ARC, 3, &ids).unwrap();
     let answer = ask(&mut c, &buf[..n]).unwrap();
     let props = Properties::parse(&answer).unwrap();
-    for id in ids {
-        assert!(props.rows().any(|row| row == (0, id)), "{id:#06x}");
+    assert_eq!(props.long(property::MIN_LATENCY), Some(500_000));
+    assert_eq!(props.long(property::MAX_LATENCY), Some(200_000_000));
+    assert!(props
+        .rows()
+        .any(|row| row == (0, property::DEFAULT_LATENCY)));
+    let answer = ask(&mut c, &request(opcode::PROPERTY_DIRECTORY)).unwrap();
+    let dir = PropertyDirectory::parse(&answer).unwrap();
+    for (id, word) in [
+        (property::UNICAST_LATENCY, access::SET),
+        (property::RX_LATENCY, access::SET),
+        (property::MIN_LATENCY, access::READ),
+        (property::MAX_LATENCY, access::READ),
+        (property::RX_FPP, access::READ),
+    ] {
+        assert_eq!(dir.access(id), Some(word), "{id:#06x}");
     }
     for (ns, status) in [
         (499_999, REFUSED),

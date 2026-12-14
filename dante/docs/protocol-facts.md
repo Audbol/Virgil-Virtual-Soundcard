@@ -416,12 +416,42 @@ Released Virgil 0.8.7 answers 99 bytes [vcap]: offsets 10–15 zero; 16 →
   5,000,000; Ethernet was captured for ports 5353, 8702 and 24440 to 24443
   only), and
   showed 4.0 again after "Reload device information" [hw] (its screen and a
-  capture, 2026-12-11). How Dante Controller sends a latency to a device
-  that takes one is not known yet.
+  capture, 2026-12-11). Our 0x1102 answer was then empty; with the
+  latencies listed there as settable it does send 0x1101 (0x1102, below).
 * Virgil takes a receive latency from 500 us to `kMaxLatencyUs` (200 ms)
   [vsrc] `src/common/config.cpp`, `include/virgil/config.h`.
 * 0x1102 request is the 10-byte header; netaudio's responder answers the
   header and 2 zero bytes [na].
+* AVIOAI2-61b6ac's 0x1102 answer, 136 bytes [cap] `captures/owner-shop/elite1-2026-12-14-dc-reads-avio-from-start.pcapng`: result 0x0001,
+  byte 10 = 0, byte 11 = 31, then 31 entries of 4 bytes from 12, each a
+  property id and a word: 0x8020 1, 0x8021 3, 0x0022 3, 0x0023 3, 0x0024 1,
+  0x8060 3, 0x0062 3, 0x0063 1, 0x0201 3, 0x8204 3, 0x8205 3, 0x020A 1,
+  0x020B 1, 0x0210 3, 0x0211 3, 0x0212 3, 0x0213 1, 0x0214 1, 0x0222 3,
+  0x8301 3, 0x8306 1, 0x8302 1, 0x8321 1, 0x0310 1, 0x0311 1, 0x0312 1,
+  0x0303 3, 0x83F0 1, 0x0601 1, 0x0309 1, 0x0209 1. The latencies Dante
+  Controller writes with 0x1101 (0x8205, 0x8301) and the 0x0211 it writes
+  with them have 3; the smallest and largest latency (0x8306, 0x8302) have
+  1. So 3 reads as "can be set" and 1 as "read only"; nothing else says so.
+* Dante Controller's Device View read the AVIO on opening with 0x1000,
+  0x1102, 0x1003, 0x2400, 0x2010, 0x2600, 0x1100 and 0x3300, protocol id
+  0x2809 [cap] same. The AVIO's 0x1000 answer to it was 88 bytes with
+  capability word 0x1DF9; to the Network View (0x27FF) it was 48 bytes with
+  0x0DF9 [cap] same.
+* Given that directory, with 0x8205 and 0x8301 at 3, our device (capability
+  word 0x0030, 0x1003 unchanged) got Dante Controller's 0x1101 at once: on
+  the owner's PC, choosing 2.0 msec in its Device Config sent `27 29 00 28 ..
+  11 01 00 00 05 03 82 05 00 20 02 11 00 20 83 01 00 24`, 8 zero bytes, and
+  2,000,000 twice (40 bytes), the same form it sends the AVIO; the "custom
+  latency" warning then went [hw] (bench device trace and its screen,
+  2026-12-14 12:3x, test build answering the AVIO's whole directory).
+* With our own directory instead (0x8205 and 0x8301 at 3; 0x0210, 0x0211,
+  0x0213, 0x0214, 0x0310, 0x8306 and 0x8302 at 1) and only our own
+  properties plus 0x8306 = 0.5 ms and 0x8302 = 200 ms, the menu offered 0.5,
+  1.0, 2.0, 4.0 and 5.0 msec, and choosing 2.0 sent a 0x1101 with byte 11 =
+  2 and only the entries 0x8205 → 0x20 and 0x8301 → 0x24 (then 12 zero bytes
+  and 2,000,000 at 0x20 and 0x24): it writes the entries the directory marks
+  3, and left out 0x0211, marked 1 here [hw] (bench device trace,
+  2026-12-14, `crates/dante-net/examples/device.rs`).
 * Dante Controller (on Elite1, 2026-12-14) changed AVIOAI2-61b6ac's latency
   from 1 to 2 ms and back with 0x1101 from its Device View's socket
   (protocol id 0x2809) [cap] `captures/owner-shop/elite1-2026-12-14-dc-sets-avio-latency.pcapng`. Its form: byte 10 = 0x05, byte 11 = the
@@ -466,7 +496,8 @@ Released Virgil 0.8.7 answers 99 bytes [vcap]: offsets 10–15 zero; 16 →
   Dante Controller asked our device 0x1000, 0x1102 and 0x1003 over and over,
   read no properties, and showed "Error: Cannot retrieve Device Latency."
   [cap] `captures/owner-pc/owner-pc-2026-12-14-capability-0df9-loop.pcapng`; our 0x1102 answer was the result and two zero bytes. What a
-  device with that bit answers to 0x1102 and 0x1003 is **NEEDS CAPTURE**.
+  device with that bit answers: its 0x1102 is above; its 0x1003 is 134 bytes
+  with the device name at 60 [cap] `captures/owner-shop/elite1-2026-12-14-dc-reads-avio-from-start.pcapng`.
 * 0x1101 sets the latency: the result word, a 22-byte preamble
   `05 04 82 05 00 20 02 11 00 04 83 01 00 24 03 10 00 04 83 02 83 06`, then the
   latency in ns (u32) twice [na] `commands/mod.rs` (`LATENCY_SET_PREAMBLE`),

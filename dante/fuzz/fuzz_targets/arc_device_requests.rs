@@ -32,6 +32,14 @@ fuzz_target!(|data: &[u8]| {
             let _ = props.long(id);
         }
     }
+    if let Ok(dir) = arc::PropertyDirectory::parse(data) {
+        let entries: Vec<(u16, u16)> = dir.entries().collect();
+        let n = arc::encode_property_directory(&mut buf, &dir.header, &entries).unwrap();
+        assert!(arc::PropertyDirectory::parse(&buf[..n])
+            .unwrap()
+            .entries()
+            .eq(entries.iter().copied()));
+    }
     if let Ok((h, first, second)) = arc::parse_set_latency(data) {
         let n = arc::encode_set_latency(&mut buf, h.protocol, h.sequence, first).unwrap();
         assert_eq!(arc::parse_set_latency(&buf[..n]).unwrap().1, first);

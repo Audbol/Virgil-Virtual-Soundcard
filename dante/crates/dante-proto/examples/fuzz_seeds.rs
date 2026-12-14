@@ -336,6 +336,15 @@ fn control_seeds(root: &Path) {
     ] {
         ours(arc::encode_header(&mut buf, request(op)).unwrap(), &buf);
     }
+    let directory = [
+        (arc::property::UNICAST_LATENCY, arc::access::SET),
+        (arc::property::MAX_LATENCY, arc::access::READ),
+    ];
+    ours(
+        arc::encode_property_directory(&mut buf, &request(opcode::PROPERTY_DIRECTORY), &directory)
+            .unwrap(),
+        &buf,
+    );
     for (i, packet) in arc_packets.iter().enumerate() {
         save(root, "arc_device_requests", &format!("p{i:03}"), packet);
         // control_answer: device byte, then the datagram.

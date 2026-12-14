@@ -284,8 +284,8 @@ tree, WSL):
 | Wrong samples | 0 | 0 |
 | Late / gaps (vd-a, vd-b) | 0 / 0, 0 / 0 | 0 / 0, 0 / 0 |
 
-Not tried yet with Dante Controller itself: its latency menu on
-vd-virgil, and a capture of it, which `docs/plan.md` asks for.
+Dante Controller's latency menu on vd-virgil works since 2026-12-14 (the
+0x1102 directory, below).
 
 ### Windows: the audio thread's scheduling (2026-12-11)
 
@@ -364,9 +364,9 @@ with Dante Controller 4.16 open there and WSL's adapter disabled:
   vd-virgil, and a reload showed 4.0 again. So the range stays out of the
   answers (a menu that silently does nothing is worse than a disabled one),
   and the C interface only refuses a 0x1101 outside Virgil's 0.5 to 200 ms,
-  which its receive ring holds. How Dante Controller sends a latency needs a
-  capture of it changing a device that takes one (an AVIO, from the shop's
-  Dante Controller PC).
+  which its receive ring holds. (Solved 2026-12-14: Dante Controller also
+  needs the latencies marked settable in the 0x1102 directory; the range is
+  shown again.)
 - Mute Status showed "Unmuted" while vd-virgil was muted waiting for a
   clock (no PTP leader at home), as at the shop.
 
@@ -427,14 +427,12 @@ repository). The owner ran it at the shop with the loop cable in.
 - Dante Controller's latency change: recorded at the shop on 2026-12-14
   (it sends 0x1101 to the device, `docs/protocol-facts.md`). vd-virgil
   now reads the entries of 0x1101, so it takes Dante Controller's form as
-  well as netaudio's, and answers as the AVIO does. On the owner's PC
-  (2026-12-14) Dante Controller enables its latency menu once the minimum
-  and maximum are answered, but still sends nothing to our device; with the
-  AVIO's capability bit 0x0100 it reads the device through 0x1102 and 0x1003
-  instead and fails. Next: a recording of Dante Controller reading an AVIO
-  from the start (its 0x1102 and 0x1003 answers). Until then the minimum and
-  maximum stay unanswered, so the menu stays disabled rather than doing
-  nothing.
+  well as netaudio's, and answers as the AVIO does. Dante Controller sends
+  it only to a device whose 0x1102 property directory marks the latencies
+  as settable (recorded from an AVIO at the shop, 2026-12-14); vd-virgil's
+  directory now does, and shows Virgil's range (0.5 to 200 ms), so Dante
+  Controller's latency menu works on it (tried on the owner's PC with the
+  bench device: 4 to 2 ms).
 
 ### Recordings for M7 (2026-12-14, Elite1)
 

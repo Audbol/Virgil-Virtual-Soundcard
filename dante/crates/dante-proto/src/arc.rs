@@ -1596,14 +1596,77 @@ impl<'a> Properties<'a> {
     }
 }
 
-/// Builds the 0x1102 response: the header and two zero bytes, as netaudio's
-/// responder sends.
-pub fn encode_property_directory(buf: &mut [u8], request: &Header) -> Result<usize, Error> {
+/// The word after each id in a 0x1102 directory (`docs/protocol-facts.md`,
+/// 0x1102). An AVIO gives [`access::SET`] to the properties Dante Controller
+/// writes with 0x1101 and [`access::READ`] to its smallest and largest
+/// latency; Dante Controller sends 0x1101 only to a device whose directory
+/// marks the latencies with [`access::SET`].
+pub mod access {
+    /// Read only.
+    pub const READ: u16 = 0x0001;
+    /// A controller may set it.
+    pub const SET: u16 = 0x0003;
+}
+
+/// Builds the 0x1102 response: byte 11 counts the entries from byte 12, each
+/// a property id and its [`access`] word. With no entries it is the header
+/// and two zero bytes, as netaudio's responder sends.
+pub fn encode_property_directory(
+    buf: &mut [u8],
+    request: &Header,
+    entries: &[(u16, u16)],
+) -> Result<usize, Error> {
+    let count = u8::try_from(entries.len()).map_err(|_| Error::BadCount)?;
     let header = Header {
         opcode: opcode::PROPERTY_DIRECTORY,
         ..request.reply(status::SUCCESS)
     };
-    header.start(buf, TABLE_START)?.finish()
+    let mut w = header.start(buf, TABLE_START + 4 * entries.len())?;
+    w.put_u8(11, count)?;
+    for (i, &(id, word)) in entries.iter().enumerate() {
+        w.put_u16(TABLE_START + 4 * i, id)?;
+        w.put_u16(TABLE_START + 4 * i + 2, word)?;
+    }
+    w.finish()
+}
+
+/// A 0x1102 response.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PropertyDirectory<'a> {
+    /// The header.
+    pub header: Header,
+    packet: &'a [u8],
+    count: usize,
+}
+
+impl<'a> PropertyDirectory<'a> {
+    /// Parses a 0x1102 response.
+    pub fn parse(datagram: &'a [u8]) -> Result<Self, Error> {
+        let (header, packet) = response_of(datagram, opcode::PROPERTY_DIRECTORY)?;
+        let count = usize::from(*packet.get(11).ok_or(Error::Truncated)?);
+        if packet.len() < TABLE_START + 4 * count {
+            return Err(Error::Truncated);
+        }
+        Ok(PropertyDirectory {
+            header,
+            packet,
+            count,
+        })
+    }
+
+    /// The entries: (id, [`access`] word).
+    pub fn entries(&self) -> impl Iterator<Item = (u16, u16)> + 'a {
+        let packet = self.packet;
+        (0..self.count).filter_map(move |i| {
+            let at = TABLE_START + 4 * i;
+            Some((u16_at(packet, at)?, u16_at(packet, at + 2)?))
+        })
+    }
+
+    /// The [`access`] word of `id`, when listed.
+    pub fn access(&self, id: u16) -> Option<u16> {
+        self.entries().find(|&(i, _)| i == id).map(|(_, a)| a)
+    }
 }
 
 /// The 22 bytes between the result word and the two latencies of netaudio's

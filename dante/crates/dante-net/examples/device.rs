@@ -20,7 +20,7 @@ use std::time::{Duration, Instant};
 
 use dante_net::device::{Config, Device, Trace};
 use dante_proto::conmon::{self, Query};
-use dante_proto::control::Event;
+use dante_proto::control::{Event, LatencyLimits};
 use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
 
 fn hex(bytes: &[u8]) -> String {
@@ -206,6 +206,12 @@ fn run() -> Result<(), String> {
 
     let mut config = Config::new(interface, &name, tx, rx);
     config.trace = trace;
+    // Virgil's range (as the C ABI gives it), so Dante Controller offers its
+    // latency menu.
+    config.latency_limits = Some(LatencyLimits {
+        min_ns: 500_000,
+        max_ns: 200_000_000,
+    });
     if let Some(first) = ports {
         config.cmc_port = first;
         config.control_port = first + 1;
