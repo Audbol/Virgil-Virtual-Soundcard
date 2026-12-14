@@ -226,6 +226,13 @@ Facts from the field:
   TTL-0 records (from a new source port), and Dante Controller showed
   "Connected (unicast)". Before deleting, Dante Controller warned that
   AVIOAO2 was receiving from the flow [cap] `captures/owner-shop/elite1-2026-12-14-dc-multicast-flow-on-vd-virgil.pcapng`.
+* A receiver asks a transmitter nothing for a multicast flow. In the same
+  recording, made on vd-virgil's computer, the flow-control requests
+  between AVIOAO2 and vd-virgil were the unicast flows before the move and
+  after the delete and the one 0x0101; routing AVIOAO2 CH2 to TX 2 while
+  it was in the flow sent vd-virgil none, only a query for TX 2's chan
+  record [cap] `captures/owner-shop/elite1-2026-12-14-dc-multicast-flow-on-vd-virgil.pcapng`. The packets reach a host once it has joined the
+  group (section 5) with IGMP [std] RFC 3376.
 
 ## 3. ARC request/response header (UDP 4440)
 

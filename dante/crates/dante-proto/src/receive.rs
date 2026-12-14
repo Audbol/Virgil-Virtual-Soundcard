@@ -10,6 +10,13 @@
 //! channels wanted from a device change, its flows are stopped and asked
 //! for again. Layouts and status codes: `docs/protocol-facts.md` sections 3
 //! and 4. Sans-IO: times are milliseconds from any fixed point.
+//!
+//! A channel in one of its device's multicast flows (chan TXT
+//! `b.<flow>=<slot>`, the flow's bund TXT) is received from that flow
+//! instead, with no request: the caller joins the flow's group. An AVIO
+//! receiver does the same, moving a unicast subscription to a multicast
+//! flow when one appears and back when it goes (`docs/protocol-facts.md`
+//! section 2).
 
 use alloc::collections::VecDeque;
 use alloc::format;
@@ -31,6 +38,8 @@ pub mod subscription {
     pub const IN_PROGRESS: u16 = 0x0008;
     /// Receiving, unicast.
     pub const DYNAMIC: u16 = 0x0009;
+    /// Receiving, multicast.
+    pub const STATIC: u16 = 0x000A;
     /// The transmitter did not answer.
     pub const NO_CONNECTION: u16 = 0x000F;
     /// No free media port here.
@@ -184,6 +193,12 @@ pub struct Config {
     pub slots: u16,
     /// The media ports bound for flows, one flow each.
     pub ports: Vec<u16>,
+    /// The port multicast flows can be received on (the caller's sockets
+    /// for joining groups are bound to it), and how many groups those
+    /// sockets can join. A channel in a multicast flow on another port, or
+    /// past that many groups, is asked for by unicast.
+    pub multicast_port: u16,
+    pub multicast_groups: u16,
 }
 
 /// Where a transmit channel is, as mDNS found it.
@@ -199,6 +214,29 @@ pub struct Location {
     /// `fpp`, when it advertises one: an Audinate AVIO advertises `16,16`
     /// and sends 16 whatever is asked (`docs/protocol-facts.md` section 4).
     pub frames_per_packet: Option<u16>,
+    /// The device's multicast flow the channel is in, when its chan TXT
+    /// names one and the flow's bund TXT is known.
+    pub multicast: Option<Multicast>,
+}
+
+/// A transmitter's multicast flow that carries a channel: the channel's
+/// `b.<flow>=<slot>` key and the flow's bund TXT.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Multicast {
+    /// The flow's number on the transmitter.
+    pub flow: u16,
+    /// The channel's slot in it, 1-based.
+    pub slot: u16,
+    /// Its slots (`nchan`).
+    pub slots: u16,
+    /// The group and port it is sent to (`a.0`, `p.0`).
+    pub group: [u8; 4],
+    pub port: u16,
+    /// Frames per packet (`fpp`).
+    pub frames_per_packet: u16,
+    /// Sample rate and bits per sample (`rate`, `enc`).
+    pub sample_rate: u32,
+    pub bits: u8,
 }
 
 /// Where a flow is in its setup.
@@ -217,6 +255,8 @@ pub enum State {
     Running(u16, u32),
     /// Refused or unanswered; ask again at the given time.
     Waiting(u64),
+    /// A multicast flow: nothing to ask; the caller joins its group.
+    Joined,
 }
 
 /// A flow this device asked a transmitter for.
@@ -228,12 +268,15 @@ pub struct Flow {
     pub address: [u8; 4],
     /// Its flow-control port.
     pub control_port: u16,
-    /// The transmit channel in each slot.
+    /// The transmit channel in each slot (0 where a multicast flow
+    /// carries a channel not routed here).
     pub slots: Vec<u16>,
-    /// Our receive channel (1-based) for each slot.
+    /// Our receive channel (1-based) for each slot; 0 drops the slot.
     pub rx: Vec<u16>,
-    /// Our media port for this flow.
+    /// Our media port for this flow; a multicast flow's own port.
     pub port: u16,
+    /// A multicast flow's group, which the caller joins.
+    pub group: Option<[u8; 4]>,
     /// Frames per packet asked for: the transmitter's, when it advertises
     /// a number a flow of [`Config::slots`] slots can carry, else
     /// [`Config::frames_per_packet`].
@@ -258,6 +301,10 @@ pub struct Receiver {
     edits: u64,
     planned: u64,
     seen: (u64, u64),
+    /// A multicast flow a channel was received from is gone: plan at
+    /// once, without [`SETTLE`] (its audio has stopped; an AVIO asked for
+    /// unicast 5 ms after the goodbyes, `docs/protocol-facts.md` section 2).
+    urgent: bool,
     /// Requests of flows no longer wanted: transmitter address and
     /// flow-control port, sequence.
     abandoned: VecDeque<([u8; 4], u16, u16)>,
@@ -286,6 +333,7 @@ impl Receiver {
             edits: 0,
             planned: 0,
             seen: (0, 0),
+            urgent: false,
             abandoned: VecDeque::new(),
             next_port: 0,
             out: VecDeque::new(),
@@ -345,7 +393,12 @@ impl Receiver {
             .position(|(c, d, _)| same(c, channel) && same(d, device));
         match (i, location) {
             (Some(i), Some(l)) if self.locations[i].2 == l => return,
-            (Some(i), Some(l)) => self.locations[i].2 = l,
+            (Some(i), Some(l)) => {
+                if self.locations[i].2.multicast.is_some() && l.multicast.is_none() {
+                    self.urgent = true;
+                }
+                self.locations[i].2 = l;
+            }
             (Some(i), None) => {
                 self.locations.remove(i);
             }
@@ -370,13 +423,14 @@ impl Receiver {
 
     /// When [`Receiver::poll`] next has something to do.
     pub fn next_timeout(&self) -> Option<u64> {
-        let settle = (self.edits != self.planned).then_some(self.seen.1 + SETTLE);
+        let settle = (self.edits != self.planned)
+            .then_some(self.seen.1 + if self.urgent { 0 } else { SETTLE });
         self.flows
             .iter()
             .filter_map(|f| match f.state {
                 State::Asking { sent, .. } => Some(sent + REPLY_TIMEOUT),
                 State::Waiting(at) => Some(at),
-                State::Running(..) => None,
+                State::Running(..) | State::Joined => None,
             })
             .chain(settle)
             .min()
@@ -388,8 +442,9 @@ impl Receiver {
         if self.edits != self.seen.0 {
             self.seen = (self.edits, now);
         }
-        if self.edits != self.planned && now >= self.seen.1 + SETTLE {
+        if self.edits != self.planned && (self.urgent || now >= self.seen.1 + SETTLE) {
             self.planned = self.edits;
+            self.urgent = false;
             self.plan(now);
         }
         for i in 0..self.flows.len() {
@@ -408,11 +463,91 @@ impl Receiver {
         }
     }
 
-    /// What the flows should be: per device, its located channels in slots
-    /// of up to `slots`. Flows that no longer match are stopped; missing
-    /// ones are asked for.
-    fn plan(&mut self, now: u64) {
+    /// Whether this device can receive multicast flow `m`: on the port its
+    /// sockets are bound to, in our format, the slot within the flow, and
+    /// no more slots or frames than a packet the audio thread takes.
+    fn receivable(&self, m: &Multicast) -> bool {
+        let frame = usize::from(m.slots) * self.config.encoding.bytes();
+        self.config.multicast_groups > 0
+            && m.port == self.config.multicast_port
+            && m.port != 0
+            && m.group[0] & 0xF0 == 0xE0
+            && m.slot >= 1
+            && m.slot <= m.slots
+            && m.sample_rate == self.config.sample_rate
+            && u32::from(m.bits) == self.config.encoding.bits()
+            && m.frames_per_packet >= 1
+            && media::HEADER_LEN + usize::from(m.frames_per_packet) * frame <= transmit::MAX_PAYLOAD
+    }
+
+    /// The multicast flows wanted: each routed channel in a flow this
+    /// device can receive, in the flow's slot, up to
+    /// [`Config::multicast_groups`] groups. Returns the flows and which
+    /// receive channels they take.
+    fn plan_multicast(&self) -> (Vec<Flow>, Vec<bool>) {
         let mut wanted: Vec<Flow> = Vec::new();
+        let mut taken = alloc::vec![false; self.routes.len()];
+        for (i, route) in self.routes.iter().enumerate() {
+            let Some((channel, device)) = route else {
+                continue;
+            };
+            let Some(location) = self.location(channel, device) else {
+                continue;
+            };
+            let Some(m) = location.multicast.filter(|m| self.receivable(m)) else {
+                continue;
+            };
+            let slot = usize::from(m.slot) - 1;
+            let k = match wanted
+                .iter()
+                .position(|f| f.group == Some(m.group) && f.port == m.port)
+            {
+                Some(k) => k,
+                None if wanted.len() < usize::from(self.config.multicast_groups) => {
+                    wanted.push(Flow {
+                        device: device.clone(),
+                        address: location.address,
+                        control_port: location.port,
+                        slots: alloc::vec![0; usize::from(m.slots)],
+                        rx: alloc::vec![0; usize::from(m.slots)],
+                        port: m.port,
+                        group: Some(m.group),
+                        frames_per_packet: m.frames_per_packet,
+                        name: String::new(),
+                        state: State::Joined,
+                    });
+                    wanted.len() - 1
+                }
+                None => continue,
+            };
+            let flow = &mut wanted[k];
+            // Another device's flow on the same group, or a flow of
+            // another size: not this one.
+            if !same(&flow.device, device)
+                || flow.address != location.address
+                || flow.slots.len() != usize::from(m.slots)
+                || flow.frames_per_packet != m.frames_per_packet
+            {
+                continue;
+            }
+            // One receive channel per slot; a second one routed to the
+            // same channel gets a unicast flow.
+            if flow.rx[slot] != 0 {
+                continue;
+            }
+            flow.rx[slot] = i as u16 + 1;
+            flow.slots[slot] = location.channel;
+            taken[i] = true;
+        }
+        (wanted, taken)
+    }
+
+    /// What the flows should be: the multicast flows routed channels are
+    /// in ([`Receiver::plan_multicast`]), and per device its other located
+    /// channels in slots of up to `slots`. Flows that no longer match are
+    /// stopped; missing ones are asked for.
+    fn plan(&mut self, now: u64) {
+        let (mut wanted, taken) = self.plan_multicast();
         for (i, route) in self.routes.iter().enumerate() {
             let n = i as u16 + 1;
             let Some((channel, device)) = route else {
@@ -421,8 +556,12 @@ impl Receiver {
             let Some(location) = self.location(channel, device) else {
                 continue;
             };
+            if taken[i] {
+                continue;
+            }
             let open = wanted.iter_mut().find(|f| {
                 same(&f.device, device)
+                    && f.group.is_none()
                     && f.address == location.address
                     && f.slots.len() < usize::from(self.config.slots)
             });
@@ -438,6 +577,7 @@ impl Receiver {
                     slots: alloc::vec![location.channel],
                     rx: alloc::vec![n],
                     port: 0,
+                    group: None,
                     frames_per_packet: self.frames_per_packet(location.frames_per_packet),
                     name: String::new(),
                     state: State::Waiting(now),
@@ -455,6 +595,8 @@ impl Receiver {
                     && w.slots == flow.slots
                     && w.rx == flow.rx
                     && w.frames_per_packet == flow.frames_per_packet
+                    && w.group == flow.group
+                    && (w.group.is_none() || w.port == flow.port)
             });
             match i {
                 Some(i) => {
@@ -477,10 +619,17 @@ impl Receiver {
         }
 
         for mut flow in wanted {
+            if flow.group.is_some() {
+                self.flows.push(flow);
+                self.set_status(self.flows.len() - 1, subscription::STATIC);
+                continue;
+            }
             let count = self.config.ports.len();
-            let free = (0..count)
-                .map(|i| (self.next_port + i) % count)
-                .find(|&i| self.flows.iter().all(|f| f.port != self.config.ports[i]));
+            let free = (0..count).map(|i| (self.next_port + i) % count).find(|&i| {
+                self.flows
+                    .iter()
+                    .all(|f| f.group.is_some() || f.port != self.config.ports[i])
+            });
             let Some(index) = free else {
                 for &n in &flow.rx {
                     self.status[usize::from(n) - 1] = subscription::NO_RX;
@@ -565,7 +714,7 @@ impl Receiver {
                 self.abandoned
                     .push_back((flow.address, flow.control_port, sequence));
             }
-            State::Waiting(_) => {}
+            State::Waiting(_) | State::Joined => {}
         }
     }
 

@@ -15,6 +15,8 @@ fn config(channels: u16, ports: &[u16]) -> Config {
         frames_per_packet: 32,
         slots: 8,
         ports: ports.to_vec(),
+        multicast_port: 4321,
+        multicast_groups: 2,
     }
 }
 
@@ -24,6 +26,7 @@ fn at(address: [u8; 4], channel: u16) -> Option<Location> {
         port: 4455,
         channel,
         frames_per_packet: None,
+        multicast: None,
     })
 }
 
@@ -268,6 +271,7 @@ fn avio(frames_per_packet: Option<u16>) -> Option<Location> {
         port: 4455,
         channel: 1,
         frames_per_packet,
+        multicast: None,
     })
 }
 
@@ -357,4 +361,164 @@ fn subscription_statuses_are_described_as_netaudio_does() {
         ("unknown", "warning", "Unknown subscription status")
     );
     assert_eq!(row(0xFFFF, 0xFFFF).0, "unknown");
+}
+
+/// Channel `channel` of an AVIO at B in slot `slot` of its multicast flow
+/// `flow` of `slots` slots to `group`, as AVIOAI2-61b6ac's flow 2
+/// (`docs/protocol-facts.md` section 2).
+fn in_flow(channel: u16, flow: u16, slot: u16, slots: u16, group: [u8; 4]) -> Option<Location> {
+    Some(Location {
+        address: B,
+        port: 4455,
+        channel,
+        frames_per_packet: Some(16),
+        multicast: Some(Multicast {
+            flow,
+            slot,
+            slots,
+            group,
+            port: 4321,
+            frames_per_packet: 16,
+            sample_rate: 48_000,
+            bits: 24,
+        }),
+    })
+}
+
+#[test]
+fn channels_in_a_multicast_flow_join_it() {
+    let g = [239, 255, 178, 144];
+    let mut rx = Receiver::new(config(4, &[5000, 5001]));
+    rx.set_route(1, Some(("CH2", "avio")));
+    rx.set_route(3, Some(("CH1", "avio")));
+    rx.locate("CH1", "avio", in_flow(1, 2, 1, 2, g));
+    rx.locate("CH2", "avio", in_flow(2, 2, 2, 2, g));
+    settle(&mut rx, 0);
+    // No request: the flow is joined, each channel in its slot.
+    assert!(sent(&mut rx).is_empty());
+    assert!(rx.take_changed());
+    let flow = &rx.flows()[0];
+    assert_eq!(rx.flows().len(), 1);
+    assert_eq!(
+        (flow.group, flow.port, flow.state),
+        (Some(g), 4321, State::Joined)
+    );
+    assert_eq!(
+        (flow.slots.as_slice(), flow.rx.as_slice()),
+        (&[1, 2][..], &[3, 1][..])
+    );
+    assert_eq!(flow.frames_per_packet, 16);
+    assert_eq!(rx.status(1), subscription::STATIC);
+    assert_eq!(rx.status(3), subscription::STATIC);
+    assert_eq!(
+        subscription::describe(subscription::STATIC, 0).label,
+        "Subscribed (multicast)"
+    );
+    assert_eq!(rx.next_timeout(), None);
+
+    // A second receive channel from the same channel: unicast for that one.
+    rx.set_route(4, Some(("CH1", "avio")));
+    let t = settle(&mut rx, 1_000);
+    let requests = sent(&mut rx);
+    assert_eq!(requests.len(), 1);
+    let request = AllocateRequest::parse(&requests[0].2).unwrap();
+    assert_eq!(request.slots().collect::<Vec<_>>(), [1]);
+    assert_eq!(rx.status(4), subscription::IN_PROGRESS);
+    assert_eq!(rx.status(3), subscription::STATIC);
+
+    // Routes removed: the flow goes, with nothing to send.
+    rx.set_route(1, None);
+    rx.set_route(3, None);
+    rx.set_route(4, None);
+    settle(&mut rx, t + 1);
+    assert!(rx.flows().is_empty());
+    assert!(sent(&mut rx).is_empty());
+}
+
+#[test]
+fn a_unicast_flow_moves_to_a_new_multicast_flow_and_back() {
+    // As AVIOAO2 did with vd-virgil's flow 64 (check 7m).
+    let g = [239, 255, 19, 68];
+    let mut rx = Receiver::new(config(2, &[5000]));
+    rx.set_route(1, Some(("01", "vd-b")));
+    rx.locate("01", "vd-b", at(B, 1));
+    let t = settle(&mut rx, 0);
+    let ask = sent(&mut rx).remove(0).2;
+    let mut tx = transmitter(2, 4);
+    let mut out = [0u8; 64];
+    let n = tx.answer(0, &ask, &mut out).unwrap();
+    assert!(rx.on_reply(t, B, &out[..n]));
+    assert_eq!(rx.status(1), subscription::DYNAMIC);
+
+    // The channel's chan TXT gains b.64=1 and the bund is found: the
+    // unicast flow is stopped and the multicast flow joined.
+    let mut moved = at(B, 1).unwrap();
+    moved.multicast = in_flow(1, 64, 1, 2, g).unwrap().multicast;
+    rx.locate("01", "vd-b", Some(moved));
+    let t = settle(&mut rx, t + 100);
+    let stops = sent(&mut rx);
+    assert_eq!(stops.len(), 1);
+    assert_eq!(&stops[0].2[6..8], [0x01, 0x01], "a 0x0101 stop");
+    assert_eq!(rx.flows()[0].group, Some(g));
+    assert_eq!(rx.flows()[0].rx, [1, 0]);
+    assert_eq!(rx.status(1), subscription::STATIC);
+
+    // The flow is deleted: asked for by unicast again, at once.
+    rx.locate("01", "vd-b", at(B, 1));
+    assert!(rx.next_timeout().is_some_and(|at| at <= t), "due now");
+    rx.poll(t + 100);
+    let asks = sent(&mut rx);
+    assert_eq!(asks.len(), 1);
+    assert_eq!(&asks[0].2[6..8], [0x01, 0x00], "a 0x0100 request");
+    assert_eq!(rx.flows()[0].group, None);
+    assert_eq!(rx.status(1), subscription::IN_PROGRESS);
+}
+
+#[test]
+fn multicast_flows_this_device_cannot_take_are_asked_for_by_unicast() {
+    let g = |d| [239, 255, 0, d];
+    let unicast = |rx: &mut Receiver| {
+        settle(rx, 0);
+        let groups = rx.flows().iter().filter(|f| f.group.is_some()).count();
+        (groups, sent(rx).len())
+    };
+    let one = |m: fn(&mut Multicast)| {
+        let mut rx = Receiver::new(config(1, &[5000]));
+        rx.set_route(1, Some(("CH1", "avio")));
+        let mut l = in_flow(1, 2, 1, 1, g(1)).unwrap();
+        m(l.multicast.as_mut().unwrap());
+        rx.locate("CH1", "avio", Some(l));
+        unicast(&mut rx)
+    };
+    assert_eq!(one(|_| {}), (1, 0));
+    assert_eq!(one(|m| m.port = 4322), (0, 1), "another port");
+    assert_eq!(one(|m| m.sample_rate = 96_000), (0, 1), "another rate");
+    assert_eq!(one(|m| m.bits = 16), (0, 1), "another width");
+    assert_eq!(one(|m| m.slot = 2), (0, 1), "a slot past nchan");
+    assert_eq!(one(|m| m.slot = 0), (0, 1), "slot 0");
+    assert_eq!(one(|m| m.group = [10, 0, 0, 1]), (0, 1), "not a group");
+    assert_eq!(one(|m| m.frames_per_packet = 0), (0, 1), "no frames");
+    assert_eq!(
+        one(|m| m.frames_per_packet = 491),
+        (0, 1),
+        "too big a packet"
+    );
+    assert_eq!(one(|m| m.frames_per_packet = 487), (1, 0));
+
+    // Two groups at most (the config); the third flow's channel is unicast.
+    let mut rx = Receiver::new(config(3, &[5000]));
+    for (n, name) in [(1, "CH1"), (2, "CH2"), (3, "CH3")] {
+        rx.set_route(n, Some((name, "avio")));
+        rx.locate(name, "avio", in_flow(n, n, 1, 1, g(n as u8)));
+    }
+    assert_eq!(unicast(&mut rx), (2, 1));
+    assert_eq!(rx.status(3), subscription::IN_PROGRESS);
+
+    // None when the caller has no sockets for groups.
+    let mut c = config(1, &[5000]);
+    c.multicast_groups = 0;
+    let mut rx = Receiver::new(c);
+    rx.set_route(1, Some(("CH1", "avio")));
+    rx.locate("CH1", "avio", in_flow(1, 2, 1, 1, g(1)));
+    assert_eq!(unicast(&mut rx), (0, 1));
 }

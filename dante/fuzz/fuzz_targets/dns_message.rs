@@ -5,7 +5,7 @@
 #![no_main]
 use std::fmt::Write;
 
-use dante_proto::discovery::{split_channel, ChanInfo, Fpp};
+use dante_proto::discovery::{split_channel, BundInfo, ChanInfo, Fpp};
 use dante_proto::dns::{
     check_wire_name, Message, MessageWriter, Name, RData, RDataOut, Section, CLASS_TOP_BIT,
     MAX_NAME,
@@ -83,6 +83,7 @@ fuzz_target!(|data: &[u8]| {
         }
         if let RData::Txt(txt) = r.data {
             let _ = ChanInfo::parse(&txt);
+            let _ = BundInfo::parse(&txt);
             for (_, value) in txt.entries() {
                 if let Ok(value) = std::str::from_utf8(value.unwrap_or(&[])) {
                     let _ = Fpp::parse(value);

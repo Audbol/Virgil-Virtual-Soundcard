@@ -144,6 +144,7 @@ fn device_txt_matches_virgil() {
             dbcp1: Some(0x1102),
             dbcp: Some(0x1004),
             default_name: true,
+            bundle: None,
         }
     );
     assert_eq!(decimal(0, &mut [0; 4]), "0");
@@ -317,4 +318,88 @@ fn multicast_flows_in_chan_and_bund_txt() {
         group_name([239, 255, 184, 224]).unwrap(),
         mdns::local_name(&["224", "184", "255", "239", "in-addr"]).unwrap()
     );
+}
+
+/// TXT data of `strings`.
+fn txt_of(strings: &[&str]) -> Vec<u8> {
+    let mut out = Vec::new();
+    for s in strings {
+        out.push(s.len() as u8);
+        out.extend_from_slice(s.as_bytes());
+    }
+    out
+}
+
+#[test]
+fn multicast_flows_of_an_avio() {
+    // AVIOAI2-61b6ac's CH1 while it was in multicast flow 2, and the flow's
+    // bund TXT (captures/owner-shop/elite1-2026-12-14-avio-multicast-flow.pcapng,
+    // frame 14).
+    let chan = txt_of(&[
+        "txtvers=2",
+        "dbcp1=0x1200",
+        "id=1",
+        "dbcp=0x1004",
+        "rate=48000",
+        "en=24",
+        "pcm=3 e",
+        "enc=24",
+        "latency_ns=1000000",
+        "fpp=16,16",
+        "nchan=2",
+        "b.2=1",
+    ]);
+    let info = ChanInfo::parse(&Txt::parse(&chan).unwrap());
+    assert_eq!(info.id, Some(1));
+    assert_eq!(info.bundle, Some((2, 1)));
+    let bund = txt_of(&[
+        "txtvers=1",
+        "id=2",
+        "nchan=1",
+        "latency_ns=1000000",
+        "fpp=16",
+        "rate=48000",
+        "enc=24",
+        "a.0=239.255.178.144",
+        "p.0=4321",
+    ]);
+    assert_eq!(
+        BundInfo::parse(&Txt::parse(&bund).unwrap()),
+        BundInfo {
+            id: Some(2),
+            nchan: Some(1),
+            latency_ns: Some(1_000_000),
+            fpp: Some(16),
+            rate: Some(48_000),
+            encoding: Some(24),
+            group: Some([239, 255, 178, 144]),
+            port: Some(4321),
+        }
+    );
+
+    // Lenient: a bad value is left out, the first good `b.` key counts.
+    let odd = txt_of(&["b.x=1", "b.0=1", "b.3=0", "b.7", "b.9=2", "b.4=1"]);
+    assert_eq!(
+        ChanInfo::parse(&Txt::parse(&odd).unwrap()).bundle,
+        Some((9, 2))
+    );
+    for bad in [
+        "1.2.3",
+        "1.2.3.4.5",
+        "256.1.1.1",
+        "1..2.3",
+        " 1.2.3.4x",
+        "+1.2.3.4",
+    ] {
+        let t = txt_of(&[&format!("a.0={bad}")]);
+        assert_eq!(
+            BundInfo::parse(&Txt::parse(&t).unwrap()).group,
+            None,
+            "{bad:?}"
+        );
+    }
+    let t = txt_of(&["a.0= 10.0.0.1 ", "fpp=16,16-32"]);
+    let info = BundInfo::parse(&Txt::parse(&t).unwrap());
+    assert_eq!(info.group, Some([10, 0, 0, 1]));
+    assert_eq!(info.fpp, Some(16));
 }

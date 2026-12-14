@@ -161,8 +161,9 @@ family our device gets (`docs/protocol-facts.md`).
 Steps, transmit first (everything it needs is recorded). Steps 1 to 4 are
 built, passed the bench and passed at the shop on 2026-12-14 (AVIOAO2
 received vd-virgil's flow; `docs/progress.md`, check 7m). The `b.<flow>`
-keys now wait for the bund's first announcement, as from the AVIO. Receive
-(step 5) is next.
+keys now wait for the bund's first announcement, as from the AVIO. Step 5
+(receive) is built and passed the bench the same day; its shop test
+(vd-virgil receiving AVIOAI2's flow) is next, then step 6.
 
 1. dante-proto `arc`: parse 0x2201 and 0x2202, write their answers and a
    transmit flow record in 0x2200. Unit tests against the recordings, fuzz

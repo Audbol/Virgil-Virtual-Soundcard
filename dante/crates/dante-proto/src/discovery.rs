@@ -176,6 +176,10 @@ pub struct ChanInfo {
     /// The boolean key `default`: this instance carries the channel's
     /// default name [vcap].
     pub default_name: bool,
+    /// The first `b.<flow>=<slot>` key: the channel is in slot `slot`
+    /// (1-based) of the device's multicast flow `flow`, published as the
+    /// bund instance `<flow>@<device>` (`docs/protocol-facts.md` section 2).
+    pub bundle: Option<(u16, u16)>,
 }
 
 impl ChanInfo {
@@ -200,8 +204,66 @@ impl ChanInfo {
             dbcp1: txt.text("dbcp1").and_then(hex_u16),
             dbcp: txt.text("dbcp").and_then(hex_u16),
             default_name: txt.has("default"),
+            bundle: txt.entries().find_map(|(key, value)| {
+                let flow = core::str::from_utf8(key.strip_prefix(b"b.")?).ok()?;
+                let slot = core::str::from_utf8(value?).ok()?;
+                Some((number(flow)?, number(slot)?)).filter(|&(f, s)| f != 0 && s != 0)
+            }),
         }
     }
+}
+
+/// What a bund TXT record says about a multicast flow, as an AVIO
+/// publishes it: `txtvers=1`, `id`, `nchan`, `latency_ns`, `fpp`, `rate`,
+/// `enc`, `a.0` (the group) and `p.0` (its port) (`docs/protocol-facts.md`
+/// section 2). Every field is optional.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct BundInfo {
+    /// The flow's number.
+    pub id: Option<u16>,
+    /// Its slots.
+    pub nchan: Option<u16>,
+    pub latency_ns: Option<u32>,
+    /// Frames per packet (the default, where a range is given).
+    pub fpp: Option<u16>,
+    pub rate: Option<u32>,
+    /// Bits per sample.
+    pub encoding: Option<u8>,
+    /// `a.0`: the group the flow is sent to.
+    pub group: Option<[u8; 4]>,
+    /// `p.0`: its UDP port.
+    pub port: Option<u16>,
+}
+
+impl BundInfo {
+    /// Reads a bund TXT record leniently: a value that does not parse is
+    /// left out, never an error.
+    pub fn parse(txt: &crate::dns::Txt<'_>) -> BundInfo {
+        BundInfo {
+            id: txt.text("id").and_then(number),
+            nchan: txt.text("nchan").and_then(number),
+            latency_ns: txt.text("latency_ns").and_then(number),
+            fpp: txt.text("fpp").and_then(Fpp::parse).map(|f| f.default),
+            rate: txt.text("rate").and_then(number),
+            encoding: txt.text("enc").and_then(number),
+            group: txt.text("a.0").and_then(ipv4),
+            port: txt.text("p.0").and_then(number),
+        }
+    }
+}
+
+/// A dotted IPv4 address.
+fn ipv4(text: &str) -> Option<[u8; 4]> {
+    let mut out = [0u8; 4];
+    let mut parts = text.trim().split('.');
+    for octet in &mut out {
+        let part = parts.next()?;
+        if part.is_empty() || !part.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        *octet = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(out)
 }
 
 /// A transmit channel to publish.

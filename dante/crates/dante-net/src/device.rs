@@ -22,13 +22,13 @@ use std::time::{Duration, Instant};
 
 use dante_proto::arc;
 use dante_proto::conmon::{self, ClockState, ClockStatus, Group, Link, Monitor, Statistics};
-use dante_proto::control::{Control, Event, LatencyLimits, MulticastFlow};
-use dante_proto::discovery::{self, Bundle, ChanInfo, TxChannel};
+use dante_proto::control::{Control, Event, LatencyLimits, MulticastFlow, MULTICAST_PORT};
+use dante_proto::discovery::{self, BundInfo, Bundle, ChanInfo, TxChannel};
 use dante_proto::flow;
 use dante_proto::mdns::{self, Browser, Endpoint, Responder};
 use dante_proto::media::{self, Encoding};
 use dante_proto::ptp::{self, Follower, Lead, PortId};
-use dante_proto::receive::{self, Location};
+use dante_proto::receive::{self, Location, Multicast};
 use dante_proto::transmit::{self, Transmitter};
 
 use socket2::{Domain, Protocol, Socket, Type};
@@ -47,6 +47,8 @@ const MAKER: &str = "virgil-dante";
 const KEEPALIVE_INTERVAL: u64 = 250;
 /// Most receive flows, hence receive sockets.
 const MAX_RX_FLOWS: u16 = 64;
+/// Multicast groups the device can receive from at once, one socket each.
+const MAX_RX_GROUPS: u16 = 16;
 
 /// How the audio runs.
 #[derive(Clone, Debug)]
@@ -276,6 +278,8 @@ pub struct Stats {
     pub conflicts: u64,
     /// Datagrams that could not be sent.
     pub send_errors: u64,
+    /// Multicast groups that could not be joined.
+    pub join_errors: u64,
 }
 
 /// A request the device received, kept when [`Config::trace`] is set.
@@ -353,6 +357,10 @@ pub struct Device {
     /// Clones of the receive sockets, to send keepalives from.
     rx_sockets: Vec<UdpSocket>,
     rx_ports: Vec<u16>,
+    /// Clones of the sockets multicast flows are received on, after the
+    /// unicast ones in the audio thread's pool, and the group each has
+    /// joined.
+    group_sockets: Vec<(UdpSocket, Option<Ipv4Addr>)>,
     /// The transmit socket multicast flows are sent from.
     multicast_socket: usize,
     tx_ring: Arc<Ring>,
@@ -413,6 +421,23 @@ fn udp(what: &str, address: Ipv4Addr, port: u16) -> io::Result<UdpSocket> {
         };
         io::Error::new(e.kind(), format!("{what} port {port} on {address}: {e}.{hint}"))
     })
+}
+
+/// A socket multicast flows are received on: `port` on every address,
+/// shared with the device's other such sockets (SO_REUSEADDR), each taking
+/// only the group it joins (on Linux IP_MULTICAST_ALL off; Windows and the
+/// BSDs deliver by membership).
+fn group_receiver(port: u16) -> io::Result<UdpSocket> {
+    let socket = Socket::new(Domain::IPV4, Type::DGRAM, Some(Protocol::UDP))?;
+    socket.set_reuse_address(true)?;
+    #[cfg(any(target_os = "macos", target_os = "freebsd"))]
+    socket.set_reuse_port(true)?;
+    #[cfg(target_os = "linux")]
+    socket.set_multicast_all_v4(false)?;
+    socket.bind(&SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, port).into())?;
+    let socket: UdpSocket = socket.into();
+    socket.set_read_timeout(Some(RECEIVE_SLICE))?;
+    Ok(socket)
 }
 
 /// The socket multicast flows are sent from: on `interface`, IP TTL 32 and
@@ -671,6 +696,16 @@ impl Device {
             .iter()
             .map(UdpSocket::try_clone)
             .collect::<io::Result<Vec<_>>>()?;
+        // Without the port (another program holding it alone), multicast
+        // flows are received by unicast.
+        let mut group_sockets = Vec::new();
+        for _ in 0..MAX_RX_GROUPS {
+            let Ok(socket) = group_receiver(MULTICAST_PORT) else {
+                break;
+            };
+            group_sockets.push((socket.try_clone()?, None));
+            rx_sockets.push(socket);
+        }
 
         let (to, incoming) = mpsc::channel();
         let stop = Arc::new(AtomicBool::new(false));
@@ -805,6 +840,8 @@ impl Device {
             frames_per_packet: settings.frames_per_packet,
             slots: settings.flow_slots,
             ports: rx_ports.clone(),
+            multicast_port: MULTICAST_PORT,
+            multicast_groups: group_sockets.len() as u16,
         });
 
         let seed = u64::from(u32::from(config.interface)) ^ u64::from(std::process::id());
@@ -834,6 +871,7 @@ impl Device {
             audio,
             rx_sockets: rx_clones,
             rx_ports,
+            group_sockets,
             multicast_socket,
             tx_ring,
             rx_ring,
@@ -853,6 +891,12 @@ impl Device {
             seed,
         };
         device.publish(0)?;
+        // Every multicast flow on the network, as it is announced: a
+        // channel's `b.<flow>` key then finds its bund at once.
+        device
+            .browser
+            .browse(&discovery::BUND, 0)
+            .map_err(|e| invalid(format!("mDNS browse: {e}")))?;
         device.update_plan();
         Ok(device)
     }
@@ -1064,13 +1108,21 @@ impl Device {
                 frames_per_packet: f.frames_per_packet,
             })
             .collect();
+        let groups = self.rx_ports.len();
         let rx = self
             .receiver
             .flows()
             .iter()
             .filter_map(|f| {
+                let socket = match f.group {
+                    Some(g) => {
+                        let g = Some(Ipv4Addr::from(g));
+                        groups + self.group_sockets.iter().position(|s| s.1 == g)?
+                    }
+                    None => self.rx_ports.iter().position(|p| *p == f.port)?,
+                };
                 Some(RxFlow {
-                    socket: self.rx_ports.iter().position(|p| *p == f.port)?,
+                    socket,
                     source: f.address.into(),
                     channels: f.rx.clone(),
                     frames_per_packet: f.frames_per_packet,
@@ -1139,6 +1191,10 @@ impl Device {
             let instance = self.browser.instance(&name);
             let info = instance.txt().map(|t| ChanInfo::parse(&t));
             let id = info.as_ref().and_then(|i| i.id);
+            let multicast = info
+                .as_ref()
+                .and_then(|i| i.bundle)
+                .and_then(|(flow, slot)| self.multicast_of(&device, flow, slot, now));
             let location = match (instance.address, instance.port, id) {
                 (Some(address), Some(port), Some(channel)) => Some(Location {
                     address,
@@ -1148,6 +1204,7 @@ impl Device {
                         .as_ref()
                         .and_then(|i| i.fpp.as_ref())
                         .map(|f| f.default),
+                    multicast,
                 }),
                 _ => None,
             };
@@ -1156,6 +1213,30 @@ impl Device {
             }
             self.receiver.locate(&channel, &device, location);
         }
+    }
+
+    /// Multicast flow `flow` of `device`, which carries a channel in
+    /// `slot`, as its bund TXT gives it; asks for the bund when it is not
+    /// known yet.
+    fn multicast_of(&mut self, device: &str, flow: u16, slot: u16, now: u64) -> Option<Multicast> {
+        let label = discovery::bund_label(flow, device);
+        let name = mdns::local_name(&[&label, discovery::BUND[0], discovery::BUND[1]]).ok()?;
+        let instance = self.browser.instance(&name);
+        let Some(txt) = instance.txt() else {
+            let _ = self.browser.resolve(&name, now);
+            return None;
+        };
+        let bund = BundInfo::parse(&txt);
+        Some(Multicast {
+            flow,
+            slot,
+            slots: bund.nchan?,
+            group: bund.group?,
+            port: bund.port?,
+            frames_per_packet: bund.fpp?,
+            sample_rate: bund.rate?,
+            bits: bund.encoding?,
+        })
     }
 
     /// Moves the flows on: requests to send, statuses for the controller,
@@ -1171,7 +1252,11 @@ impl Device {
             }
         }
         let tx_changed = !self.transmitter.take_changes().is_empty();
-        if self.receiver.take_changed() || tx_changed {
+        let rx_changed = self.receiver.take_changed();
+        if rx_changed {
+            self.sync_groups();
+        }
+        if rx_changed || tx_changed {
             self.update_plan();
         }
         for n in 1..=self.config.rx {
@@ -1184,6 +1269,40 @@ impl Device {
         self.keepalives(now);
     }
 
+    /// Joins the groups of the multicast flows received, one socket each,
+    /// and leaves the others.
+    fn sync_groups(&mut self) {
+        let wanted: Vec<Ipv4Addr> = self
+            .receiver
+            .flows()
+            .iter()
+            .filter_map(|f| f.group)
+            .map(Ipv4Addr::from)
+            .collect();
+        let interface = self.config.interface;
+        for (socket, joined) in &mut self.group_sockets {
+            if let Some(group) = *joined {
+                if !wanted.contains(&group) {
+                    let _ = socket.leave_multicast_v4(&group, &interface);
+                    *joined = None;
+                }
+            }
+        }
+        for group in wanted {
+            if self.group_sockets.iter().any(|s| s.1 == Some(group)) {
+                continue;
+            }
+            let Some((socket, joined)) = self.group_sockets.iter_mut().find(|s| s.1.is_none())
+            else {
+                break;
+            };
+            match socket.join_multicast_v4(&group, &interface) {
+                Ok(()) => *joined = Some(group),
+                Err(_) => self.stats.join_errors += 1,
+            }
+        }
+    }
+
     /// Sends each receive flow's keepalive to where its media comes from.
     fn keepalives(&mut self, now: u64) {
         if now < self.next_keepalive {
@@ -1191,7 +1310,8 @@ impl Device {
         }
         self.next_keepalive = now + KEEPALIVE_INTERVAL;
         let sources = &self.audio.shared().sources;
-        for flow in self.receiver.flows() {
+        // Not to multicast flows: nobody set them up for us.
+        for flow in self.receiver.flows().iter().filter(|f| f.group.is_none()) {
             let Some(i) = self.rx_ports.iter().position(|p| *p == flow.port) else {
                 continue;
             };

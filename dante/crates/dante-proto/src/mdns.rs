@@ -1319,7 +1319,14 @@ impl Browser {
             .lookups
             .iter()
             .any(|l| l.rtype == rtype && name.eq_wire(&l.name));
+        // A record we hold: its updates and goodbyes (a channel's TXT
+        // gains `b.<flow>` when its device makes a multicast flow).
+        let held = self
+            .cache
+            .iter()
+            .any(|c| c.data.rtype() == rtype && name.eq_wire(&c.name));
         wanted
+            || held
             || match rtype {
                 TYPE_PTR => browsed(0),
                 TYPE_SRV | TYPE_TXT => {

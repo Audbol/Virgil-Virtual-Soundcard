@@ -8,7 +8,8 @@
 //! as a function of the media frame, so any receiver can tell what each
 //! frame should hold. Route receive channels with the `route` example (or
 //! Dante Controller); a receive channel routed to channel `NN` of any
-//! device is checked against sine NN once its flow runs: from another
+//! device is checked against sine NN once its flow runs (unicast or
+//! multicast): from another
 //! `sine` device every frame must match at phase 0 (the samples arrived on
 //! the frames they were sent from). From elsewhere (released Virgil playing
 //! the same sines from an ALSA program) the checker first finds the phase,
@@ -344,7 +345,7 @@ fn main() {
             checked = now;
         }
         for (n, slot) in device.control.rx().iter().enumerate() {
-            let receiving = slot.status == subscription::DYNAMIC;
+            let receiving = matches!(slot.status, subscription::DYNAMIC | subscription::STATIC);
             locks[n] = match (receiving, locks[n]) {
                 // Once its flow runs, plus a moment to settle.
                 (true, Lock::Off) => Lock::Searching(now + u64::from(RATE) / 10),
@@ -444,7 +445,7 @@ fn main() {
     );
     for (n, slot) in device.control.rx().iter().enumerate() {
         if let Some((c, d)) = &slot.source {
-            if n < 4 || slot.status != subscription::DYNAMIC {
+            if n < 4 || !matches!(slot.status, subscription::DYNAMIC | subscription::STATIC) {
                 let phase = phases[n].map_or("none".into(), |p| p.to_string());
                 println!(
                     "  rx {:>2} <- {c}@{d}: status {:#06x}, phase {phase}",

@@ -5,6 +5,42 @@ hardware, captures or a machine this session did not have.
 
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
+### Receive (step 5, bench done 2026-12-14)
+
+- Discovery reads a chan TXT's `b.<flow>=<slot>` (`ChanInfo::bundle`) and
+  the bund TXT (`BundInfo`: id, nchan, latency, fpp, rate, enc, `a.0`,
+  `p.0`), leniently; unit test on AVIOAI2's recorded records, and the
+  `dns_message` fuzz target runs it (2.4 M runs, clean).
+- The receiver puts a routed channel that is in a multicast flow it can
+  take (port 4321, our rate and width, the slot within nchan, a packet
+  that fits) into that flow, slot by slot, with no request: state
+  `Joined`, status 0x000A. Anything else, a second receive channel on the
+  same slot, or more groups than the device has sockets for, gets a
+  unicast flow as before. A unicast flow moves to a multicast flow when
+  one appears and back at once when it goes (no 250 ms settle then).
+- The device has 16 sockets on port 4321 (SO_REUSEADDR; on Linux
+  IP_MULTICAST_ALL off, so each takes only its own group) after the
+  unicast ones in the audio thread's pool, joins and leaves groups as the
+  flows change, and sends no keepalives to multicast flows. It browses
+  `_netaudio-bund`, so a flow's bund is cached when announced and a
+  channel's `b.<flow>` key finds it at once.
+- Found on the bench: the mDNS browser kept only records it was looking
+  up, so a resolved channel's TXT never took the `b.64` update. It now
+  keeps updates and goodbyes of the records it holds (test
+  `a_resolved_instance_takes_updates`).
+
+Bench (WSL netns, two `sine` devices on TAI, 40 s): vd-b received vd-a TX 1
+and 2 by unicast; vd-a then made multicast flow 64 of them (0x2201 from the
+bench client); 1.1 s later vd-b stopped its unicast flow (0x0101), joined
+239.255.85.52 (IGMPv3) and showed 0x000A; when the flow was deleted vd-b
+asked for unicast 1 ms after the last group packet and left the group. The
+whole run was sample-exact: 0 late, 0 gaps, 0 missing, 0 wrong, 219 silent
+frames over both switches (about 2 ms a channel).
+
+Not done: the 0x3200 receive flow list is still always empty (as for
+unicast flows; its record layout is not recorded). Next: at the shop,
+vd-virgil receives AVIOAI2's multicast flow.
+
 ### Transmit (steps 1 to 4, bench done 2026-12-14)
 
 - `dante_proto::arc::flows` reads and writes Dante Controller's 0x2201

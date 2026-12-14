@@ -765,3 +765,48 @@ fn announced_once_past_the_probes() {
     r.remove_service("64@dev", &bund).unwrap();
     assert!(!r.is_announced("64@dev", &bund));
 }
+
+#[test]
+fn a_resolved_instance_takes_updates() {
+    // A transmitter's channel resolved once; its TXT changes later (a
+    // multicast flow adds `b.64=1`) and the change is announced unasked.
+    let mut r = Responder::new("dev", [10, 77, 0, 1], 4).unwrap();
+    r.add_service("01@dev", &CHAN, 4455, &txt(&["txtvers=2", "id=1"]), 0)
+        .unwrap();
+    r.start(0);
+    let mut b = Browser::new(2);
+    let instance = local_name(&["01@dev", CHAN[0], CHAN[1]]).unwrap();
+    // Runs both from `now` to `until`, 10 ms a step; returns `until`.
+    fn step(r: &mut Responder, b: &mut Browser, mut now: u64, until: u64) -> u64 {
+        while now < until {
+            r.poll(now);
+            b.poll(now);
+            while let Some(t) = b.pop_transmit() {
+                r.handle(now, &t.packet, PEER);
+            }
+            while let Some(t) = r.pop_transmit() {
+                b.handle(now, &t.packet);
+            }
+            now += 10;
+        }
+        now
+    }
+    let now = step(&mut r, &mut b, 0, 1_500);
+    b.resolve(&instance, now).unwrap();
+    let now = step(&mut r, &mut b, now, 3_000);
+    assert!(b.instance(&instance).is_resolved());
+    assert!(!b.instance(&instance).txt().unwrap().has("b.64"));
+
+    r.update_txt("01@dev", &CHAN, &txt(&["txtvers=2", "id=1", "b.64=1"]), now)
+        .unwrap();
+    let now = step(&mut r, &mut b, now, 6_000);
+    let found = b.instance(&instance);
+    assert_eq!(found.txt().unwrap().text("b.64"), Some("1"));
+
+    // Other instances of the service stay out.
+    r.add_service("02@dev", &CHAN, 4455, &txt(&["id=2"]), now)
+        .unwrap();
+    step(&mut r, &mut b, now, 9_000);
+    let other = local_name(&["02@dev", CHAN[0], CHAN[1]]).unwrap();
+    assert!(b.instance(&other).txt.is_none());
+}
