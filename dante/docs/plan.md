@@ -217,9 +217,10 @@ Nothing had been built or measured on the Pi.
    its own socket.
 4. macOS: real-time scheduling for the audio thread, an absolute sleep and a
    state folder. Done, compile-only: there is no Mac to run it on.
-5. A Pi build of vd-virgil; then `tools/measure-pi.sh` on the shop's Pi 4 with
-   released Virgil and with vd-virgil, 64 ch each way (the user's OK for each
-   run).
+5. A Pi build of vd-virgil. Done: the library built for the Pi on Windows,
+   Virgil compiled on the Pi with `tools/build-virgil/build-gxx.sh`.
+6. `tools/measure-pi.sh` on the shop's Pi 4 with released Virgil and with
+   vd-virgil, 64 ch each way (the user's OK for each run).
 
 ## Things only the user can do
 

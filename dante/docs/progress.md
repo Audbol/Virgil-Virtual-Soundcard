@@ -82,6 +82,30 @@ Pi); nothing has run on a Mac. Linux and Windows run as before: `load` at
 64 ch on Windows 17.6 % a device after the change (17.2 and 17.8 % before). The test `real_time_threads_sleep_to_the_deadline`
 expects the policy granted on macOS, as MMCSS is on Windows.
 
+### vd-virgil built for the Pi 4 (2026-12-14)
+
+The shop's Pi is on Tailscale (the user, 2026-12-14): a Raspberry Pi 4 Model B
+(4 GB), Raspberry Pi OS on Debian 13 (arm64, kernel 6.18 PREEMPT), running
+released Virgil 0.8.7 from its package as a service (user `virgil`,
+`LimitRTPRIO=95`, 8 x 8 channels, latency 2 ms). It has g++ but neither
+cmake nor Rust, and `sudo` asks for a password. Its desktop was in use.
+
+- The C interface is built on Windows as a static library for
+  `aarch64-unknown-linux-gnu` (`cargo rustc --release -p virgil-dante-capi
+  --lib --crate-type staticlib --target aarch64-unknown-linux-gnu`): an
+  archive needs no linker, so nothing had to be installed.
+- `tools/build-virgil/build-gxx.sh` (new) compiles Virgil's daemon,
+  `vd_tone` and `capi_smoke` with g++ alone, as `CMakeLists.txt` does, and
+  links the archive. On the Pi under `nice -n 19` with 2 compiles at once:
+  58 s. `capi_smoke` passes there and `virgild --help` runs. The same script
+  in WSL: 10 s, `capi_smoke` passes.
+- Virgil's source is the sparse checkout (64beaeb, 0.8.8). Its changes since
+  v0.8.7 in `src/` and `include/` are error reporting and diagnostics only
+  (a bind-denied flag, the PTP start error, diagnostics), nothing on the audio
+  path, so it compares fairly with the Pi's 0.8.7.
+
+Nothing Dante has run on the Pi yet: no vd-virgil device, no measurement.
+
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
 ### Shop check 7w: Dante Controller and our 0x3200 (Elite1, 2026-12-14 17:26, run remotely)
