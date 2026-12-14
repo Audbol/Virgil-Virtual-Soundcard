@@ -153,7 +153,30 @@ Acceptance:
 ### M7: Multicast, 128+ channels
 
 Build transmit multicast flows (0x2200 family, bund records) and multicast
-reception. This needs captures first; ask the user for them.
+reception. The captures are in (2026-12-14): the AVIO making, receiving and
+deleting a flow (0x2600 family, bund, in-addr claims, the audio), and
+released Virgil answering Dante Controller's 0x2201/0x2200/0x2202, the
+family our device gets (`docs/protocol-facts.md`).
+
+Steps, transmit first (everything it needs is recorded). Steps 1 to 4 are
+built and passed the bench on 2026-12-14 (`docs/progress.md`); the shop
+test of step 4 is next.
+
+1. dante-proto `arc`: parse 0x2201 and 0x2202, write their answers and a
+   transmit flow record in 0x2200. Unit tests against the recordings, fuzz
+   targets.
+2. dante-proto `transmit` and `control`: multicast flows on the transmitter
+   (flow number from the request, a group in 239.255.0.0/16, port 4321,
+   frames per packet 16), kept in the routes file across restarts.
+3. mDNS: the chan TXT `b.<flow>=<slot>`, the `_netaudio-bund` service as the
+   AVIO publishes it, and the `in-addr.local` claim for the group (probe;
+   pick another group when someone else has it).
+4. dante-net: send each flow's packets to its group (IP TTL 32, DSCP 46, the
+   chosen interface). Then on the bench and at the shop: Dante Controller
+   makes a flow on vd-virgil and AVIOAO2 plays it.
+5. Receive: read `b.N` and the bund TXT, join the group on port 4321, no
+   0x0100; status 0x000A; the flow in 0x3200. Test with AVIOAI2's flow.
+6. 128 channels each way on the netns bench.
 
 Acceptance:
 

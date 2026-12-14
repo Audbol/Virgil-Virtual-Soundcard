@@ -1,6 +1,7 @@
 //! Flows this device transmits: the answers to other devices' flow requests
 //! on UDP 4455 (0x0100 allocate, 0x0101 stop, 0x0102 remap), keepalives,
-//! and the table of flows the audio thread sends.
+//! the multicast flows a controller made (put here by the caller), and the
+//! table of flows the audio thread sends.
 //!
 //! Limits and result codes follow netaudio's responder
 //! (`docs/protocol-facts.md` section 4); a flow ends when its receiver stops
@@ -52,7 +53,7 @@ impl Config {
     }
 }
 
-/// A flow another device asked this device for.
+/// A flow another device asked this device for, or a multicast flow.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Flow {
     /// Flow id, 1 to [`Config::max_flows`].
@@ -65,11 +66,21 @@ pub struct Flow {
     pub slots: Vec<u16>,
     /// Frames in each packet.
     pub frames_per_packet: u16,
-    /// The receiver's host name.
+    /// The receiver's host name; empty for a multicast flow.
     pub receiver: String,
     /// The receiver's name for the flow.
     pub name: String,
     deadline: u64,
+}
+
+/// The deadline of a multicast flow: it has no receiver to keep it alive.
+const NEVER: u64 = u64::MAX;
+
+impl Flow {
+    /// Whether it is a multicast flow ([`Transmitter::add_multicast`]).
+    pub fn is_multicast(&self) -> bool {
+        self.deadline == NEVER
+    }
 }
 
 /// What a request changed, for whoever drives the audio thread.
@@ -199,7 +210,8 @@ impl Transmitter {
     fn allocate(&mut self, now: u64, request: &AllocateRequest<'_>) -> Result<(u16, u16), u16> {
         let config = self.config;
         let count = request.slot_count();
-        if self.flows.len() >= usize::from(config.max_flows)
+        let unicast = self.flows.iter().filter(|f| !f.is_multicast()).count();
+        if unicast >= usize::from(config.max_flows)
             || request.interface_count() != 1
             || count == 0
             || count > usize::from(config.max_slots)
@@ -246,10 +258,11 @@ impl Transmitter {
     }
 
     fn find(&self, id: u16, generation: u32) -> Result<usize, u16> {
+        // A receiver cannot stop or remap a multicast flow.
         let i = self
             .flows
             .iter()
-            .position(|f| f.id == id)
+            .position(|f| f.id == id && !f.is_multicast())
             .ok_or(status::UNKNOWN_FLOW)?;
         if self.flows[i].generation != generation {
             return Err(status::STALE_GENERATION);
@@ -276,7 +289,66 @@ impl Transmitter {
 
     /// When the next flow runs out of keepalives.
     pub fn next_timeout(&self) -> Option<u64> {
-        self.flows.iter().map(|f| f.deadline).min()
+        self.flows
+            .iter()
+            .filter(|f| !f.is_multicast())
+            .map(|f| f.deadline)
+            .min()
+    }
+
+    /// Adds multicast flow `id` to `destination` (a multicast group), its
+    /// slots `slots`, `frames_per_packet` frames a packet. Refused (`false`)
+    /// when another flow has the id, the destination is not a multicast
+    /// group, or the slots or frames per packet are outside what
+    /// [`Config`] allows; the caller tries again later.
+    pub fn add_multicast(
+        &mut self,
+        id: u16,
+        destination: Endpoint,
+        slots: &[u16],
+        frames_per_packet: u16,
+        name: &str,
+    ) -> bool {
+        let a = destination.address;
+        if id == 0
+            || self.flow(id).is_some()
+            || destination.family != flow::FAMILY_IPV4
+            || destination.port == 0
+            || !(224..=239).contains(&a[0])
+            || slots.is_empty()
+            || slots.len() > usize::from(self.config.max_slots)
+            || slots.iter().any(|&c| c > self.config.channels)
+            || !(1..=MAX_FRAMES_PER_PACKET).contains(&frames_per_packet)
+        {
+            return false;
+        }
+        self.generation = self.generation.wrapping_add(1).max(1);
+        self.flows.push(Flow {
+            id,
+            generation: self.generation,
+            destination,
+            slots: slots.into(),
+            frames_per_packet,
+            receiver: String::new(),
+            name: name.into(),
+            deadline: NEVER,
+        });
+        self.changes.push(Change::Added(id));
+        true
+    }
+
+    /// Removes multicast flow `id`. Returns whether there was one.
+    pub fn remove_multicast(&mut self, id: u16) -> bool {
+        let Some(i) = self
+            .flows
+            .iter()
+            .position(|f| f.id == id && f.is_multicast())
+        else {
+            return false;
+        };
+        self.flows.remove(i);
+        self.changes.push(Change::Removed(id));
+        true
     }
 
     /// Ends the flows whose receivers went quiet.

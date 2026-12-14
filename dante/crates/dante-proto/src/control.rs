@@ -21,6 +21,11 @@ use crate::arc::{
 use crate::discovery;
 use crate::Error;
 
+mod multicast;
+pub use multicast::{
+    multicast_group, MulticastFlow, MULTICAST_FPP, MULTICAST_PORT, REFUSED_FLOW, TX_FLOW_NUMBERS,
+};
+
 /// Longest device or channel name, in characters.
 pub const MAX_NAME: usize = 31;
 /// Flags of a transmit record in Virgil's pages [vcap].
@@ -101,6 +106,9 @@ pub enum Event {
     RxStatus(u16),
     /// The latency changed.
     Latency,
+    /// Multicast transmit flow `n` was made, deleted or moved to another
+    /// group ([`Control::multicast`]).
+    Multicast(u16),
 }
 
 /// Frames per packet a device offers: (default, smallest, largest).
@@ -137,6 +145,7 @@ pub struct Control {
     pub latency_limits: Option<LatencyLimits>,
     tx: Vec<TxSlot>,
     rx: Vec<RxSlot>,
+    multicast: Vec<MulticastFlow>,
     events: VecDeque<Event>,
 }
 
@@ -205,6 +214,7 @@ impl Control {
             latency_limits: None,
             tx,
             rx,
+            multicast: Vec::new(),
             events: VecDeque::new(),
         })
     }
@@ -376,7 +386,10 @@ impl Control {
             opcode::TX_CHANNELS | opcode::TX_NAMES | opcode::RX_CHANNELS => {
                 self.page(datagram, &header, out)
             }
-            opcode::TX_FLOWS | opcode::RX_FLOWS => match range_request(datagram) {
+            opcode::TX_FLOWS => self.tx_flows(datagram, &header, out),
+            opcode::CREATE_TX_FLOW => self.create_flow(datagram, &header, out),
+            opcode::DELETE_TX_FLOW => self.delete_flow(datagram, &header, out),
+            opcode::RX_FLOWS => match range_request(datagram) {
                 Ok(_) => arc::encode_empty_flows(out, &header, FLOW_SLOTS).ok(),
                 Err(code) => reply(out, &header, code),
             },

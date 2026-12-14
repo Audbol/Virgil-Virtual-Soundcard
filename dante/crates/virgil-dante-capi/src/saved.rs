@@ -53,16 +53,23 @@ impl Saved {
                 .map(|r| (r.rx, r.channel.to_owned(), r.device.to_owned()))
                 .collect(),
             latency: routes::latency(&text),
+            multicast: routes::multicast(&text),
         };
         self.last = Some(text);
         Ok(loaded)
     }
 
-    /// Writes the routes of `rx` and `latency` when they differ from the
-    /// file's; returns the receive channels whose route cannot be kept (a
-    /// name the format does not take).
-    pub(crate) fn save(&mut self, rx: &[RxSlot], latency: Option<Latency>) -> io::Result<Vec<u16>> {
-        let (text, lost) = text_of(rx, latency);
+    /// Writes the routes of `rx`, `latency` and the multicast flows
+    /// `multicast` when they differ from the file's; returns the receive
+    /// channels whose route cannot be kept (a name the format does not
+    /// take).
+    pub(crate) fn save(
+        &mut self,
+        rx: &[RxSlot],
+        latency: Option<Latency>,
+        multicast: &[Multicast],
+    ) -> io::Result<Vec<u16>> {
+        let (text, lost) = text_of(rx, latency, multicast);
         if self.last.as_deref() != Some(text.as_str()) {
             write_whole(&self.path, &text)?;
             self.last = Some(text);
@@ -78,11 +85,20 @@ pub(crate) struct Loaded {
     pub(crate) routes: Vec<(u16, String, String)>,
     /// The latency a controller set.
     pub(crate) latency: Option<Latency>,
+    /// The multicast flows a controller made.
+    pub(crate) multicast: Vec<Multicast>,
 }
 
-/// The file's text for the routes of `rx` and `latency`, and the channels
-/// left out.
-pub(crate) fn text_of(rx: &[RxSlot], latency: Option<Latency>) -> (String, Vec<u16>) {
+/// A multicast flow: its number and the transmit channel of each slot.
+pub(crate) type Multicast = (u16, Vec<u16>);
+
+/// The file's text for the routes of `rx`, `latency` and `multicast`, and
+/// the receive channels left out.
+pub(crate) fn text_of(
+    rx: &[RxSlot],
+    latency: Option<Latency>,
+    multicast: &[Multicast],
+) -> (String, Vec<u16>) {
     let all = rx.iter().zip(1u16..).filter_map(|(slot, n)| {
         let (channel, device) = slot.source.as_ref()?;
         Some(Route {
@@ -95,6 +111,7 @@ pub(crate) fn text_of(rx: &[RxSlot], latency: Option<Latency>) -> (String, Vec<u
     let mut text = String::new();
     // Writing to a String does not fail.
     let _ = routes::write(&mut text, all, latency);
+    let _ = routes::write_multicast(&mut text, multicast.iter().map(|(f, c)| (*f, c.as_slice())));
     (text, lost)
 }
 
@@ -232,7 +249,7 @@ mod tests {
             slot(3, Some(("Gr\u{fc}n", "dev"))),
             slot(4, Some(("TX 2", "vd-virgil"))),
         ];
-        assert_eq!(saved.save(&rx, None).unwrap(), [3]);
+        assert_eq!(saved.save(&rx, None, &[]).unwrap(), [3]);
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(
             text,
@@ -240,7 +257,7 @@ mod tests {
         );
         // Unchanged: not written again.
         fs::write(&path, "changed behind our back").unwrap();
-        saved.save(&rx, None).unwrap();
+        saved.save(&rx, None, &[]).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "changed behind our back"
@@ -250,7 +267,8 @@ mod tests {
             ns: 10_000_000,
             replaced_ns: 4_000_000,
         };
-        saved.save(&rx, Some(latency)).unwrap();
+        let flows = [(64, vec![1, 2]), (3, vec![5])];
+        saved.save(&rx, Some(latency), &flows).unwrap();
 
         let mut again = Saved::at(path.clone());
         assert_eq!(
@@ -258,6 +276,7 @@ mod tests {
             Loaded {
                 routes: vec![(4, "TX 2".to_owned(), "vd-virgil".to_owned())],
                 latency: Some(latency),
+                multicast: flows.to_vec(),
             }
         );
         assert!(!dir.join("deeper").join("vd-virgil.routes.new").exists());

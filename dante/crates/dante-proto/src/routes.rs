@@ -13,7 +13,13 @@
 //! a tab or a line break. Lines may end in CR LF. Blank lines and lines
 //! starting with `#` are ignored, and so is any line that is not a valid
 //! route or latency; a reader of routes alone skips the latency line.
+//!
+//! Multicast transmit flows a controller made follow the routes, a line
+//! each: [`MULTICAST`], a tab, the flow's number (from 1), a tab, the
+//! transmit channel of each slot (from 1), separated by commas. Readers
+//! from before they existed skip these lines too.
 
+use alloc::vec::Vec;
 use core::fmt::{self, Write};
 
 use crate::control::{valid_channel_name, valid_device_name};
@@ -23,6 +29,9 @@ pub const HEADER: &str = "# virgil-dante receive routes, version 1";
 
 /// The first word of the latency line.
 pub const LATENCY: &str = "latency";
+
+/// The first word of a multicast flow's line.
+pub const MULTICAST: &str = "multicast";
 
 /// The latency a controller set (Dante Controller's 0x1101), with the
 /// device's own setting at the time. Restore it only while the device's
@@ -117,6 +126,55 @@ pub fn parse(text: &str) -> impl Iterator<Item = Route<'_>> {
     })
 }
 
+/// Writes a line per multicast flow, (number, transmit channel of each
+/// slot), after what [`write`] wrote. Returns how many were left out: a
+/// flow numbered 0, with no slots or with a channel 0.
+pub fn write_multicast<'a>(
+    out: &mut impl Write,
+    flows: impl IntoIterator<Item = (u16, &'a [u16])>,
+) -> Result<usize, fmt::Error> {
+    let mut skipped = 0;
+    for (flow, channels) in flows {
+        if flow == 0 || channels.is_empty() || channels.contains(&0) {
+            skipped += 1;
+            continue;
+        }
+        write!(out, "{MULTICAST}\t{flow}\t")?;
+        for (i, channel) in channels.iter().enumerate() {
+            if i > 0 {
+                out.write_char(',')?;
+            }
+            write!(out, "{channel}")?;
+        }
+        out.write_char('\n')?;
+    }
+    Ok(skipped)
+}
+
+/// The multicast flows in `text`, (number, transmit channel of each slot),
+/// each valid line's in order; a later line for the same number wins.
+pub fn multicast(text: &str) -> Vec<(u16, Vec<u16>)> {
+    let mut flows: Vec<(u16, Vec<u16>)> = Vec::new();
+    for [word, flow, channels] in fields(text) {
+        if word != MULTICAST {
+            continue;
+        }
+        let Some(flow) = number::<u16>(flow).filter(|&f| f != 0) else {
+            continue;
+        };
+        let Some(channels) = channels
+            .split(',')
+            .map(|c| number::<u16>(c).filter(|&c| c != 0))
+            .collect::<Option<Vec<u16>>>()
+        else {
+            continue;
+        };
+        flows.retain(|(f, _)| *f != flow);
+        flows.push((flow, channels));
+    }
+    flows
+}
+
 /// The latency in `text`: the last valid latency line's, if any.
 pub fn latency(text: &str) -> Option<Latency> {
     fields(text)
@@ -179,6 +237,28 @@ mod tests {
         let zero = Latency { ns: 0, ..set };
         assert_eq!(write(&mut text, [], Some(zero)), Ok(0));
         assert_eq!(text, "# virgil-dante receive routes, version 1\n");
+    }
+
+    #[test]
+    fn keeps_multicast_flows() {
+        let mut text = String::new();
+        write(&mut text, [route(1, "CH1", "dev")], None).unwrap();
+        let flows: [(u16, &[u16]); 4] = [(64, &[1, 2]), (3, &[7]), (0, &[1]), (5, &[1, 0])];
+        assert_eq!(write_multicast(&mut text, flows), Ok(2));
+        assert_eq!(
+            text,
+            "# virgil-dante receive routes, version 1\n1\tCH1\tdev\nmulticast\t64\t1,2\nmulticast\t3\t7\n"
+        );
+        assert_eq!(multicast(&text), [(64, vec![1, 2]), (3, vec![7])]);
+        // Routes and latency readers skip them.
+        assert!(parse(&text).eq([route(1, "CH1", "dev")]));
+        assert_eq!(latency(&text), None);
+        // Damaged lines are skipped; a later line for a flow wins.
+        let damaged = "multicast\t0\t1\nmulticast\t2\t\nmulticast\t2\t1,,2\n\
+                       multicast\t2\t1,x\nmulticast\t+2\t1\nMulticast\t2\t1\n\
+                       multicast\t2\t1\textra\nmulticast\t2\t65536\n\
+                       multicast\t9\t1\r\nmulticast\t9\t3,4\n";
+        assert_eq!(multicast(damaged), [(9, vec![3, 4])]);
     }
 
     #[test]

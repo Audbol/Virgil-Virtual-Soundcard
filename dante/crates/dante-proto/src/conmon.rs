@@ -480,7 +480,7 @@ impl Monitor {
 
     /// Queues the notices for a change a [`Control`] reported: the
     /// channel's bit, after a 0 for a new route, as Virgil sends them. None
-    /// for transmit renames, device renames or latency.
+    /// for transmit renames, device renames, latency or multicast flows.
     pub fn on_event(&mut self, event: Event) {
         let n = match event {
             Event::RxName(n) | Event::RxNameReset(n) | Event::Unrouted(n) | Event::RxStatus(n) => n,
@@ -489,7 +489,7 @@ impl Monitor {
                 self.out.push_back((Group::Notice, packet));
                 n
             }
-            Event::DeviceName | Event::TxName(_) | Event::Latency => return,
+            Event::DeviceName | Event::TxName(_) | Event::Latency | Event::Multicast(_) => return,
         };
         let packet = self.notice(channel_bit(n));
         self.out.push_back((Group::Notice, packet));

@@ -3,6 +3,50 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M7: Multicast, 128+ channels (started 2026-12-14)
+
+### Transmit (steps 1 to 4, bench done 2026-12-14)
+
+- `dante_proto::arc::flows` reads and writes Dante Controller's 0x2201
+  (make a multicast transmit flow), 0x2202 (delete it) and the transmit flow
+  list 0x2200 with flows in it, protocol 0x2729, the family Dante Controller
+  sends a device whose capability word lacks bit 0x1000 (ours). Tests use
+  the recordings of Dante Controller with released Virgil on the shop's Pi
+  and with our bench device at home; fuzz target `arc_tx_flows` (12.5
+  million runs in 10 minutes on Windows, no crash).
+- `Control` keeps the multicast flows: number 1 to 64 from the request, 1
+  to 8 transmit channels, a group in 239.255.0.0/16 from a hash of the
+  device id and the flow number (a later attempt gives another one), port
+  4321, 16 frames per packet. It refuses what it cannot send (another
+  rate, encoding or media class, a taken number) with 0x0030, which Dante
+  Controller takes quietly, as it did from our device before. 0x2200 lists
+  them in pages of 16.
+- The transmitter holds them next to the unicast flows: no keepalives, no
+  expiry, not stoppable by a receiver's 0x0101. They share one more
+  transmit socket (IP TTL 32, DSCP 46, the device's interface).
+- mDNS: a `_netaudio-bund` instance per flow (`<flow>@<device>`, the TXT
+  keys and order the AVIO publishes), `b.<flow>=<slot>` in the channels'
+  chan TXT (updated in place), and the group claimed as
+  `<group reversed>.in-addr.local`, an A record of our own address, as
+  released Virgil does. When another device answers for that name, the
+  flow moves to another group and is published again.
+- The C interface keeps the flows in the routes file (`multicast`, the
+  number, the channels) and makes them again at the next start.
+- `tools/arc-client.py --multicast 1,2 [--flow N]` and
+  `--delete-multicast N` send what Dante Controller sends.
+
+Bench (WSL2 netns, `sine` device in vd-a, the client in vd-b, 30 s run):
+flow 64 of TX 1 and 2 made, listed as 239.255.85.52:4321 with 16 frames per
+packet; 3000 packets/s to the group, all 105 bytes, TTL 32, DSCP 46; every
+TX 1 sample equals the one 48 frames later and every TX 2 sample the one 49
+later (their sines' periods); sending stopped at the delete, and the flow
+list was empty again. mDNS: the claim probed at 0.07, 0.32 and 0.57 s and
+announced at 0.82 and 1.82 s, the bund 0.1 s behind it, `b.64=1` and
+`b.64=2` at once, and goodbyes for the bund and the claim at the delete.
+
+Still to do for transmit: Dante Controller making a flow on vd-virgil at
+the shop, and AVIOAO2 playing it.
+
 ## M6: C interface and the Virgil swap (bench done, 2026-12-09)
 
 ### What works

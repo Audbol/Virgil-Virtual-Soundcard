@@ -213,3 +213,108 @@ fn a_published_device_is_found() {
         ]
     );
 }
+
+fn strings(txt: &[u8]) -> Vec<String> {
+    Txt::parse(txt)
+        .unwrap()
+        .strings()
+        .map(|s| String::from_utf8(s.to_vec()).unwrap())
+        .collect()
+}
+
+#[test]
+fn multicast_flows_in_chan_and_bund_txt() {
+    let channels = [
+        TxChannel {
+            default_name: "01",
+            name: "01",
+        },
+        TxChannel {
+            default_name: "02",
+            name: "02",
+        },
+        TxChannel {
+            default_name: "03",
+            name: "03",
+        },
+    ];
+    let bundles = [
+        Bundle {
+            flow: 64,
+            channels: &[1, 2],
+            group: [239, 255, 184, 224],
+            port: 4321,
+            frames_per_packet: 16,
+        },
+        Bundle {
+            flow: 2,
+            channels: &[2],
+            group: [239, 255, 178, 144],
+            port: 4321,
+            frames_per_packet: 16,
+        },
+    ];
+    let mut device = Device::new("vd-a", [0; 8], "m", "m", &channels);
+    device.bundles = &bundles;
+    // Released Virgil puts `b.64=1` last, after `default` [vcap]
+    // (captures/owner-shop/elite1-2026-12-14-dc-multicast-flow-virgil-pi4.pcapng).
+    let one = strings(&device.chan_txt(1, true).unwrap());
+    assert_eq!(&one[one.len() - 2..], ["default", "b.64=1"]);
+    let two = strings(&device.chan_txt(2, false).unwrap());
+    assert_eq!(&two[two.len() - 2..], ["b.64=2", "b.2=1"]);
+    assert!(!strings(&device.chan_txt(3, true).unwrap())
+        .iter()
+        .any(|s| s.starts_with("b.")));
+
+    // The AVIO's bund TXT for its flow 2 of CH1, at 1 ms [cap]
+    // (captures/owner-shop/elite1-2026-12-14-avio-multicast-flow.pcapng).
+    device.latency_ns = 1_000_000;
+    let avio = Bundle {
+        channels: &[1],
+        ..bundles[1]
+    };
+    assert_eq!(
+        strings(&device.bund_txt(&avio).unwrap()),
+        [
+            "txtvers=1",
+            "id=2",
+            "nchan=1",
+            "latency_ns=1000000",
+            "fpp=16",
+            "rate=48000",
+            "enc=24",
+            "a.0=239.255.178.144",
+            "p.0=4321"
+        ]
+    );
+    assert_eq!(bund_label(2, "AVIOAI2-61b6ac"), "2@AVIOAI2-61b6ac");
+
+    // Published: a bund instance per flow, on the flow-control port.
+    let mut responder = mdns::Responder::new("vd-a", [10, 77, 0, 1], 1).unwrap();
+    device.publish(&mut responder, 0).unwrap();
+    responder.start(0);
+    let want = |flow: &str| mdns::local_name(&[&format!("{flow}@vd-a"), BUND[0], BUND[1]]).unwrap();
+    let mut seen = [false, false];
+    for now in (0..10_000).step_by(250) {
+        responder.poll(now);
+        while let Some(t) = responder.pop_transmit() {
+            let m = Message::parse(&t.packet).unwrap();
+            for r in m.records() {
+                // Records are checked when the message is parsed.
+                if let RData::Srv { port, .. } = r.data {
+                    for (i, flow) in ["64", "2"].iter().enumerate() {
+                        if r.name.eq_wire(&want(flow)) {
+                            assert_eq!(port, 4455);
+                            seen[i] = true;
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert_eq!(seen, [true, true]);
+    assert_eq!(
+        group_name([239, 255, 184, 224]).unwrap(),
+        mdns::local_name(&["224", "184", "255", "239", "in-addr"]).unwrap()
+    );
+}

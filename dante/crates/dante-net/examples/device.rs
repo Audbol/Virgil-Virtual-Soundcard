@@ -149,6 +149,16 @@ fn describe(device: &Device, event: Event) -> String {
         Event::Unrouted(n) => format!("rx {n} route cleared"),
         Event::RxStatus(n) => format!("rx {n} status {:#06x}", rx(n).status),
         Event::Latency => format!("latency {} ns", c.latency_ns()),
+        Event::Multicast(flow) => match c.multicast().iter().find(|f| f.flow == flow) {
+            Some(f) => {
+                let [a, b, cc, d] = f.group;
+                format!(
+                    "multicast flow {flow}: tx {:?} to {a}.{b}.{cc}.{d}:{}",
+                    f.channels, f.port
+                )
+            }
+            None => format!("multicast flow {flow} deleted"),
+        },
     }
 }
 

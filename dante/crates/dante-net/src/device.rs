@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 
 use dante_proto::arc;
 use dante_proto::conmon::{self, ClockState, ClockStatus, Group, Link, Monitor, Statistics};
-use dante_proto::control::{Control, Event, LatencyLimits};
-use dante_proto::discovery::{self, ChanInfo, TxChannel};
+use dante_proto::control::{Control, Event, LatencyLimits, MulticastFlow};
+use dante_proto::discovery::{self, Bundle, ChanInfo, TxChannel};
 use dante_proto::flow;
 use dante_proto::mdns::{self, Browser, Endpoint, Responder};
 use dante_proto::media::{self, Encoding};
@@ -333,6 +333,11 @@ pub struct Device {
     /// Transmit names as last published, to withdraw them after a rename.
     published: Vec<String>,
     published_latency: u32,
+    /// Multicast flows as last published (bund instances, group claims).
+    published_bundles: Vec<MulticastFlow>,
+    /// Multicast flows whose group another device claimed: they move to
+    /// another group.
+    group_conflicts: Vec<u16>,
     mdns: MdnsSocket,
     arc: UdpSocket,
     cmc: UdpSocket,
@@ -345,6 +350,8 @@ pub struct Device {
     /// Clones of the receive sockets, to send keepalives from.
     rx_sockets: Vec<UdpSocket>,
     rx_ports: Vec<u16>,
+    /// The transmit socket multicast flows are sent from.
+    multicast_socket: usize,
     tx_ring: Arc<Ring>,
     rx_ring: Arc<Ring>,
     next_keepalive: u64,
@@ -403,6 +410,18 @@ fn udp(what: &str, address: Ipv4Addr, port: u16) -> io::Result<UdpSocket> {
         };
         io::Error::new(e.kind(), format!("{what} port {port} on {address}: {e}.{hint}"))
     })
+}
+
+/// The socket multicast flows are sent from: on `interface`, IP TTL 32 and
+/// DSCP 46 as the AVIO's multicast audio (`docs/protocol-facts.md`
+/// section 5). Windows sets DSCP only by QoS policy and may ignore it.
+fn multicast_sender(interface: Ipv4Addr) -> io::Result<UdpSocket> {
+    let socket = udp("multicast media", interface, 0)?;
+    let s = socket2::SockRef::from(&socket);
+    s.set_multicast_if_v4(&interface)?;
+    s.set_multicast_ttl_v4(32)?;
+    let _ = s.set_tos(46 << 2);
+    Ok(socket)
 }
 
 /// Binds `*port`, or when another program holds it, the first free port of
@@ -542,12 +561,28 @@ fn record<'a>(
     config: &Config,
     control: &'a Control,
     channels: &'a [TxChannel<'a>],
+    bundles: &'a [Bundle<'a>],
 ) -> discovery::Device<'a> {
     let mut device = discovery::Device::new(control.name(), control.id(), MAKER, MAKER, channels);
     device.arc_port = config.arc_port;
     device.cmc_port = config.cmc_port;
     device.latency_ns = control.latency_ns();
+    device.bundles = bundles;
     device
+}
+
+/// The multicast flows `flows` as discovery publishes them.
+fn bundles(flows: &[MulticastFlow]) -> Vec<Bundle<'_>> {
+    flows
+        .iter()
+        .map(|f| Bundle {
+            flow: f.flow,
+            channels: &f.channels,
+            group: f.group,
+            port: f.port,
+            frames_per_packet: f.frames_per_packet,
+        })
+        .collect()
 }
 
 /// Where received frames go in the receive ring, given the receive
@@ -611,9 +646,13 @@ impl Device {
         // apart by their source port and send keepalives back to it
         // (`docs/protocol-facts.md` section 5). Transmit flow k uses
         // socket k - 1.
-        let tx_sockets = (0..config.audio.max_tx_flows)
+        let mut tx_sockets = (0..config.audio.max_tx_flows)
             .map(|_| udp("media", config.interface, 0))
             .collect::<io::Result<Vec<_>>>()?;
+        // Multicast flows share one more: receivers find them by group and
+        // port, not by where they come from.
+        let multicast_socket = tx_sockets.len();
+        tx_sockets.push(multicast_sender(config.interface)?);
         let tx_clones = tx_sockets
             .iter()
             .map(UdpSocket::try_clone)
@@ -774,6 +813,8 @@ impl Device {
             monitor,
             published: Vec::new(),
             published_latency: control.latency_ns(),
+            published_bundles: Vec::new(),
+            group_conflicts: Vec::new(),
             control,
             stats: Stats::default(),
             config,
@@ -789,6 +830,7 @@ impl Device {
             audio,
             rx_sockets: rx_clones,
             rx_ports,
+            multicast_socket,
             tx_ring,
             rx_ring,
             next_keepalive: 0,
@@ -861,6 +903,20 @@ impl Device {
     /// [`Device::pop_event`]. False for a bad channel or name.
     pub fn set_route(&mut self, n: u16, source: Option<(&str, &str)>) -> io::Result<bool> {
         if self.control.set_route(n, source).is_err() {
+            return Ok(false);
+        }
+        let now = self.now();
+        self.on_events(now)?;
+        Ok(true)
+    }
+
+    /// Makes multicast transmit flow `flow` of transmit channels `channels`
+    /// (one per slot), as a controller's 0x2201 does: it gets a group,
+    /// is published and sent, and [`Event::Multicast`] follows from
+    /// [`Device::pop_event`]. False when the number is taken or out of
+    /// range, or a channel does not exist.
+    pub fn add_multicast(&mut self, flow: u16, channels: &[u16]) -> io::Result<bool> {
+        if self.control.add_multicast(flow, channels).is_err() {
             return Ok(false);
         }
         let now = self.now();
@@ -994,7 +1050,11 @@ impl Device {
             .iter()
             .map(|f| TxFlow {
                 key: (f.id, f.generation),
-                socket: usize::from(f.id) - 1,
+                socket: if f.is_multicast() {
+                    self.multicast_socket
+                } else {
+                    usize::from(f.id) - 1
+                },
                 destination: SocketAddrV4::new(f.destination.address.into(), f.destination.port),
                 slots: f.slots.clone(),
                 frames_per_packet: f.frames_per_packet,
@@ -1019,6 +1079,40 @@ impl Device {
             tx_latency_ns: i64::from(self.control.latency_ns()),
             rx_latency_ns: i64::from(self.control.rx_latency_ns),
         });
+    }
+
+    /// Puts the multicast flows a controller made into the transmitter's
+    /// table: drops those deleted or changed, adds the new ones. One whose
+    /// number a unicast flow holds waits until that flow ends.
+    fn sync_multicast(&mut self) {
+        let wanted = self.control.multicast();
+        let same = |f: &transmit::Flow, w: &MulticastFlow| {
+            f.id == w.flow
+                && f.destination == flow::Endpoint::ipv4(w.group, w.port)
+                && f.slots == w.channels
+                && f.frames_per_packet == w.frames_per_packet
+        };
+        let stale: Vec<u16> = self
+            .transmitter
+            .flows()
+            .iter()
+            .filter(|f| f.is_multicast() && !wanted.iter().any(|w| same(f, w)))
+            .map(|f| f.id)
+            .collect();
+        for id in stale {
+            self.transmitter.remove_multicast(id);
+        }
+        for w in wanted {
+            if !self.transmitter.flows().iter().any(|f| same(f, w)) {
+                self.transmitter.add_multicast(
+                    w.flow,
+                    flow::Endpoint::ipv4(w.group, w.port),
+                    &w.channels,
+                    w.frames_per_packet,
+                    &w.name(),
+                );
+            }
+        }
     }
 
     /// Where each routed transmit channel is, from what mDNS found; asks
@@ -1064,6 +1158,7 @@ impl Device {
     /// a new plan for the audio thread when anything changed.
     fn flows(&mut self, now: u64) {
         self.transmitter.expire(now);
+        self.sync_multicast();
         self.receiver.poll(now);
         while let Some((address, port, request)) = self.receiver.pop_transmit() {
             let to = SocketAddr::from((address, port));
@@ -1272,7 +1367,8 @@ impl Device {
         )
         .map_err(fail)?;
         let channels = self.control.tx_channels();
-        record(&self.config, &self.control, &channels)
+        let bundles = bundles(self.control.multicast());
+        record(&self.config, &self.control, &channels, &bundles)
             .publish(&mut responder, now)
             .map_err(fail)?;
         responder.start(now);
@@ -1281,7 +1377,66 @@ impl Device {
         self.responder = responder;
         self.published = self.control.tx().iter().map(|t| t.name.clone()).collect();
         self.published_latency = self.control.latency_ns();
+        self.published_bundles = self.control.multicast().to_vec();
         Ok(())
+    }
+
+    /// Publishes the multicast flows that changed: withdraws the bund
+    /// instance and group claim of each one gone or changed, publishes the
+    /// new ones, and puts the `b.<flow>` keys in its channels' chan TXT.
+    fn republish_multicast(&mut self, now: u64) {
+        let device = self.control.name().to_owned();
+        let old = std::mem::take(&mut self.published_bundles);
+        let new = self.control.multicast().to_vec();
+        let mut touched: Vec<u16> = Vec::new();
+        for gone in old.iter().filter(|f| !new.contains(f)) {
+            let _ = self
+                .responder
+                .remove_service(&discovery::bund_label(gone.flow, &device), &discovery::BUND);
+            if let Ok(name) = discovery::group_name(gone.group) {
+                self.responder.remove_alias(&name);
+            }
+            touched.extend(&gone.channels);
+        }
+        let channels = self.control.tx_channels();
+        let all = bundles(&new);
+        let record = record(&self.config, &self.control, &channels, &all);
+        for (flow, bundle) in new.iter().zip(&all) {
+            if old.contains(flow) {
+                continue;
+            }
+            if let Ok(txt) = record.bund_txt(bundle) {
+                let _ = self.responder.add_service(
+                    &discovery::bund_label(flow.flow, &device),
+                    &discovery::BUND,
+                    record.dbc_port,
+                    &txt,
+                    now,
+                );
+            }
+            if let Ok(name) = discovery::group_name(flow.group) {
+                let _ = self.responder.add_alias(&name, now);
+            }
+            touched.extend(&flow.channels);
+        }
+        touched.sort_unstable();
+        touched.dedup();
+        for n in touched {
+            self.update_channel_txt(n, now);
+        }
+        self.published_bundles = new;
+    }
+
+    /// Moves each multicast flow whose group another device claimed to
+    /// another group.
+    fn move_conflicting_groups(&mut self, now: u64) -> io::Result<()> {
+        if self.group_conflicts.is_empty() {
+            return Ok(());
+        }
+        for flow in std::mem::take(&mut self.group_conflicts) {
+            self.control.regroup_multicast(flow);
+        }
+        self.on_events(now)
     }
 
     /// Withdraws transmit channel `n`'s renamed instance and publishes the
@@ -1301,7 +1456,8 @@ impl Device {
                 .remove_service(&chan_label(&old, &device), &discovery::CHAN);
         }
         let channels = self.control.tx_channels();
-        let record = record(&self.config, &self.control, &channels);
+        let bundles = bundles(self.control.multicast());
+        let record = record(&self.config, &self.control, &channels, &bundles);
         let mut add = |name: &str, default: bool| {
             if let Ok(txt) = record.chan_txt(n, default) {
                 let _ = self.responder.add_service(
@@ -1330,7 +1486,8 @@ impl Device {
         let default = slot.default_name.clone();
         let renamed = Some(self.published[i].clone()).filter(|p| *p != default);
         let channels = self.control.tx_channels();
-        let record = record(&self.config, &self.control, &channels);
+        let bundles = bundles(self.control.multicast());
+        let record = record(&self.config, &self.control, &channels, &bundles);
         let instances = core::iter::once((default, true)).chain(renamed.map(|r| (r, false)));
         for (name, is_default) in instances {
             if let Ok(txt) = record.chan_txt(n, is_default) {
@@ -1346,7 +1503,7 @@ impl Device {
 
     /// Acts on what the last request changed.
     fn on_events(&mut self, now: u64) -> io::Result<()> {
-        let (mut rename, mut routes, mut latency) = (false, false, false);
+        let (mut rename, mut routes, mut latency, mut multicast) = (false, false, false, false);
         while let Some(event) = self.control.pop_event() {
             self.monitor.on_event(event);
             match event {
@@ -1359,12 +1516,15 @@ impl Device {
                     routes = true;
                 }
                 Event::Latency => latency = true,
+                Event::Multicast(_) => multicast = true,
                 _ => {}
             }
             self.events.push_back(event);
         }
         if routes {
             self.refresh_locations(now);
+        }
+        if routes || multicast {
             self.flows(now);
         }
         if latency {
@@ -1375,10 +1535,30 @@ impl Device {
         }
         if rename {
             self.publish(now)?;
-        } else if self.control.latency_ns() != self.published_latency {
+            return Ok(());
+        }
+        if multicast {
+            self.republish_multicast(now);
+        }
+        if self.control.latency_ns() != self.published_latency {
             self.published_latency = self.control.latency_ns();
             for n in 1..=self.control.tx().len() as u16 {
                 self.update_channel_txt(n, now);
+            }
+            // The bund TXT carries the latency too.
+            let device = self.control.name().to_owned();
+            let channels = self.control.tx_channels();
+            let all = bundles(&self.published_bundles);
+            let record = record(&self.config, &self.control, &channels, &all);
+            for bundle in &all {
+                if let Ok(txt) = record.bund_txt(bundle) {
+                    let _ = self.responder.update_txt(
+                        &discovery::bund_label(bundle.flow, &device),
+                        &discovery::BUND,
+                        &txt,
+                        now,
+                    );
+                }
             }
         }
         Ok(())
@@ -1404,8 +1584,13 @@ impl Device {
             }
         }
         while let Some(event) = self.responder.pop_event() {
-            let mdns::Event::Conflict(_) = event;
+            let mdns::Event::Conflict(name) = event;
             self.stats.conflicts += 1;
+            for flow in self.control.multicast() {
+                if discovery::group_name(flow.group).is_ok_and(|g| g == name) {
+                    self.group_conflicts.push(flow.flow);
+                }
+            }
         }
         while let Some((group, packet)) = self.monitor.pop_transmit() {
             let (address, port, count) = match group {
@@ -1563,6 +1748,8 @@ impl Device {
             self.monitor.poll(now, &self.control);
             self.flows(now);
             self.ptp_poll();
+            self.flush();
+            self.move_conflicting_groups(now)?;
             self.flush();
             let left = end.saturating_duration_since(Instant::now());
             if left.is_zero() || stop.is_some_and(|s| s.load(Ordering::Relaxed)) {

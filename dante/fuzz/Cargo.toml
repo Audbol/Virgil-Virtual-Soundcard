@@ -111,6 +111,13 @@ doc = false
 bench = false
 
 [[bin]]
+name = "arc_tx_flows"
+path = "fuzz_targets/arc_tx_flows.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "control_answer"
 path = "fuzz_targets/control_answer.rs"
 test = false

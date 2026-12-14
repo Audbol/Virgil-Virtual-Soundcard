@@ -792,8 +792,9 @@ Offsets are from the start of the packet.
   FLOW_FLAG_PERSISTENT), 20 to 27 zero (sample rate and encoding: the
   device's own), 28 = 0 (no addresses given), 30 = 2 (channels), 32 =
   0x0001 and 34 = 0x0002 (the channels), 36 = 0x0028 (pointer to a block),
-  at 40 (0x28) the block: 0x0A, zeros (frames per packet 0 at 48, no label
-  at 50), 0x0001 at 56 (media class).
+  at 40 (0x28) the block: the byte 0x0A then a zero byte (`0a 00`), zeros
+  (frames per packet 0 at 48, no label at 50), 0x0001 at 56 (media
+  class).
 * Dante Controller 4 on the owner's PC sent the same to vd-home (2
   channels, 64 transmit flows) with 0x0000 at 14 [cap] `captures/owner-pc/owner-pc-2026-12-14-dc-creates-flow-on-vd-home.pcapng`.
 * Answer, 16 bytes, result 0x0001: 10 = 0x0001, 12 = 0x0000, 14 = 0x0040

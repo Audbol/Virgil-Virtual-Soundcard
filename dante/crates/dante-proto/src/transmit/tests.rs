@@ -280,3 +280,41 @@ fn damaged_requests() {
         });
     }
 }
+
+#[test]
+fn multicast_flows_share_the_table() {
+    let group = Endpoint::ipv4([239, 255, 184, 224], 4321);
+    let mut tx = Transmitter::new(config(8));
+    assert!(tx.add_multicast(32, group, &[1, 2], 16, "32_0"));
+    assert_eq!(tx.take_changes(), [Change::Added(32)]);
+    let flow = &tx.flows()[0];
+    assert!(flow.is_multicast());
+    assert_eq!((flow.destination, flow.frames_per_packet), (group, 16));
+    assert_eq!(flow.receiver, "");
+    // Refused: the id is taken, not a group, too many slots, no such channel.
+    assert!(!tx.add_multicast(32, group, &[1], 16, "x"));
+    assert!(!tx.add_multicast(31, TO, &[1], 16, "x"));
+    assert!(!tx.add_multicast(31, group, &[1; 65], 16, "x"));
+    assert!(!tx.add_multicast(31, group, &[9], 16, "x"));
+    assert!(!tx.add_multicast(31, group, &[1], 0, "x"));
+    assert!(tx.take_changes().is_empty());
+
+    // A unicast flow takes another id; keepalives and expiry leave the
+    // multicast flow alone, and its receiver cannot stop it.
+    let reply = answer(&mut tx, 0, &request(&[3], 32, TO));
+    let (id, generation) = AllocateReply::parse(&reply).unwrap().handle.unwrap();
+    assert_eq!(id, 1);
+    assert_eq!(tx.next_timeout(), Some(KEEPALIVE_GRACE));
+    let mut buf = [0u8; 64];
+    let n = StopRequest::encode(&mut buf, 2, 32, tx.flows()[0].generation).unwrap();
+    assert_eq!(result(&answer(&mut tx, 0, &buf[..n])), status::UNKNOWN_FLOW);
+    tx.expire(KEEPALIVE_GRACE * 10);
+    assert_eq!(tx.flows().len(), 1);
+    assert!(tx.flows()[0].is_multicast());
+    assert_eq!(tx.next_timeout(), None);
+    let _ = generation;
+
+    assert!(!tx.remove_multicast(1));
+    assert!(tx.remove_multicast(32));
+    assert!(tx.flows().is_empty());
+}

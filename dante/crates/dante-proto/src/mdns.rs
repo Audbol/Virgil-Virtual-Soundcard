@@ -446,6 +446,7 @@ struct Pending {
 #[derive(Clone)]
 pub struct Responder {
     host: Vec<u8>,
+    address: [u8; 4],
     entries: Vec<Entry>,
     started: bool,
     pending: Option<Pending>,
@@ -462,6 +463,7 @@ impl Responder {
         let host = local_name(&[&host.to_ascii_lowercase()])?;
         let mut responder = Responder {
             host: host.clone(),
+            address,
             entries: Vec::new(),
             started: false,
             pending: None,
@@ -577,6 +579,43 @@ impl Responder {
             entry.phase = Phase::Announce { sent: 0, at: now };
         }
         Ok(())
+    }
+
+    /// Publishes `name` (a wire name) as a unique A record of this host's
+    /// address, probed first like the services. A device claims a
+    /// multicast flow's group this way ([`crate::discovery::group_name`]);
+    /// [`Event::Conflict`] with `name` means another host has it.
+    pub fn add_alias(&mut self, name: &[u8], now: u64) -> Result<(), Error> {
+        if self
+            .entries
+            .iter()
+            .any(|e| e.unique && wire_eq(&e.name, name))
+        {
+            return Err(Error::BadValue);
+        }
+        let at = now
+            + if self.started {
+                self.rng.range(0, PROBE_INTERVAL)
+            } else {
+                0
+            };
+        self.push(name.to_vec(), Data::A(self.address), TTL_HOST, true, at);
+        Ok(())
+    }
+
+    /// Withdraws an alias of [`Responder::add_alias`]: its record is sent
+    /// once more with TTL 0. The host's own name stays.
+    pub fn remove_alias(&mut self, name: &[u8]) {
+        if wire_eq(name, &self.host) {
+            return;
+        }
+        let doomed = |e: &Entry| wire_eq(&e.name, name) && matches!(e.data, Data::A(_));
+        let goodbye: Vec<usize> = (0..self.entries.len())
+            .filter(|&i| doomed(&self.entries[i]) && self.entries[i].answers())
+            .collect();
+        self.goodbye(&goodbye);
+        self.entries.retain(|e| !doomed(e));
+        self.pending = None;
     }
 
     /// Withdraws a service: its records are sent once more with TTL 0.

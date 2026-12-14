@@ -55,6 +55,10 @@ pub mod opcode {
     pub const SET_TX_NAME: u16 = 0x2013;
     /// Transmit flows, paged.
     pub const TX_FLOWS: u16 = 0x2200;
+    /// Make a multicast transmit flow (protocol 0x2729 family).
+    pub const CREATE_TX_FLOW: u16 = 0x2201;
+    /// Delete a multicast transmit flow (protocol 0x2729 family).
+    pub const DELETE_TX_FLOW: u16 = 0x2202;
     /// Set a receive channel's name.
     pub const SET_RX_NAME: u16 = 0x3001;
     /// Receive flows, paged.
@@ -1249,6 +1253,8 @@ pub fn encode_subscribe(
     }
     w.finish()
 }
+
+pub mod flows;
 
 #[cfg(test)]
 mod tests;

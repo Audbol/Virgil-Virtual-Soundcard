@@ -680,3 +680,57 @@ fn known_answer_lists_are_trimmed_to_fit() {
         .sum();
     assert_eq!(answered, 64 - known.len());
 }
+
+#[test]
+fn aliases() {
+    // A device claims a multicast group under `<group reversed>.in-addr.local`
+    // as an A record of its own address, probed like everything else.
+    let mut r = Responder::new("dev", [10, 77, 0, 1], 5).unwrap();
+    let alias = local_name(&["224", "184", "255", "239", "in-addr"]).unwrap();
+    let host = r.host().to_vec();
+    r.start(0);
+    r.add_alias(&alias, 0).unwrap();
+    assert_eq!(r.add_alias(&alias, 0), Err(Error::BadValue));
+    assert_eq!(r.add_alias(&host, 0), Err(Error::BadValue));
+    r.poll(r.next_timeout().unwrap());
+    let probe = drain(&mut r).remove(0).packet;
+    assert!(!Message::parse(&probe).unwrap().is_response());
+
+    // Another host answers for it: a conflict, and we stop answering.
+    let mut buf = [0u8; 512];
+    let mut w = MessageWriter::new(&mut buf, 0, FLAGS_RESPONSE).unwrap();
+    w.record(
+        Section::Answer,
+        &alias,
+        TYPE_A,
+        CLASS_IN | CLASS_TOP_BIT,
+        120,
+        &Data::A([10, 77, 0, 9]).out(),
+    )
+    .unwrap();
+    let len = w.len();
+    r.handle(100, &buf[..len], PEER);
+    assert_eq!(r.pop_event(), Some(Event::Conflict(alias.clone())));
+
+    // Withdrawn, and claimed again later: no conflict this time, announced
+    // with our address.
+    r.remove_alias(&alias);
+    r.remove_alias(&host);
+    r.add_alias(&alias, 1_000).unwrap();
+    let mut announced = Vec::new();
+    while let Some(at) = r.next_timeout() {
+        r.poll(at);
+        for t in drain(&mut r) {
+            if Message::parse(&t.packet).unwrap().is_response() {
+                announced.extend(answers_of(&t.packet));
+            }
+        }
+        if at > 20_000 {
+            break;
+        }
+    }
+    assert!(announced
+        .iter()
+        .any(|a| a.0 == "224.184.255.239.in-addr.local." && a.1 == TYPE_A && a.3 == TTL_HOST));
+    assert_eq!(r.pop_event(), None);
+}

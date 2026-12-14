@@ -171,7 +171,7 @@ fn a_latency_a_controller_set_is_kept_while_virgils_own_stays() {
         replaced_ns: 4_000_000,
     };
     let mut saved = Saved::at(path.clone());
-    saved.save(&[], Some(set)).unwrap();
+    saved.save(&[], Some(set), &[]).unwrap();
 
     // Virgil still starts with 4 ms: the controller's 10 ms applies.
     let (kept, routes) = Kept::load(Saved::at(path.clone()), 4_000_000, Log(None));

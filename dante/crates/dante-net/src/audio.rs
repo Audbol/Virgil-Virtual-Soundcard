@@ -694,7 +694,14 @@ impl State {
         if !cfg!(target_os = "linux") {
             return;
         }
-        for flow in self.plan.tx.iter().take(MAX_FLOWS) {
+        // Multicast flows share a socket: they are sent with addresses.
+        for flow in self
+            .plan
+            .tx
+            .iter()
+            .take(MAX_FLOWS)
+            .filter(|f| !f.destination.ip().is_multicast())
+        {
             let (Some(socket), Some(peer)) = (
                 self.tx_sockets.get(flow.socket),
                 self.tx_peers.get_mut(flow.socket),

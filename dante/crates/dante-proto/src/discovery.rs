@@ -5,9 +5,11 @@
 //! Virgil [vcap] and netaudio [na] publish different values, we use Virgil's:
 //! they are known to work with Dante Controller and real devices.
 
+use alloc::format;
+use alloc::string::String;
 use alloc::vec::Vec;
 
-use crate::mdns::Responder;
+use crate::mdns::{self, Responder};
 use crate::Error;
 
 /// Routing control (ARC); the instance is the device name.
@@ -18,8 +20,38 @@ pub const CMC: [&str; 2] = ["_netaudio-cmc", "_udp"];
 pub const DBC: [&str; 2] = ["_netaudio-dbc", "_udp"];
 /// One instance per transmit channel: `<channel>@<device>`.
 pub const CHAN: [&str; 2] = ["_netaudio-chan", "_udp"];
-/// Multicast bundles (TXT keys still unknown).
+/// Multicast flows ("bundles"), one instance per flow: `<flow>@<device>`
+/// (`docs/protocol-facts.md` section 2).
 pub const BUND: [&str; 2] = ["_netaudio-bund", "_udp"];
+
+/// The instance label of multicast flow `flow` of `device`: `<flow>@<device>`.
+pub fn bund_label(flow: u16, device: &str) -> String {
+    format!("{flow}@{device}")
+}
+
+/// The name a device claims a multicast flow's group under, so that no
+/// other device picks it: the group reversed under `in-addr.local`, such as
+/// `224.184.255.239.in-addr.local` for 239.255.184.224, as an A record of
+/// its own address (`docs/protocol-facts.md` section 2) [vcap].
+pub fn group_name(group: [u8; 4]) -> Result<Vec<u8>, Error> {
+    let [a, b, c, d] = group.map(|o| format!("{o}"));
+    mdns::local_name(&[&d, &c, &b, &a, "in-addr"])
+}
+
+/// A multicast flow to publish.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bundle<'a> {
+    /// Its number.
+    pub flow: u16,
+    /// The transmit channel in each slot.
+    pub channels: &'a [u16],
+    /// The group it is sent to.
+    pub group: [u8; 4],
+    /// Its port.
+    pub port: u16,
+    /// Frames per packet.
+    pub frames_per_packet: u16,
+}
 
 /// Splits a channel instance label `<channel>@<device>` at its last `@`
 /// (a channel name may itself contain one).
@@ -203,6 +235,9 @@ pub struct Device<'a> {
     pub fpp: &'a str,
     pub latency_ns: u32,
     pub channels: &'a [TxChannel<'a>],
+    /// Multicast flows: a `_netaudio-bund` instance each, and `b.<flow>` in
+    /// the chan TXT of their channels.
+    pub bundles: &'a [Bundle<'a>],
 }
 
 /// Version keys Virgil 0.8.7 publishes [vcap].
@@ -245,6 +280,7 @@ impl<'a> Device<'a> {
             fpp: "32,2",
             latency_ns: 4_000_000,
             channels,
+            bundles: &[],
         }
     }
 
@@ -308,12 +344,38 @@ impl<'a> Device<'a> {
         if default_name {
             txt.flag("default")?;
         }
+        // `b.<flow>=<slot>` for each multicast flow the channel is in, after
+        // the rest, as released Virgil writes it [vcap].
+        for bundle in self.bundles {
+            if let Some(slot) = bundle.channels.iter().position(|&c| c == id) {
+                txt.pair(&format!("b.{}", bundle.flow), &format!("{}", slot + 1))?;
+            }
+        }
         Ok(txt.finish())
     }
 
+    /// bund TXT for multicast flow `bundle`, with the keys and order the
+    /// AVIO publishes (`docs/protocol-facts.md` section 2).
+    pub fn bund_txt(&self, bundle: &Bundle<'_>) -> Result<Vec<u8>, Error> {
+        let [a, b, c, d] = bundle.group;
+        let nchan = bundle.channels.len();
+        Ok(TxtBuilder::new()
+            .pair("txtvers", "1")?
+            .pair("id", &format!("{}", bundle.flow))?
+            .pair("nchan", &format!("{nchan}"))?
+            .pair("latency_ns", &format!("{}", self.latency_ns))?
+            .pair("fpp", &format!("{}", bundle.frames_per_packet))?
+            .pair("rate", &format!("{}", self.rate))?
+            .pair("enc", &format!("{}", self.encoding))?
+            .pair("a.0", &format!("{a}.{b}.{c}.{d}"))?
+            .pair("p.0", &format!("{}", bundle.port))?
+            .finish())
+    }
+
     /// Adds every record to `responder`: arc, cmc and dbc under the device
-    /// name, and per transmit channel a chan instance under its default name
-    /// and, if different, under its current name.
+    /// name, per transmit channel a chan instance under its default name
+    /// and, if different, under its current name, and per multicast flow a
+    /// bund instance and the claim of its group ([`group_name`]).
     pub fn publish(&self, responder: &mut Responder, now: u64) -> Result<(), Error> {
         responder.add_service(self.name, &ARC, self.arc_port, &self.arc_txt()?, now)?;
         responder.add_service(self.name, &CMC, self.cmc_port, &self.cmc_txt()?, now)?;
@@ -334,6 +396,17 @@ impl<'a> Device<'a> {
                 let txt = self.chan_txt(id, default)?;
                 responder.add_service(label, &CHAN, self.dbc_port, &txt, now)?;
             }
+        }
+        for bundle in self.bundles {
+            let txt = self.bund_txt(bundle)?;
+            responder.add_service(
+                &bund_label(bundle.flow, self.name),
+                &BUND,
+                self.dbc_port,
+                &txt,
+                now,
+            )?;
+            responder.add_alias(&group_name(bundle.group)?, now)?;
         }
         Ok(())
     }

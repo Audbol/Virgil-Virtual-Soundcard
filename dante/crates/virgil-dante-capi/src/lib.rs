@@ -410,6 +410,8 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     );
     if let Some(kept) = &mut kept {
         restore_routes(&mut device, &routes, &kept.path(), log);
+        let multicast = std::mem::take(&mut kept.multicast);
+        restore_multicast(&mut device, &multicast, &kept.path(), log);
         if kept.stale {
             kept.save(&device, log);
         }
@@ -599,6 +601,8 @@ struct Kept {
     stale: bool,
     /// Whether the last save failed (said once).
     failing: bool,
+    /// The multicast flows the last run kept, until they are made again.
+    multicast: Vec<saved::Multicast>,
 }
 
 impl Kept {
@@ -645,6 +649,7 @@ impl Kept {
             own_ns,
             stale: loaded.latency.is_some() && latency.is_none(),
             failing: false,
+            multicast: loaded.multicast,
         };
         (kept, loaded.routes)
     }
@@ -656,7 +661,16 @@ impl Kept {
     /// Saves the receive routes and latency after a change; says so once
     /// when that fails, and when a route cannot be kept.
     fn save(&mut self, device: &Device, log: Log) {
-        match self.saved.save(device.control.rx(), self.latency) {
+        let multicast: Vec<saved::Multicast> = device
+            .control
+            .multicast()
+            .iter()
+            .map(|f| (f.flow, f.channels.clone()))
+            .collect();
+        match self
+            .saved
+            .save(device.control.rx(), self.latency, &multicast)
+        {
             Ok(lost) => {
                 self.failing = false;
                 self.stale = false;
@@ -707,6 +721,30 @@ fn restore_routes(device: &mut Device, routes: &[(u16, String, String)], path: &
     }
 }
 
+/// The multicast flows kept by the last run, made again.
+fn restore_multicast(device: &mut Device, flows: &[saved::Multicast], path: &str, log: Log) {
+    let mut restored = 0;
+    for (flow, channels) in flows {
+        match device.add_multicast(*flow, channels) {
+            Ok(true) => restored += 1,
+            Ok(false) => log.say(
+                WARNING,
+                &format!("virgil-dante: multicast flow {flow} of channels {channels:?} no longer fits this device; it is dropped"),
+            ),
+            Err(e) => log.say(
+                WARNING,
+                &format!("virgil-dante: multicast flow {flow}: {e}"),
+            ),
+        }
+    }
+    if !flows.is_empty() {
+        log.say(
+            INFO,
+            &format!("virgil-dante: {restored} multicast flow(s) restored from {path}"),
+        );
+    }
+}
+
 /// The leader Virgil's clock follows and whether it has locked to it.
 fn clock_lock() -> (Option<[u8; 6]>, bool) {
     let clock = lock(&CLOCK);
@@ -733,9 +771,13 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
             live.healthy.store(false, Ordering::Relaxed);
             break;
         }
-        let (mut routed, mut latency) = (false, false);
+        let (mut routed, mut latency, mut multicast) = (false, false, false);
         while let Some(event) = device.pop_event() {
             routed |= matches!(event, Event::Routed(_) | Event::Unrouted(_));
+            if let Event::Multicast(flow) = event {
+                multicast = true;
+                log.say(INFO, &multicast_message(&device, flow));
+            }
             if matches!(event, Event::Latency) {
                 latency = true;
                 log.say(INFO, &latency_message(&device));
@@ -749,7 +791,7 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
                     replaced_ns: kept.own_ns,
                 });
             }
-            if routed || latency {
+            if routed || latency || multicast {
                 kept.save(&device, log);
             }
         }
@@ -798,6 +840,21 @@ fn latency_message(device: &Device) -> String {
         device.control.rx_latency_ns / 1000,
         device.rx_ring_offset()
     )
+}
+
+/// What the log says when a controller makes, moves or deletes multicast
+/// flow `flow`.
+fn multicast_message(device: &Device, flow: u16) -> String {
+    match device.control.multicast().iter().find(|f| f.flow == flow) {
+        Some(f) => {
+            let [a, b, c, d] = f.group;
+            format!(
+                "virgil-dante: multicast flow {flow} sends transmit channel(s) {:?} to {a}.{b}.{c}.{d}:{}",
+                f.channels, f.port
+            )
+        }
+        None => format!("virgil-dante: multicast flow {flow} was deleted"),
+    }
 }
 
 /// What the log says when audio mutes or unmutes.

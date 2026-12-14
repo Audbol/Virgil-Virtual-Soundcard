@@ -345,6 +345,28 @@ fn control_seeds(root: &Path) {
             .unwrap(),
         &buf,
     );
+    // Multicast transmit flows: 0x2201, 0x2202 and a 0x2200 list.
+    let mc = arc::flows::TxFlow {
+        flow: 64,
+        flags: 2,
+        sample_rate: 48_000,
+        bits: 24,
+        address: [239, 255, 184, 224],
+        port: 4321,
+        frames_per_packet: 16,
+        name: "64_0",
+        channels: &[1, 2],
+    };
+    let n =
+        arc::flows::encode_create(&mut buf, arc::protocol::ARC_2729, 3, 64, 2, &[1, 2]).unwrap();
+    save(root, "arc_tx_flows", "create", &buf[..n]);
+    ours(n, &buf);
+    let n = arc::flows::encode_delete(&mut buf, arc::protocol::ARC_2729, 4, 64).unwrap();
+    save(root, "arc_tx_flows", "delete", &buf[..n]);
+    ours(n, &buf);
+    let n = arc::flows::encode_tx_flows(&mut buf, &request(opcode::TX_FLOWS), 16, &[mc, mc], false)
+        .unwrap();
+    save(root, "arc_tx_flows", "list", &buf[..n]);
     for (i, packet) in arc_packets.iter().enumerate() {
         save(root, "arc_device_requests", &format!("p{i:03}"), packet);
         // control_answer: device byte, then the datagram.

@@ -453,10 +453,21 @@ fn damaged_requests_never_panic() {
         encode_subscribe(&mut buf, protocol::ARC, 1, &routes).unwrap(),
         &buf,
     );
-    for opcode in [opcode::TX_CHANNELS, opcode::RX_CHANNELS, opcode::TX_NAMES] {
+    for opcode in [
+        opcode::TX_CHANNELS,
+        opcode::RX_CHANNELS,
+        opcode::TX_NAMES,
+        opcode::TX_FLOWS,
+    ] {
         let r = range(opcode, 1, 0);
         add(r.len(), &r);
     }
+    add(DC_CREATE_FLOW.len(), &DC_CREATE_FLOW);
+    add(
+        crate::arc::flows::encode_delete(&mut buf, protocol::ARC_2729, 1, 64).unwrap(),
+        &buf,
+    );
+    c.add_multicast(3, &[1, 2]).unwrap();
     let mut out = vec![0u8; MAX_PACKET];
     for packet in packets {
         for cut in 0..packet.len() {
@@ -496,4 +507,144 @@ fn dante_controllers_latency_request_is_taken() {
     );
     assert_eq!(c.pop_event(), Some(Event::Latency));
     assert_eq!(c.latency_ns(), 2_000_000);
+}
+
+/// Dante Controller's 0x2201 to vd-home (2 x 2): flow 64 of channels 1 and 2
+/// (`captures/owner-pc/owner-pc-2026-12-14-dc-creates-flow-on-vd-home.pcapng`).
+const DC_CREATE_FLOW: [u8; 60] = [
+    0x27, 0x29, 0x00, 0x3c, 0x06, 0x67, 0x22, 0x01, 0x00, 0x00, 0x01, 0x01, 0x00, 0x10, 0x00, 0x00,
+    0x00, 0x40, 0x00, 0x02, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x02, 0x00, 0x01, 0x00, 0x02, 0x00,
+    0x28, 0, 0, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x01, 0, 0,
+];
+
+/// (flow, group, port, frames per packet, channels) of a listed flow.
+type FlowRow = (u16, [u8; 4], u16, u16, Vec<u16>);
+
+fn tx_flow_list(c: &mut Control, first: u16) -> (u16, Vec<FlowRow>) {
+    use crate::arc::flows::TxFlows;
+    let answer = ask(c, &range(opcode::TX_FLOWS, first, 0)).unwrap();
+    let list = TxFlows::parse(&answer).unwrap();
+    let flows = (0..list.len())
+        .map(|i| {
+            let f = list.get(i).unwrap();
+            assert_eq!((f.sample_rate, f.bits), (48_000, 24));
+            assert_eq!(f.name, Some(format!("{}_0", f.flow).as_str()));
+            (
+                f.flow,
+                f.address,
+                f.port,
+                f.frames_per_packet,
+                f.channels().collect(),
+            )
+        })
+        .collect();
+    (list.header.status, flows)
+}
+
+#[test]
+fn dante_controller_makes_and_deletes_a_multicast_flow() {
+    use crate::arc::flows;
+    let mut c = device(2, 2);
+    let answer = ask(&mut c, &DC_CREATE_FLOW).unwrap();
+    // As released Virgil answers it: count 1, the flow at 14.
+    assert_eq!(
+        answer,
+        [
+            0x27, 0x29, 0x00, 0x10, 0x06, 0x67, 0x22, 0x01, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00,
+            0x00, 0x40
+        ]
+    );
+    assert_eq!(c.pop_event(), Some(Event::Multicast(64)));
+    let group = multicast_group(ID, 64, 0);
+    assert_eq!(
+        tx_flow_list(&mut c, 1),
+        (
+            status::SUCCESS,
+            vec![(64, group, MULTICAST_PORT, MULTICAST_FPP, vec![1, 2])]
+        )
+    );
+    assert_eq!(c.multicast()[0].flags, 0x0002);
+    // The same flow again is refused.
+    assert_eq!(
+        status_of(&ask(&mut c, &DC_CREATE_FLOW).unwrap()),
+        REFUSED_FLOW
+    );
+    assert_eq!(c.pop_event(), None);
+
+    let mut buf = vec![0u8; 32];
+    let n = flows::encode_delete(&mut buf, protocol::ARC_2729, 8, 64).unwrap();
+    let answer = ask(&mut c, &buf[..n]).unwrap();
+    assert_eq!((answer.len(), status_of(&answer)), (10, status::SUCCESS));
+    assert_eq!(c.pop_event(), Some(Event::Multicast(64)));
+    assert_eq!(tx_flow_list(&mut c, 1), (status::SUCCESS, vec![]));
+    assert_eq!(
+        ask(&mut c, &range(opcode::TX_FLOWS, 1, 0)).unwrap().len(),
+        44
+    );
+    // Deleting it again succeeds and changes nothing.
+    let answer = ask(&mut c, &buf[..n]).unwrap();
+    assert_eq!(status_of(&answer), status::SUCCESS);
+    assert_eq!(c.pop_event(), None);
+}
+
+#[test]
+fn multicast_flows_refused() {
+    use crate::arc::flows;
+    let mut c = device(2, 2);
+    let mut buf = vec![0u8; 128];
+    let mut status = |c: &mut Control, flow: u16, channels: &[u16]| {
+        let n = flows::encode_create(&mut buf, protocol::ARC_2729, 1, flow, 2, channels).unwrap();
+        status_of(&ask(c, &buf[..n]).unwrap())
+    };
+    assert_eq!(status(&mut c, 64, &[3]), REFUSED_FLOW); // no channel 3
+    assert_eq!(status(&mut c, 65, &[1]), REFUSED_FLOW); // past 64
+    assert_eq!(status(&mut c, 64, &[1, 2, 1]), REFUSED_FLOW); // 3 > min(tx, 8)
+    let mut class = DC_CREATE_FLOW;
+    class[57] = 3; // AES67
+    assert_eq!(status_of(&ask(&mut c, &class).unwrap()), REFUSED_FLOW);
+    let mut rate = DC_CREATE_FLOW;
+    rate[21] = 1; // a sample rate that is not ours
+    assert_eq!(status_of(&ask(&mut c, &rate).unwrap()), REFUSED_FLOW);
+    assert_eq!(
+        status_of(&ask(&mut c, &cut(&DC_CREATE_FLOW, 40)).unwrap()),
+        status::TOO_SHORT
+    );
+    assert_eq!(c.pop_event(), None);
+    assert!(c.multicast().is_empty());
+    assert_eq!(status(&mut c, 1, &[2]), status::SUCCESS);
+    assert_eq!(c.add_multicast(1, &[1]), Err(Error::BadValue));
+}
+
+#[test]
+fn multicast_groups_differ_and_move() {
+    let mut c = device(8, 8);
+    for flow in 1..=TX_FLOW_NUMBERS {
+        c.add_multicast(flow, &[1]).unwrap();
+    }
+    let mut groups: Vec<[u8; 4]> = c.multicast().iter().map(|f| f.group).collect();
+    for g in &groups {
+        assert_eq!(&g[..2], &[239, 255]);
+        assert!(g[2] != 255 && g[3] != 0 && g[3] != 255);
+    }
+    groups.sort();
+    groups.dedup();
+    assert_eq!(groups.len(), usize::from(TX_FLOW_NUMBERS));
+    while c.pop_event().is_some() {}
+
+    let before = c.multicast()[0].group;
+    let after = c.regroup_multicast(1).unwrap();
+    assert_ne!(before, after);
+    assert_eq!(c.multicast()[0].group, after);
+    assert_eq!(c.pop_event(), Some(Event::Multicast(1)));
+    assert_eq!(c.regroup_multicast(65), None);
+
+    // 64 flows take a page of 16 and say more follow.
+    let (code, page) = tx_flow_list(&mut c, 1);
+    assert_eq!((code, page.len()), (status::MORE_PAGES, 16));
+    assert_eq!(page.first().unwrap().0, 1);
+    let (code, page) = tx_flow_list(&mut c, 49);
+    assert_eq!((code, page.len()), (status::SUCCESS, 16));
+    assert_eq!(page.last().unwrap().0, 64);
+    assert!(c.remove_multicast(64));
+    assert!(!c.remove_multicast(64));
 }

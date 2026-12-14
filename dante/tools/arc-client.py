@@ -6,7 +6,7 @@ the Rust codecs, so that a misreading shared by our encoder and decoder
 cannot hide. Python 3 standard library only.
 
     arc-client.py LOCAL_IP DEVICE_IP [--write] [--source CH@DEV | --source-from IP]
-                  [--latency US]
+                  [--latency US] [--multicast CH,CH... [--flow N]] [--delete-multicast N]
 
 Reads the device's name, counts, info, tx pages, tx names, rx pages and
 properties over ARC (UDP 4440), its control address over the cmc port (8800),
@@ -15,7 +15,10 @@ subscribes rx 1 to a source (--source, or the first tx channel of the device
 at --source-from; default 01@nobody), renames tx 1 and rx 1, checks the pages
 and the change notices (224.0.0.231:8702), and puts everything back. With
 --latency it sets the device's latency (0x1101, as Dante Controller does) and
-reads it back from the properties; it leaves it set.
+reads it back from the properties; it leaves it set. With --multicast it makes
+a multicast transmit flow of those transmit channels (number --flow, default
+64), as Dante Controller does, and prints its group and port; it leaves it
+there. --delete-multicast deletes one.
 
 Prints PASS / FAIL / INFO lines; exits 1 if anything failed.
 """
@@ -30,6 +33,8 @@ ARC_PORT, CMC_PORT = 4440, 8800
 HEARTBEAT = ('224.0.0.233', 8708)
 NOTICES = ('224.0.0.231', 8702)
 PROTOCOL = 0x27FF
+# Dante Controller's multicast flow requests to a device like ours.
+FLOW_PROTOCOL = 0x2729
 SUCCESS, MORE = 0x0001, 0x8112
 
 failures = 0
@@ -74,11 +79,11 @@ class Arc:
         self.to = (device, port)
         self.seq = 0x5100
 
-    def call(self, opcode, body=b'', tries=3, wait=0.5):
+    def call(self, opcode, body=b'', tries=3, wait=0.5, protocol=PROTOCOL):
         """Sends a request: the header, the result word 0, then `body`.
         Returns the reply, or None when nothing came back."""
         self.seq = (self.seq + 1) & 0xFFFF
-        packet = struct.pack('>HHHHH', PROTOCOL, 10 + len(body), self.seq, opcode, 0) + body
+        packet = struct.pack('>HHHHH', protocol, 10 + len(body), self.seq, opcode, 0) + body
         for _ in range(tries):
             self.sock.sendto(packet, self.to)
             end = time.time() + wait
@@ -97,8 +102,8 @@ class Arc:
         return self.call(opcode, bytes([0, 1]) + struct.pack('>HH', first, last))
 
 
-def header_ok(reply, length_check=True):
-    return (reply is not None and len(reply) >= 10 and u16(reply, 0) == PROTOCOL
+def header_ok(reply, length_check=True, protocol=PROTOCOL):
+    return (reply is not None and len(reply) >= 10 and u16(reply, 0) == protocol
             and (not length_check or u16(reply, 2) == len(reply)))
 
 
@@ -286,6 +291,68 @@ def set_latency(arc, us):
     report(values == {0x8205: ns, 0x8301: ns}, 'latency read back', repr(values))
 
 
+def create_multicast(arc, flow, channels):
+    """Makes multicast transmit flow `flow` of `channels` as Dante Controller
+    does for a device without capability bit 0x1000 (0x2201, protocol
+    0x2729; section 3, "0x2201, 0x2202 and 0x2200 with a multicast flow"),
+    then reads its group and port from the flow list (0x2200)."""
+    n = len(channels)
+    body = struct.pack('>HHHHH', 0x0101, 0x0010, 0x0000, flow, 0x0002)
+    body += bytes(8)                          # 20-27: the device's rate, encoding
+    body += struct.pack('>HH', 0, n)          # 28: no addresses; 30: channels
+    body += b''.join(struct.pack('>H', c) for c in channels)
+    end = 32 + 2 * n + 2
+    block = (end + 3) // 4 * 4
+    body += struct.pack('>H', block) + bytes(block - end)
+    # The block: the byte 0x0A, no frames per packet or label, media class 1
+    # at +16.
+    body += bytes([0x0A]) + bytes(15) + struct.pack('>H', 1) + bytes(2)
+    reply = arc.call(0x2201, body, protocol=FLOW_PROTOCOL)
+    if not report(header_ok(reply, protocol=FLOW_PROTOCOL) and u16(reply, 8) == SUCCESS and len(reply) == 16
+                  and u16(reply, 14) == flow, f'0x2201 make multicast flow {flow} of {channels}',
+                  '' if reply is None else reply.hex()):
+        return None
+    listed = multicast_flows(arc)
+    found = [f for f in listed if f[0] == flow]
+    if report(len(found) == 1 and found[0][4] == channels, '0x2200 lists it', repr(listed)):
+        info('multicast flow', f'{flow}: {found[0][1]}:{found[0][2]}, {found[0][3]} frames per packet')
+        return found[0]
+    return None
+
+
+def multicast_flows(arc):
+    """(flow, group, port, frames per packet, channels) of each transmit flow
+    in the 0x2200 list, all pages."""
+    flows, first = [], 1
+    for _ in range(100):
+        reply = arc.call(0x2200, bytes([0, 1]) + struct.pack('>HH', first, 0xFFFF),
+                         protocol=FLOW_PROTOCOL)
+        if not header_ok(reply, protocol=FLOW_PROTOCOL) or u16(reply, 8) not in (SUCCESS, MORE):
+            break
+        count = reply[11]
+        for i in range(count):
+            at = u16(reply, 12 + 2 * i)
+            flow, n, address = u16(reply, at), u16(reply, at + 14), u16(reply, at + 16)
+            channels = [u16(reply, at + 18 + 2 * k) for k in range(n)]
+            block = u16(reply, at + 18 + 2 * n)
+            port = u16(reply, address + 2)
+            group = socket.inet_ntoa(reply[address + 4:address + 8])
+            flows.append((flow, group, port, u16(reply, block + 8), channels))
+            first = flow + 1
+        if u16(reply, 8) != MORE or count == 0:
+            break
+    return flows
+
+
+def delete_multicast(arc, flow):
+    """Deletes multicast transmit flow `flow` (0x2202)."""
+    reply = arc.call(0x2202, struct.pack('>HHH', 0x0001, 0x0000, flow), protocol=FLOW_PROTOCOL)
+    report(header_ok(reply, protocol=FLOW_PROTOCOL) and u16(reply, 8) == SUCCESS,
+           f'0x2202 delete multicast flow {flow}',
+           'no answer' if reply is None else reply.hex())
+    report(all(f[0] != flow for f in multicast_flows(arc)), '0x2200 no longer lists it')
+
+
 def write_all(arc, args, state, notices):
     """Subscribe, rename, clear; put everything back."""
     device = args.device
@@ -368,6 +435,9 @@ def main():
     p.add_argument('--arc-port', type=int, default=ARC_PORT)
     p.add_argument('--cmc-port', type=int, default=CMC_PORT)
     p.add_argument('--latency', type=int, default=None, metavar='US')
+    p.add_argument('--multicast', default=None, metavar='CH,CH')
+    p.add_argument('--flow', type=int, default=64)
+    p.add_argument('--delete-multicast', type=int, default=None, metavar='N')
     args = p.parse_args()
 
     heartbeats = Listener(args.local, HEARTBEAT)
@@ -410,6 +480,11 @@ def main():
 
     if args.latency is not None and state:
         set_latency(arc, args.latency)
+
+    if args.delete_multicast is not None:
+        delete_multicast(arc, args.delete_multicast)
+    if args.multicast:
+        create_multicast(arc, args.flow, [int(c) for c in args.multicast.split(',')])
 
     print(f'== {failures} failed')
     sys.exit(1 if failures else 0)
