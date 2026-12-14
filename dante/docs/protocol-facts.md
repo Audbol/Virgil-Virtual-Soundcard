@@ -861,7 +861,8 @@ A range request over flow numbers. The reply has capacity `min(flow count,
 16)` at byte 10, the number of flows at 11, then a 2-byte pointer per slot to
 each flow's record in the heap [na] `endpoint_control/mod.rs` (`flows`).
 Released Virgil 0.8.7 with no flows answers 44 bytes: capacity 16, count 0,
-16 zero pointers [vcap]. Flow records are for M4.
+16 zero pointers [vcap]. Records: "0x2201, 0x2202 and 0x2200 with a
+multicast flow" above, "0x3200 with a receive flow" below.
 
 Subscription status codes and their meanings are in [na] `packages/netaudio-core/src/subscription_status.rs`.
 For example, 0x0101 = dynamic, connected. Use that table verbatim; it is public domain.
@@ -938,6 +939,59 @@ are at most 1400 bytes. The declared length must equal the datagram length
 | 0x0100 | allocate (request a flow from a transmitter) |
 | 0x0101 | stop |
 | 0x0102 | remap / update ([na] `endpoint_control/source.rs`) |
+
+### 0x3200 with a receive flow
+
+`[cap]` in this section is `captures/owner-shop/elite1-2026-12-14-dc-virgil-pi4-receives-multicast.pcapng`:
+Dante Controller on Elite1 routes AVIOAI2's multicast flow of CH1 and CH2
+to RX 1 and RX 2 of released Virgil on a Raspberry Pi (Virgil-CSL-PI4),
+then removes both routes.
+
+* Dante Controller asks 0x3200 (protocol 0x2729, one range from flow 1)
+  right after each 0x3010 subscribe or unsubscribe and the 0x3000 page that
+  follows it: frames 170, 191, 457 and 470. It did not ask while its Device
+  View showed the Pi's Receive, Status and Latency tabs, and its 0x3000
+  polls every 4 s (protocol 0x27ff) come without it [cap].
+* Released Virgil lists a flow once it runs: 8 ms after RX 1's subscribe,
+  while RX 1's 0x3000 status was still 0x0001, the answer was empty (frame
+  171, 52 bytes); after RX 2's subscribe, 2.2 s later, it listed the flow
+  (frame 192) [cap].
+* Frame 192, 98 bytes: capacity 16, count 1, a pointer (0x0048) to the
+  record. The record: flow number 1 (bytes 0-1), flags 0x0001 (2-3),
+  sample rate 48000 (4-7), 24 as a 4-byte field (8-11), interface count 1
+  (12-13), slot count 2 (14-15), bitmap word count 1 (16-17), then
+  pointers to the interface's address block (18), to one bitmap per slot
+  (20, 22) and to a status block (24) [cap]; the field names are netaudio's
+  [na] `packages/netaudio-core/src/responses/flows.rs`
+  (`parse_receiver_flow_record`).
+* The address block is 8 bytes: 0x80, 2, port 4321, address
+  192.168.8.245, the Pi's own address and port, not the group's or
+  AVIOAI2's [cap]. Released Virgil writes 0x80 first here as in its 0x2200
+  records, where netaudio writes the length, 8 [na]
+  `packages/netaudio-core/src/native_audio/endpoint_control/mod.rs`
+  (`endpoint`). netaudio's own device puts the transmitter's address in this
+  block [na] `endpoint_control/mod.rs` (`flows`),
+  `packages/netaudio-endpoint/src/virtual_endpoint/receive_session.rs`.
+* A slot's bitmap holds the receive channels it feeds: channel n is bit
+  (n - 1) % 16 of big-endian word (n - 1) / 16 [na] `responses/flows.rs`
+  (`receiver_channel_numbers`). Frame 192: 0x0001 and 0x0000 (RX 1 routed,
+  RX 2 not yet running); frame 458, after RX 1's route was removed: 0x0000
+  and 0x0002 [cap].
+* The status block, 16 bytes: 0x0009, 0x0001, a byte 8 and a 0, 0x0000,
+  the latency 2,000,000 ns (bytes 8-11), 0x0000 (12-13), 0x0000 (14-15)
+  [cap]. netaudio reads these as subscription status, interface state,
+  flags, an unknown word, latency, transport and an external identity
+  pointer [na] `responses/flows.rs`. The first word was 0x0009 although the
+  channels' 0x3000 status was 0x000a (multicast) [cap].
+* Released Virgil puts the blocks before the record (address at 44, status
+  at 52, bitmaps at 68 and 70, record at 72) [cap]. netaudio's reader takes
+  them only after the record's pointer table, without overlaps, and
+  netaudio's device writes the record first and the blocks after it, in
+  the order address, bitmaps, status [na] `responses/flows.rs`
+  (`parse_receiver_flow_record`), `endpoint_control/mod.rs` (`flows`).
+* While the flow was listed, Dante Controller's Latency tab for the Pi
+  showed "AVIOAI2-61b6ac @ 2 msec" with a 2 msec setting (seen during the
+  recording) [cap].
 
 ### 0x0100 allocate request
 

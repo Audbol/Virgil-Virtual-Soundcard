@@ -86,6 +86,17 @@ pub struct RxSlot {
     pub status: u16,
 }
 
+/// A flow this device receives, as 0x3200 lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReceivedFlow {
+    /// Where it arrives: our address.
+    pub address: [u8; 4],
+    /// The port it arrives on.
+    pub port: u16,
+    /// The receive channel (1-based) each slot feeds; 0 for none.
+    pub rx: Vec<u16>,
+}
+
 /// Something a request changed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -146,6 +157,7 @@ pub struct Control {
     tx: Vec<TxSlot>,
     rx: Vec<RxSlot>,
     multicast: Vec<MulticastFlow>,
+    received: Vec<ReceivedFlow>,
     events: VecDeque<Event>,
 }
 
@@ -215,6 +227,7 @@ impl Control {
             tx,
             rx,
             multicast: Vec::new(),
+            received: Vec::new(),
             events: VecDeque::new(),
         })
     }
@@ -300,6 +313,17 @@ impl Control {
             Event::Unrouted(n)
         });
         Ok(())
+    }
+
+    /// Sets the flows this device receives, which 0x3200 lists numbered
+    /// from 1 in this order (released Virgil numbers its one flow 1).
+    pub fn set_received_flows(&mut self, flows: Vec<ReceivedFlow>) {
+        self.received = flows;
+    }
+
+    /// The flows [`Control::set_received_flows`] gave.
+    pub fn received_flows(&self) -> &[ReceivedFlow] {
+        &self.received
     }
 
     /// Sets receive channel `n`'s subscription status, as the subscription
@@ -389,15 +413,41 @@ impl Control {
             opcode::TX_FLOWS => self.tx_flows(datagram, &header, out),
             opcode::CREATE_TX_FLOW => self.create_flow(datagram, &header, out),
             opcode::DELETE_TX_FLOW => self.delete_flow(datagram, &header, out),
-            opcode::RX_FLOWS => match range_request(datagram) {
-                Ok(_) => arc::encode_empty_flows(out, &header, FLOW_SLOTS).ok(),
-                Err(code) => reply(out, &header, code),
-            },
+            opcode::RX_FLOWS => self.rx_flows(datagram, &header, out),
             opcode::SET_TX_NAME | opcode::SET_RX_NAME => self.rename(datagram, &header, out),
             opcode::SUBSCRIBE => self.subscribe(datagram, &header, out),
             opcode::CLEAR_RECEIVER => self.clear(datagram, &header, out),
             _ => reply(out, &header, status::FRONTEND_UNAVAILABLE),
         }
+    }
+
+    /// 0x3200: the flows this device receives from the first flow number
+    /// asked for, a page of up to [`FLOW_SLOTS`] or what fits.
+    fn rx_flows(&self, datagram: &[u8], header: &Header, out: &mut [u8]) -> Option<usize> {
+        let request = match range_request(datagram) {
+            Ok(request) => request,
+            Err(code) => return reply(out, header, code),
+        };
+        let from = request.first().map_or(1, |(first, _)| first.max(1));
+        let records: Vec<arc::flows::RxFlow<'_>> = self
+            .received
+            .iter()
+            .zip(1u16..)
+            .filter(|(_, n)| *n >= from)
+            .map(|(f, flow)| arc::flows::RxFlow {
+                flow,
+                sample_rate: self.format.sample_rate,
+                bits: self.format.bits,
+                address: f.address,
+                port: f.port,
+                rx: &f.rx,
+                latency_ns: self.rx_latency_ns,
+            })
+            .collect();
+        let channels = u16::try_from(self.rx.len()).unwrap_or(u16::MAX);
+        arc::flows::encode_rx_flows(out, header, FLOW_SLOTS, &records, channels)
+            .ok()
+            .map(|(n, _)| n)
     }
 
     /// The properties [`Control::properties`] answers, the latencies

@@ -168,9 +168,9 @@ check 7r). Step 6 passed on the bench the same day: 128 channels each way
 at 18 to 20 % of a core, where released Virgil takes 28 to 30 % for 64 in
 the same hour (`docs/progress.md`). Since then a group claim's goodbye
 moves receivers to unicast at once, and a device takes 64 transmit flows.
-Left: 0x3200 receive flow records, so that Dante Controller knows what a
-device receives (needs a recording of released Virgil's 0x3200 with a
-multicast flow).
+0x3200 now lists the flows a device receives, as released Virgil's does.
+Left: a shop check that Dante Controller warns before deleting a
+multicast flow vd-virgil receives.
 
 1. dante-proto `arc`: parse 0x2201 and 0x2202, write their answers and a
    transmit flow record in 0x2200. Unit tests against the recordings, fuzz

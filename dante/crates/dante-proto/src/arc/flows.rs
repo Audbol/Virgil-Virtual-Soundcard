@@ -1,7 +1,8 @@
 //! Multicast transmit flows as Dante Controller makes them on a device whose
 //! 0x1000 capability word lacks bit 0x1000 (ours, and released Virgil's):
-//! 0x2201 makes one, 0x2202 deletes one, 0x2200 lists them. Layouts:
-//! `docs/protocol-facts.md`, "0x2201, 0x2202 and 0x2200 with a multicast
+//! 0x2201 makes one, 0x2202 deletes one, 0x2200 lists them; and 0x3200,
+//! the flows a device receives. Layouts: `docs/protocol-facts.md`,
+//! "0x3200 with a receive flow" and "0x2201, 0x2202 and 0x2200 with a multicast
 //! flow". Offsets are from the start of the packet.
 
 use super::{opcode, request_of, status, Header, TABLE_START};
@@ -311,6 +312,118 @@ fn write_tx_flow(w: &mut Writer<'_>, flow: &TxFlow<'_>) -> Result<u16, Error> {
         w.put_u16(r + 18 + 2 * i, channel)?;
     }
     w.put_u16(r + 18 + 2 * flow.channels.len(), block as u16)?;
+    Ok(record)
+}
+
+/// The flags word of a receive flow record (released Virgil and netaudio
+/// write 1).
+const RX_FLOW_FLAGS: u16 = 0x0001;
+/// A receive flow record's status block: status, active, a byte 8, the
+/// latency at 8.
+const RX_STATUS_LEN: usize = 16;
+/// The status word released Virgil 0.8.7 writes in the status block of a
+/// running receive flow (a multicast one; `docs/protocol-facts.md`, "0x3200
+/// with a receive flow").
+pub const RX_FLOW_STATUS: u16 = 0x0009;
+
+/// A receive flow as 0x3200 lists it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct RxFlow<'a> {
+    /// The flow number.
+    pub flow: u16,
+    /// Sample rate.
+    pub sample_rate: u32,
+    /// Bits per sample.
+    pub bits: u16,
+    /// Where it arrives: our own address (released Virgil writes its own
+    /// address for a multicast flow, not the group).
+    pub address: [u8; 4],
+    /// The port it arrives on.
+    pub port: u16,
+    /// The receive channel (1-based) each slot feeds; 0 for none.
+    pub rx: &'a [u16],
+    /// The latency it is received at, ns.
+    pub latency_ns: u32,
+}
+
+/// Builds the answer to a 0x3200 request: `capacity` pointer slots and the
+/// records of `flows` in order, as many as fit in `buf` (at most
+/// `capacity`), with result [`status::MORE_PAGES`] when some are left out.
+/// Each slot's receive channels are a bitmap of `ceil(rx_channels / 16)`
+/// words. Each record comes first and what it points to after it, as
+/// netaudio writes and reads them. Returns the length and how many flows
+/// it lists.
+pub fn encode_rx_flows(
+    buf: &mut [u8],
+    request: &Header,
+    capacity: u8,
+    flows: &[RxFlow<'_>],
+    rx_channels: u16,
+) -> Result<(usize, usize), Error> {
+    let mut w = request
+        .reply(status::SUCCESS)
+        .start(buf, TABLE_START + 2 * usize::from(capacity))?;
+    w.put_u8(10, capacity)?;
+    let words = rx_channels.div_ceil(16).max(1);
+    let mut listed = 0u8;
+    for flow in flows.iter().take(usize::from(capacity)) {
+        let before = w.len();
+        match write_rx_flow(&mut w, flow, words) {
+            Ok(record) => {
+                w.put_u16(TABLE_START + 2 * usize::from(listed), record)?;
+                listed += 1;
+            }
+            Err(Error::NoSpace) if listed > 0 => {
+                w.truncate(before);
+                break;
+            }
+            Err(e) => return Err(e),
+        }
+    }
+    w.put_u8(11, listed)?;
+    if usize::from(listed) < flows.len() {
+        w.put_u16(8, status::MORE_PAGES)?;
+    }
+    Ok((w.finish()?, usize::from(listed)))
+}
+
+fn write_rx_flow(w: &mut Writer<'_>, flow: &RxFlow<'_>, words: u16) -> Result<u16, Error> {
+    let slots = flow.rx.len();
+    let count = u16::try_from(slots).map_err(|_| Error::BadCount)?;
+    let record = w.reserve(22 + 2 * slots, 4)?;
+    let r = usize::from(record);
+    w.put_u16(r, flow.flow)?;
+    w.put_u16(r + 2, RX_FLOW_FLAGS)?;
+    w.put_u32(r + 4, flow.sample_rate)?;
+    w.put_u16(r + 10, flow.bits)?;
+    // One interface.
+    w.put_u16(r + 12, 1)?;
+    w.put_u16(r + 14, count)?;
+    w.put_u16(r + 16, words)?;
+    let address = w.reserve(ADDRESS_LEN, 4)?;
+    let a = usize::from(address);
+    w.put_bytes(a, &ADDRESS_TAG)?;
+    w.put_u16(a + 2, flow.port)?;
+    w.put_bytes(a + 4, &flow.address)?;
+    w.put_u16(r + 18, address)?;
+    for (i, &rx) in flow.rx.iter().enumerate() {
+        let bitmap = w.reserve(2 * usize::from(words), 2)?;
+        // Channel n is bit (n - 1) % 16 of word (n - 1) / 16, big-endian.
+        if (1..=words.saturating_mul(16)).contains(&rx) {
+            let bit = rx - 1;
+            let at = usize::from(bitmap) + 2 * usize::from(bit / 16);
+            w.put_u16(at, 1 << (bit % 16))?;
+        }
+        w.put_u16(r + 20 + 2 * i, bitmap)?;
+    }
+    let status = w.reserve(RX_STATUS_LEN, 4)?;
+    let s = usize::from(status);
+    w.put_u16(s, RX_FLOW_STATUS)?;
+    // Active.
+    w.put_u16(s + 2, 1)?;
+    w.put_u8(s + 4, 8)?;
+    w.put_u32(s + 8, flow.latency_ns)?;
+    w.put_u16(r + 20 + 2 * slots, status)?;
     Ok(record)
 }
 

@@ -5,6 +5,33 @@ hardware, captures or a machine this session did not have.
 
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
+### 0x3200: the flows a device receives (2026-12-14)
+
+Recorded at the shop: Dante Controller routing AVIOAI2's multicast flow to
+released Virgil on a Pi (`captures/owner-shop/elite1-2026-12-14-dc-virgil-pi4-receives-multicast.pcapng`,
+facts in "0x3200 with a receive flow"). Our 0x3200 answer listed no flows;
+it now lists each running receive flow, unicast or multicast, numbered from
+1, with what released Virgil's record holds: its own address and port, the
+receive channel each slot feeds, status 0x0009 and the receive latency. The
+layout is netaudio's (the record first, then its blocks), so netaudio can
+read it too, and pages stop at what fits in a packet. The unit test checks
+the Pi's answer and ours give the same fields.
+
+Bench: vd-b answered nothing before a route; one flow at its unicast port
+with RX 1 and 2 once routed; the same flow at port 4321 once vd-a made
+multicast flow 64; unicast again after the delete.
+
+Not checked yet: what Dante Controller makes of it. It asks 0x3200 only
+after a subscription change, and lists flows only once they run, so it may
+learn of a unicast flow only at the next change, as with released Virgil.
+A shop check would show whether it now warns before deleting a multicast
+flow vd-virgil receives, as it did for AVIOAO2 (check 7r).
+
+The `flow_receive` fuzz target had not been built since the receiver
+learned multicast (step 5): it lacked the new fields and its checks
+allowed neither status 0x000a nor flows beyond one per port. Fixed, with
+multicast locations in its input; 423 k runs in 3 minutes, no failure.
+
 ### After step 6: the group goodbye and 64 transmit flows (2026-12-14)
 
 - **Unicast a second sooner when a multicast flow goes.** At the delete in

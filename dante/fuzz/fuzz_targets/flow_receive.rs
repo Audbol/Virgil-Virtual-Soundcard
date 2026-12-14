@@ -4,14 +4,15 @@
 #![no_main]
 use dante_proto::flow::AllocateRequest;
 use dante_proto::media::Encoding;
-use dante_proto::receive::{subscription, Config, Location, Receiver};
+use dante_proto::receive::{subscription, Config, Location, Multicast, Receiver};
 use libfuzzer_sys::fuzz_target;
 
-const KNOWN: [u16; 7] = [
+const KNOWN: [u16; 8] = [
     subscription::NONE,
     subscription::UNRESOLVED,
     subscription::IN_PROGRESS,
     subscription::DYNAMIC,
+    subscription::STATIC,
     subscription::NO_CONNECTION,
     subscription::NO_RX,
     subscription::TX_FAIL,
@@ -31,6 +32,8 @@ fuzz_target!(|data: &[u8]| {
         frames_per_packet: 32,
         slots: 4,
         ports: vec![5000, 5001, 5002],
+        multicast_port: 4321,
+        multicast_groups: 2,
     });
     let devices = ["b", "c"];
     for (n, &byte) in setup.iter().enumerate() {
@@ -45,6 +48,18 @@ fuzz_target!(|data: &[u8]| {
                 port: 4455,
                 channel: u16::from(byte & 0x0F),
                 frames_per_packet: (byte & 0x10 != 0).then_some(u16::from(byte & 0x0F) * 4),
+                // Odd channels with a frame count: in a multicast flow of
+                // either device, on the group port or another.
+                multicast: (byte & 0x11 == 0x11).then_some(Multicast {
+                    flow: 64,
+                    slot: u16::from(byte & 0x03),
+                    slots: 2,
+                    group: [239, 255, 1, byte >> 7],
+                    port: if byte & 0x08 != 0 { 4321 } else { 4322 },
+                    frames_per_packet: u16::from(byte & 0x0F) * 4,
+                    sample_rate: 48_000,
+                    bits: 24,
+                }),
             };
             rx.locate(&channel, device, Some(location));
         }
@@ -61,7 +76,9 @@ fuzz_target!(|data: &[u8]| {
             rx.on_reply(now, address, datagram);
         }
         assert!((1..=8).all(|n| KNOWN.contains(&rx.status(n))));
-        assert!(rx.flows().len() <= 3);
+        // One unicast flow per port, one multicast flow per group.
+        let groups = rx.flows().iter().filter(|f| f.group.is_some()).count();
+        assert!(groups <= 2 && rx.flows().len() - groups <= 3);
         now += 900;
     }
     rx.clear();

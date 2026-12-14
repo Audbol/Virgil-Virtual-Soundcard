@@ -648,3 +648,39 @@ fn multicast_groups_differ_and_move() {
     assert!(c.remove_multicast(64));
     assert!(!c.remove_multicast(64));
 }
+
+#[test]
+fn receive_flows_listed_by_number() {
+    let mut c = device(1, 8);
+    let answer = ask(&mut c, &range(opcode::RX_FLOWS, 1, 0)).unwrap();
+    assert_eq!((answer.len(), answer[10], answer[11]), (44, 16, 0));
+    c.set_received_flows(vec![
+        ReceivedFlow {
+            address: [10, 77, 0, 2],
+            port: 4321,
+            rx: vec![1, 2],
+        },
+        ReceivedFlow {
+            address: [10, 77, 0, 2],
+            port: 14000,
+            rx: vec![0, 5],
+        },
+    ]);
+    let numbers = |answer: &[u8]| -> Vec<u16> {
+        (0..usize::from(answer[11]))
+            .map(|i| {
+                let at = 12 + 2 * i;
+                let r = usize::from(u16::from_be_bytes([answer[at], answer[at + 1]]));
+                u16::from_be_bytes([answer[r], answer[r + 1]])
+            })
+            .collect()
+    };
+    let answer = ask(&mut c, &range(opcode::RX_FLOWS, 1, 0)).unwrap();
+    assert_eq!(status_of(&answer), status::SUCCESS);
+    assert_eq!(numbers(&answer), [1, 2]);
+    let answer = ask(&mut c, &range(opcode::RX_FLOWS, 2, 0)).unwrap();
+    assert_eq!(numbers(&answer), [2]);
+    let answer = ask(&mut c, &range(opcode::RX_FLOWS, 3, 0)).unwrap();
+    assert_eq!((answer.len(), answer[11]), (44, 0));
+    assert_eq!(c.received_flows().len(), 2);
+}

@@ -210,3 +210,132 @@ fn flow_list_pages() {
     let n = encode_tx_flows(&mut buf, &header, 16, &[], false).unwrap();
     assert_eq!(n, 44);
 }
+
+// Recorded: captures/owner-shop/elite1-2026-12-14-dc-virgil-pi4-receives-multicast.pcapng,
+// frame 192: released Virgil's 0x3200 answer on a Raspberry Pi while
+// AVIOAI2's two-channel multicast flow fed its receive channel 1.
+const PI_RX_FLOWS: &str = "2729006201823200000110010048000000000000000000000000000000000000000000000000000000000000800210e1c0a808f50009000108000000001e84800000000000010000000100010000bb8000000018000100020001002c004400460034";
+
+/// Record `i` of a 0x3200 answer, its pointers followed: (flow, flags,
+/// rate, bits, interfaces, word count), the address block, each slot's
+/// bitmap, the status block, and every pointer it holds.
+#[allow(clippy::type_complexity)]
+fn rx_record(p: &[u8], i: usize) -> ([u32; 6], Vec<u8>, Vec<Vec<u8>>, Vec<u8>, Vec<usize>) {
+    let word = |at: usize| usize::from(u16::from_be_bytes([p[at], p[at + 1]]));
+    let r = word(12 + 2 * i);
+    let slots = word(r + 14);
+    let words = word(r + 16);
+    let fields = [
+        word(r) as u32,
+        word(r + 2) as u32,
+        u32::from_be_bytes([p[r + 4], p[r + 5], p[r + 6], p[r + 7]]),
+        word(r + 10) as u32,
+        word(r + 12) as u32,
+        words as u32,
+    ];
+    let pointers: Vec<usize> = (0..slots + 2).map(|k| word(r + 18 + 2 * k)).collect();
+    let address = p[pointers[0]..pointers[0] + 8].to_vec();
+    let bitmaps = (0..slots)
+        .map(|k| p[pointers[1 + k]..pointers[1 + k] + 2 * words].to_vec())
+        .collect();
+    let status = p[pointers[slots + 1]..pointers[slots + 1] + 16].to_vec();
+    (fields, address, bitmaps, status, pointers)
+}
+
+#[test]
+fn receive_flow_list_as_released_virgil_gives_it() {
+    let pi = bytes(PI_RX_FLOWS);
+    assert_eq!(pi.len(), 98);
+    let (header, _) = Header::parse(&bytes("27290010018232000000000100010000")).unwrap();
+    let mut buf = [0u8; 256];
+    let flow = RxFlow {
+        flow: 1,
+        sample_rate: 48_000,
+        bits: 24,
+        address: [192, 168, 8, 245],
+        port: 4321,
+        rx: &[1, 0],
+        latency_ns: 2_000_000,
+    };
+    let (n, listed) = encode_rx_flows(&mut buf, &header, 16, &[flow], 8).unwrap();
+    // 100 bytes to the Pi's 98: its blocks come first and need no padding.
+    assert_eq!((n, listed), (100, 1));
+    let ours = &buf[..n];
+    assert_eq!((&ours[..2], &ours[4..12]), (&pi[..2], &pi[4..12]));
+    let (fields, mut address, bitmaps, status, pointers) = rx_record(ours, 0);
+    let pi_record = rx_record(&pi, 0);
+    assert_eq!(fields, [1, 1, 48_000, 24, 1, 1]);
+    assert_eq!(bitmaps, [vec![0x00, 0x01], vec![0x00, 0x00]]);
+    assert_eq!(
+        status,
+        [0, 9, 0, 1, 8, 0, 0, 0, 0x00, 0x1e, 0x84, 0x80, 0, 0, 0, 0]
+    );
+    // The same content as the Pi's, but for the address tag: we write it as
+    // the AVIO and netaudio do (8, 2); released Virgil writes 0x80.
+    assert_eq!(address[..2], [0x08, 0x02]);
+    address[0] = 0x80;
+    assert_eq!(
+        (fields, address, bitmaps, status),
+        (pi_record.0, pi_record.1, pi_record.2, pi_record.3)
+    );
+    // Laid out as netaudio reads it: the record first, the blocks it points
+    // to after its pointer table, none overlapping.
+    let record = usize::from(u16::from_be_bytes([ours[12], ours[13]]));
+    let table_end = record + 18 + 2 * pointers.len();
+    let mut blocks: Vec<(usize, usize)> = vec![(pointers[0], 8), (pointers[3], 16)];
+    blocks.extend(pointers[1..3].iter().map(|&p| (p, 2)));
+    blocks.sort_unstable();
+    assert!(blocks[0].0 >= table_end);
+    assert!(blocks.windows(2).all(|b| b[0].0 + b[0].1 <= b[1].0));
+    assert!(blocks.iter().all(|&(p, len)| p + len <= n));
+}
+
+#[test]
+fn receive_flow_list_pages() {
+    let (header, _) = Header::parse(&bytes("27290010018232000000000100010000")).unwrap();
+    let rx: Vec<u16> = (1..=8).collect();
+    let flow = |flow| RxFlow {
+        flow,
+        sample_rate: 48_000,
+        bits: 24,
+        address: [10, 77, 0, 2],
+        port: 4321,
+        rx: &rx,
+        latency_ns: 4_000_000,
+    };
+    let flows: Vec<RxFlow<'_>> = (1..=20).map(flow).collect();
+    // Eight slots and 128 channels: 8-word bitmaps; what fits in a packet.
+    let mut buf = [0u8; crate::arc::MAX_PACKET];
+    let (n, listed) = encode_rx_flows(&mut buf, &header, 16, &flows, 128).unwrap();
+    assert!(listed > 1 && listed < 16, "{listed}");
+    assert_eq!(u16::from_be_bytes([buf[8], buf[9]]), status::MORE_PAGES);
+    assert_eq!((buf[10], usize::from(buf[11])), (16, listed));
+    assert_eq!(usize::from(u16::from_be_bytes([buf[2], buf[3]])), n);
+    for i in 0..listed {
+        let (fields, _, bitmaps, _, _) = rx_record(&buf[..n], i);
+        assert_eq!(fields[0] as usize, i + 1);
+        for (k, bitmap) in bitmaps.iter().enumerate() {
+            // Channel k + 1: bit k of the first word.
+            let mut want = vec![0u8; 16];
+            want[1] = 1 << k;
+            assert_eq!(bitmap, &want);
+        }
+    }
+    assert!((12 + 2 * listed..12 + 32).all(|at| buf[at] == 0));
+    // A page holds at most `capacity`.
+    let (_, listed) = encode_rx_flows(&mut buf, &header, 16, &flows, 8).unwrap();
+    assert_eq!(listed, 16);
+    assert_eq!(u16::from_be_bytes([buf[8], buf[9]]), status::MORE_PAGES);
+    let (_, listed) = encode_rx_flows(&mut buf, &header, 16, &flows[..3], 8).unwrap();
+    assert_eq!(listed, 3);
+    assert_eq!(u16::from_be_bytes([buf[8], buf[9]]), status::SUCCESS);
+    // No flows: 44 bytes, as an empty list; a flow that cannot fit at all.
+    assert_eq!(
+        encode_rx_flows(&mut buf, &header, 16, &[], 8).unwrap(),
+        (44, 0)
+    );
+    assert_eq!(
+        encode_rx_flows(&mut buf[..60], &header, 16, &flows, 128),
+        Err(Error::NoSpace)
+    );
+}

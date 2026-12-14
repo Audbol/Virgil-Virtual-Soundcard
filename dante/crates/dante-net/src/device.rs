@@ -22,7 +22,9 @@ use std::time::{Duration, Instant};
 
 use dante_proto::arc;
 use dante_proto::conmon::{self, ClockState, ClockStatus, Group, Link, Monitor, Statistics};
-use dante_proto::control::{Control, Event, LatencyLimits, MulticastFlow, MULTICAST_PORT};
+use dante_proto::control::{
+    Control, Event, LatencyLimits, MulticastFlow, ReceivedFlow, MULTICAST_PORT,
+};
 use dante_proto::discovery::{self, BundInfo, Bundle, ChanInfo, TxChannel};
 use dante_proto::dns;
 use dante_proto::flow;
@@ -1102,8 +1104,27 @@ impl Device {
         self.receiver.flows()
     }
 
-    /// Hands the audio thread the current flows.
+    /// Hands the audio thread the current flows, and 0x3200 those
+    /// running (released Virgil lists a flow once it runs [cap]).
     fn update_plan(&mut self) {
+        let address = self.config.interface.octets();
+        let received = self
+            .receiver
+            .flows()
+            .iter()
+            .filter(|f| {
+                matches!(
+                    f.state,
+                    receive::State::Running(..) | receive::State::Joined
+                )
+            })
+            .map(|f| ReceivedFlow {
+                address,
+                port: f.port,
+                rx: f.rx.clone(),
+            })
+            .collect();
+        self.control.set_received_flows(received);
         let tx = self
             .transmitter
             .flows()
