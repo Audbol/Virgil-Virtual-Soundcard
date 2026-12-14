@@ -992,6 +992,21 @@ then removes both routes.
 * While the flow was listed, Dante Controller's Latency tab for the Pi
   showed "AVIOAI2-61b6ac @ 2 msec" with a 2 msec setting (seen during the
   recording) [cap].
+* While vd-virgil received AVIOAI2's flow and its 0x3200 listed it,
+  Dante Controller's Latency tab for vd-virgil showed "AVIOAI2-61b6ac @ 4
+  msec", our receive latency, with no histogram (seen in check 7w).
+* Deleting a multicast flow, Dante Controller warns "<device> is receiving
+  from this multicast flow. Deleting this flow will cause glitches. Are you
+  sure you want continue?" with Yes and No. Deleting AVIOAI2's flow it
+  named AVIOAO2 when AVIOAO2 CH2 received the flow, and named neither
+  released Virgil on the Pi nor vd-virgil while they received it (vd-virgil
+  with this 0x3200 list, the Pi with its own). It still named AVIOAO2
+  about 40 s after AVIOAO2's route was removed (seen in check 7w).
+* Dante Controller asks AVIOAO2 with protocol 0x2809 and opcodes 0x3400
+  (receive channels; its answer names the routed source, `TX 1` and
+  `vd-virgil`) and 0x3600 (receive flows), not 0x3000 and 0x3200, 1 ms
+  apart, after a route change [cap] `captures/owner-shop/elite1-2026-12-14-dc-arc-avioao2-receives-multicast.pcapng`, frames 57 to 62; the record
+  layout of 0x3600 is not decoded here.
 
 ### 0x0100 allocate request
 

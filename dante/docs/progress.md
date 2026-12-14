@@ -5,6 +5,36 @@ hardware, captures or a machine this session did not have.
 
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
+### Shop check 7w: Dante Controller and our 0x3200 (Elite1, 2026-12-14 17:26, run remotely)
+
+Kit 7w (the 7r kit, `-ReceiveOnly`, built from 40e75dc) over SSH, Dante
+Controller through Remote Desktop.
+
+- vd-virgil received AVIOAI2's multicast flow (CH1 -> RX 1, CH2 -> RX 2,
+  "Connected (multicast)"); RX 1 heard TX 1 back through the cable at
+  -42.7 dBFS, steady, 0 gaps, 11.58 ms round trip, as in 7r.
+- Dante Controller read our 0x3200: vd-virgil's Latency tab showed
+  "AVIOAI2-61b6ac @ 4 msec" (in 7r, with an empty list, it had nothing to
+  show).
+- Deleting the flow: no warning. vd-virgil asked AVIOAI2 for unicast
+  0.29 ms after AVIOAI2's goodbye for the group and left the group 0.37 ms
+  after it; AVIOAI2's chan records changed 1.07 s later, which is when 7r
+  moved. RX 1 kept the tone, 0 gaps, the same 11.58 ms
+  (`captures/owner-shop/elite1-2026-12-14-vd-virgil-group-goodbye-to-unicast.pcapng`).
+- Controls, with the flow made again: routed to AVIOAO2 CH2, the delete
+  warned "AVIOAO2-2fc3a0 is receiving from this multicast flow" (answered
+  No). Moved to released Virgil on the Pi (RX 1, multicast), the warning
+  still named only AVIOAO2, whose route was gone by then, and not the Pi.
+  So Dante Controller counts neither released Virgil nor vd-virgil as
+  receivers of a flow; it asks AVIOAO2 with other requests (protocol
+  0x2809, 0x3400 and 0x3600, `captures/owner-shop/elite1-2026-12-14-dc-arc-avioao2-receives-multicast.pcapng`).
+- Put back: no multicast flow on AVIOAI2, no routes to the Pi or AVIOAO2
+  CH2, AVIOAO2 CH1 <- vd-virgil TX 1 as before; Virgil's service running.
+
+So vd-virgil matches released Virgil here. Getting the warning would mean
+answering 0x2809 0x3400 and 0x3600 as the AVIO does: more than Virgil does,
+and their records are not decoded.
+
 ### 0x3200: the flows a device receives (2026-12-14)
 
 Recorded at the shop: Dante Controller routing AVIOAI2's multicast flow to
@@ -21,11 +51,10 @@ Bench: vd-b answered nothing before a route; one flow at its unicast port
 with RX 1 and 2 once routed; the same flow at port 4321 once vd-a made
 multicast flow 64; unicast again after the delete.
 
-Not checked yet: what Dante Controller makes of it. It asks 0x3200 only
-after a subscription change, and lists flows only once they run, so it may
-learn of a unicast flow only at the next change, as with released Virgil.
-A shop check would show whether it now warns before deleting a multicast
-flow vd-virgil receives, as it did for AVIOAO2 (check 7r).
+Dante Controller asks 0x3200 only after a subscription change, and flows
+are listed only once they run, so it may learn of a unicast flow only at
+the next change, as with released Virgil. Check 7w (above) showed it reads
+the list, and that it gives the delete warning for neither Virgil.
 
 The `flow_receive` fuzz target had not been built since the receiver
 learned multicast (step 5): it lacked the new fields and its checks
