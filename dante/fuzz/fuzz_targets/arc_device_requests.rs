@@ -35,7 +35,8 @@ fuzz_target!(|data: &[u8]| {
     if let Ok((h, first, second)) = arc::parse_set_latency(data) {
         let n = arc::encode_set_latency(&mut buf, h.protocol, h.sequence, first).unwrap();
         assert_eq!(arc::parse_set_latency(&buf[..n]).unwrap().1, first);
-        let _ = second;
+        let n = arc::encode_set_latency_reply(&mut buf, &h, first, second).unwrap();
+        assert_eq!(&buf[2..4], &(n as u16).to_be_bytes());
     }
     if let Ok(r) = RenameRequest::parse(data) {
         let h = r.header;

@@ -425,10 +425,10 @@ repository). The owner ran it at the shop with the loop cable in.
   "Unmuted" (needs a capture of an AVIO starting up).
 - The Tesira FORTÉ DAN when it is available; a RedNet elsewhere.
 - Dante Controller's latency change: recorded at the shop on 2026-12-14
-  (it sends 0x1101 to the device, `docs/protocol-facts.md`); our parser
-  takes only netaudio's form of 0x1101, so vd-virgil would refuse Dante
-  Controller's. Next: take both, then retry from Dante Controller on the
-  owner's PC, where it sent nothing at all.
+  (it sends 0x1101 to the device, `docs/protocol-facts.md`). vd-virgil
+  now reads the entries of 0x1101, so it takes Dante Controller's form as
+  well as netaudio's, and answers as the AVIO does. Next: find what makes
+  Dante Controller send it to vd-virgil; on the owner's PC it sent nothing.
 
 ### Recordings for M7 (2026-12-14, Elite1)
 

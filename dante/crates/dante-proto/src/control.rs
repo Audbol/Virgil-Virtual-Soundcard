@@ -428,7 +428,7 @@ impl Control {
             self.rx_latency_ns = latency;
             self.events.push_back(Event::Latency);
         }
-        reply(out, header, status::SUCCESS)
+        arc::encode_set_latency_reply(out, header, self.latency_ns, self.rx_latency_ns).ok()
     }
 
     fn set_device_name(

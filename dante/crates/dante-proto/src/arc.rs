@@ -1606,26 +1606,80 @@ pub fn encode_property_directory(buf: &mut [u8], request: &Header) -> Result<usi
     header.start(buf, TABLE_START)?.finish()
 }
 
-/// The 22 bytes between the result word and the two latencies of a 0x1101
-/// latency request.
+/// The 22 bytes between the result word and the two latencies of netaudio's
+/// 0x1101 latency request, which [`encode_set_latency`] sends.
 pub const LATENCY_PREAMBLE: [u8; 22] = [
     0x05, 0x04, 0x82, 0x05, 0x00, 0x20, 0x02, 0x11, 0x00, 0x04, 0x83, 0x01, 0x00, 0x24, 0x03, 0x10,
     0x00, 0x04, 0x83, 0x02, 0x83, 0x06,
 ];
 const LATENCY_REQUEST_LEN: usize = HEADER_LEN + 22 + 8;
 
-/// Parses a 0x1101 latency request: the two latencies it carries, in ns.
-/// Other 0x1101 requests are [`Error::WrongKind`].
+/// Parses a 0x1101 latency request (`docs/protocol-facts.md`, 0x1101): its
+/// unicast latency (0x8205) and receive latency (0x8301), in ns; a request
+/// with only one of them gives it for both. Byte 11 counts 4-byte entries
+/// from byte 12: an id, then a 16-bit value or, for an id with bit 0x8000,
+/// the offset of a 32-bit one. Dante Controller's form and netaudio's both
+/// parse. A 0x1101 request without either latency is [`Error::WrongKind`].
 pub fn parse_set_latency(datagram: &[u8]) -> Result<(Header, u32, u32), Error> {
     let (header, packet) = request_of(datagram, opcode::SET_PROPERTIES)?;
-    if packet.len() != LATENCY_REQUEST_LEN
-        || packet[HEADER_LEN..HEADER_LEN + 22] != LATENCY_PREAMBLE
-    {
-        return Err(Error::WrongKind);
+    let count = usize::from(*packet.get(11).ok_or(Error::Truncated)?);
+    let table_end = TABLE_START + 4 * count;
+    if packet.len() < table_end {
+        return Err(Error::Truncated);
     }
-    let first = u32_at(packet, HEADER_LEN + 22).ok_or(Error::Truncated)?;
-    let second = u32_at(packet, HEADER_LEN + 26).ok_or(Error::Truncated)?;
-    Ok((header, first, second))
+    let mut unicast = None;
+    let mut rx = None;
+    for i in 0..count {
+        let row = TABLE_START + 4 * i;
+        let id = u16_at(packet, row).ok_or(Error::Truncated)?;
+        let slot = match id {
+            property::UNICAST_LATENCY => &mut unicast,
+            property::RX_LATENCY => &mut rx,
+            _ => continue,
+        };
+        let at = usize::from(u16_at(packet, row + 2).ok_or(Error::Truncated)?);
+        if at < table_end {
+            return Err(Error::BadPointer);
+        }
+        *slot = Some(u32_at(packet, at).ok_or(Error::Truncated)?);
+    }
+    match (unicast, rx) {
+        (Some(unicast), Some(rx)) => Ok((header, unicast, rx)),
+        (Some(ns), None) | (None, Some(ns)) => Ok((header, ns, ns)),
+        (None, None) => Err(Error::WrongKind),
+    }
+}
+
+/// Builds the answer to a 0x1101 latency request as an AVIO gives it
+/// (`docs/protocol-facts.md`, 0x1101): success, then the unicast and receive
+/// latencies in force as two entries with 32-bit values.
+pub fn encode_set_latency_reply(
+    buf: &mut [u8],
+    request: &Header,
+    unicast_ns: u32,
+    rx_ns: u32,
+) -> Result<usize, Error> {
+    let header = Header {
+        opcode: opcode::SET_PROPERTIES,
+        ..request.reply(status::SUCCESS)
+    };
+    let mut w = header.start(buf, TABLE_START + 8)?;
+    w.put_u8(10, 2)?;
+    w.put_u8(11, 2)?;
+    for (i, (id, ns)) in [
+        (property::UNICAST_LATENCY, unicast_ns),
+        (property::RX_LATENCY, rx_ns),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let row = TABLE_START + 4 * i;
+        let at = w.reserve(4, 4)?;
+        w.put_u32(usize::from(at), ns)?;
+        w.put_u16(row, id)?;
+        w.put_u16(row + 2, at)?;
+    }
+    w.finish()
 }
 
 /// Builds a 0x1101 latency request.

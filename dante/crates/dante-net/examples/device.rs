@@ -2,7 +2,7 @@
 //! heartbeats, change notices and mDNS. No audio yet. A bench tool, not part
 //! of the library.
 //!
-//!   device [--trace] [--id HEX16] [--speed MBPS] IFACE_IP [NAME] [TX] [RX] [SECS]
+//!   device [--trace] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]
 //!
 //! NAME defaults to `vd-<last octet of IFACE_IP>`, TX and RX to 4, SECS to
 //! 0 (run until killed). Prints every change a controller makes, and at the
@@ -11,6 +11,9 @@
 //! `--id` sets the 8-byte device id (16 hex digits) instead of the
 //! interface's MAC + 0001. `--speed` sets the link speed the status answers
 //! report (on Linux it is read from /sys/class/net when not given).
+//! `--ports` puts the cmc port at FIRST and the control port at FIRST + 1,
+//! for a computer where another program holds both the standard ports and
+//! the alternates 24440 to 24443; controllers find them by mDNS and 0x1001.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -168,9 +171,20 @@ fn run() -> Result<(), String> {
         );
         args.drain(at..at + 2);
     }
+    let mut ports = None;
+    if let Some(at) = args.iter().position(|a| a == "--ports") {
+        let text = args.get(at + 1).ok_or("--ports needs a port")?.clone();
+        ports = Some(
+            text.parse::<u16>()
+                .ok()
+                .filter(|&p| (1..u16::MAX).contains(&p))
+                .ok_or(format!("bad port {text}"))?,
+        );
+        args.drain(at..at + 2);
+    }
     let Some(interface) = args.first() else {
         return Err(
-            "usage: device [--trace] [--id HEX16] [--speed MBPS] IFACE_IP [NAME] [TX] [RX] [SECS]"
+            "usage: device [--trace] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]"
                 .into(),
         );
     };
@@ -192,6 +206,10 @@ fn run() -> Result<(), String> {
 
     let mut config = Config::new(interface, &name, tx, rx);
     config.trace = trace;
+    if let Some(first) = ports {
+        config.cmc_port = first;
+        config.control_port = first + 1;
+    }
     let (mac, netmask, adapter) = adapter_of(interface).unwrap_or_default();
     if let Some(mac) = mac {
         config = config.with_mac(mac);

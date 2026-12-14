@@ -574,3 +574,64 @@ fn rx_page_with_more_slots_than_our_writer_uses() {
         Err(Error::Truncated)
     );
 }
+
+/// Dante Controller's 0x1101 to an AVIO, 2 ms then back to 1 ms; the second
+/// carries leftover bytes of an earlier request between the entries and the
+/// values (`captures/owner-shop/elite1-2026-12-14-dc-sets-avio-latency.pcapng`).
+const DC_SET_2MS: [u8; 40] = [
+    0x28, 0x09, 0x00, 0x28, 0x01, 0x46, 0x11, 0x01, 0x00, 0x00, 0x05, 0x03, 0x82, 0x05, 0x00, 0x20,
+    0x02, 0x11, 0x00, 0x20, 0x83, 0x01, 0x00, 0x24, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x1e, 0x84, 0x80,
+    0x00, 0x1e, 0x84, 0x80,
+];
+const DC_SET_1MS: [u8; 40] = [
+    0x28, 0x09, 0x00, 0x28, 0x01, 0x49, 0x11, 0x01, 0x00, 0x00, 0x05, 0x03, 0x82, 0x05, 0x00, 0x20,
+    0x02, 0x11, 0x00, 0x10, 0x83, 0x01, 0x00, 0x24, 0x82, 0x19, 0x83, 0x01, 0x83, 0x02, 0x83, 0x06,
+    0x00, 0x0f, 0x42, 0x40, 0x00, 0x0f, 0x42, 0x40,
+];
+
+#[test]
+fn set_latency_in_both_forms() {
+    let (h, unicast, rx) = parse_set_latency(&DC_SET_2MS).unwrap();
+    assert_eq!((h.protocol, h.sequence), (0x2809, 0x0146));
+    assert_eq!((unicast, rx), (2_000_000, 2_000_000));
+    assert_eq!(parse_set_latency(&DC_SET_1MS).unwrap().1, 1_000_000);
+
+    // netaudio's form, which our client sends.
+    let mut buf = [0u8; 64];
+    let n = encode_set_latency(&mut buf, protocol::ARC, 7, 5_000_000).unwrap();
+    assert_eq!(parse_set_latency(&buf[..n]).unwrap().1, 5_000_000);
+
+    // Only the receive latency: it counts for both.
+    let mut one = DC_SET_2MS;
+    one[12..14].copy_from_slice(&0x0201u16.to_be_bytes());
+    assert_eq!(parse_set_latency(&one).unwrap().1, 2_000_000);
+    // Neither latency, a value pointer into the entries, a value past the end.
+    let mut none = one;
+    none[20..22].copy_from_slice(&0x0202u16.to_be_bytes());
+    assert_eq!(parse_set_latency(&none), Err(Error::WrongKind));
+    let mut inside = DC_SET_2MS;
+    inside[15] = 0x10;
+    assert_eq!(parse_set_latency(&inside), Err(Error::BadPointer));
+    let mut past = DC_SET_2MS;
+    past[15] = 0x26;
+    assert_eq!(parse_set_latency(&past), Err(Error::Truncated));
+    torture(&DC_SET_1MS, |d| {
+        let _ = parse_set_latency(d);
+    });
+}
+
+#[test]
+fn set_latency_reply_as_an_avio_gives_it() {
+    let (h, _, _) = parse_set_latency(&DC_SET_2MS).unwrap();
+    let mut buf = [0u8; 64];
+    let n = encode_set_latency_reply(&mut buf, &h, 2_000_000, 2_000_000).unwrap();
+    let r = &buf[..n];
+    assert_eq!(Header::parse(r).unwrap().0, h.reply(status::SUCCESS));
+    assert_eq!(&r[10..12], &[2, 2]);
+    for (row, id) in [(12, property::UNICAST_LATENCY), (16, property::RX_LATENCY)] {
+        assert_eq!(u16_at(r, row), Some(id));
+        let at = usize::from(u16_at(r, row + 2).unwrap());
+        assert!(at >= 20);
+        assert_eq!(u32_at(r, at), Some(2_000_000));
+    }
+}

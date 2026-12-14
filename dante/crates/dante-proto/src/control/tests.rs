@@ -454,3 +454,29 @@ fn damaged_requests_never_panic() {
         }
     }
 }
+
+#[test]
+fn dante_controllers_latency_request_is_taken() {
+    // Dante Controller's 0x1101 to an AVIO, 2 ms
+    // (`captures/owner-shop/elite1-2026-12-14-dc-sets-avio-latency.pcapng`).
+    let request = [
+        0x28, 0x09, 0x00, 0x28, 0x01, 0x46, 0x11, 0x01, 0x00, 0x00, 0x05, 0x03, 0x82, 0x05, 0x00,
+        0x20, 0x02, 0x11, 0x00, 0x20, 0x83, 0x01, 0x00, 0x24, 0, 0, 0, 0, 0, 0, 0, 0, 0x00, 0x1e,
+        0x84, 0x80, 0x00, 0x1e, 0x84, 0x80,
+    ];
+    let mut c = device(2, 2);
+    c.latency_limits = Some(LatencyLimits {
+        min_ns: 500_000,
+        max_ns: 200_000_000,
+    });
+    let answer = ask(&mut c, &request).unwrap();
+    assert_eq!(status_of(&answer), status::SUCCESS);
+    assert_eq!(answer.len(), 28);
+    assert_eq!(&answer[2..8], &[0x00, 0x1c, 0x01, 0x46, 0x11, 0x01]);
+    assert_eq!(
+        &answer[20..28],
+        &[0x00, 0x1e, 0x84, 0x80, 0x00, 0x1e, 0x84, 0x80]
+    );
+    assert_eq!(c.pop_event(), Some(Event::Latency));
+    assert_eq!(c.latency_ns(), 2_000_000);
+}
