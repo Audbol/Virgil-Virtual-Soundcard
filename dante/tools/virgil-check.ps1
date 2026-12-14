@@ -438,6 +438,18 @@ try {
     $heard3 = Ask 'Do you hear the tone again? [y/n]'
     "with 1 ms: $heard1", "with 6 ms: $heard2", "with 1 ms again: $heard3" |
         Set-Content -Path (Join-Path $out 'answers.txt') -Encoding ascii
+
+    Say ''
+    Say "Step 4, in Dante Controller: double-click $Name, open Device Config. Under Device Latency,"
+    Say '  choose 2.0 msec and confirm with Yes. Keep the route and keep listening.'
+    $menu = Ask 'Could you choose it, and does it show 2.0 msec now (also after the refresh button)? [y/n]'
+    Start-Sleep -Seconds 10
+    Show-Listen ((Get-Date) - $start).TotalSeconds
+    Save-MediaSample 'latency-2ms'
+    $heard4 = Ask 'Do you still hear the tone from AVIOAO2 CH1? [y/n]'
+    "with 1 ms: $heard1", "with 6 ms: $heard2", "with 1 ms again: $heard3",
+    "latency menu set 2 ms: $menu", "heard at 2 ms: $heard4" |
+        Set-Content -Path (Join-Path $out 'answers.txt') -Encoding ascii
     Say "  - Tesira, if it is there: route $Name TX 3 and TX 4 to two of the Tesira's Dante inputs, and two of"
     Say "    its Dante outputs to $Name RX 3 and RX 4. If the Tesira's design passes those"
     Say '    inputs to those outputs, this window shows TX 3 and TX 4 coming back.'
@@ -467,7 +479,7 @@ try {
     $null = Save-Page '/api/diagnostics/report' 'diagnostics-report.txt'
     $null = Save-Page '/api/config' 'config.json'
     Stop-Virgil
-    Say "Heard from AVIOAO2 CH1: with 1 ms '$heard1', with 6 ms '$heard2', with 1 ms again '$heard3'."
+    Say "Heard from AVIOAO2 CH1: with 1 ms '$heard1', with 6 ms '$heard2', with 1 ms again '$heard3', at 2 ms '$heard4'."
     $routes = Join-Path $out "state\$Name.routes"
     if (Test-Path $routes) {
         Say "${Name}'s saved receive routes:"

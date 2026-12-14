@@ -1,4 +1,4 @@
-virgil-dante: Virgil check 6d
+virgil-dante: Virgil check 6e
 =============================
 
 This runs Virgil 0.8.8 on virgil-dante's Dante library (in place of the
@@ -13,7 +13,10 @@ now keeps its audio muted until its clock has locked, as Dante devices
 do, so after each start the window waits for it to unmute. Everything
 else is as in check 5.
 
-Check 6d is the same test on a newer build: vd-virgil's sending thread
+Check 6e adds a step 4: setting vd-virgil's latency from Dante
+Controller's latency menu, which now works (it stayed disabled before).
+
+Check 6d was the same test on a newer build: vd-virgil's sending thread
 now gets the Windows scheduling Virgil gives its own audio threads (it
 ran at normal priority, which may be why the shop PC woke it late), and
 vd-virgil has a device id of its own (it shared one with the Dante
