@@ -3,7 +3,7 @@ virgil-dante: Virgil check 6e
 
 This runs Virgil 0.8.8 on virgil-dante's Dante library (in place of the
 Dante library Virgil ships) as a test device called "vd-virgil". It needs
-about 20 minutes and Dante Controller.
+about 10 minutes and Dante Controller.
 
 Check 5 played the tone in all three steps, and the tone cabled back
 returned by itself after each restart. It also showed vd-virgil sending
@@ -63,6 +63,8 @@ channels; steps 1 and 2 work the same way with any receiver.
 
 Options (in an administrator PowerShell, in this folder):
   powershell -ExecutionPolicy Bypass -File .\virgil-check.ps1 -Minutes 30
+                                keeps listening 30 minutes after the last
+                                step (3 by default)
   ... -Interface 192.168.1.50   the computer's address on the Dante network
   ... -Name vd-virgil2          another device name
   ... -NoCapture                no traffic recording

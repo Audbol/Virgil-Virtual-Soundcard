@@ -40,6 +40,12 @@ what vd-virgil receives (needs a recording of a receiver's 0x3200 answer
 with flows, from released Virgil). The capture is
 `captures/owner-shop/elite1-2026-12-14-vd-virgil-receives-avio-multicast.pcapng`.
 
+Everything this check needed was done 4 minutes in; the 8 minutes after
+added one more of Elite1's known stalls. Since then the kit keeps
+listening 3 minutes after its last step (`-Minutes`, which counted the
+whole run, 20 by default) and over SSH a file `stop` in the results
+folder ends it as Q does.
+
 ### Receive (step 5, bench done 2026-12-14)
 
 - Discovery reads a chan TXT's `b.<flow>=<slot>` (`ChanInfo::bundle`) and

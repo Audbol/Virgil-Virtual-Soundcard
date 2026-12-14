@@ -9,7 +9,7 @@ run and started again at the end; the test keeps its own settings in the
 results folder and never touches Virgil's.
 
   Double-click run.cmd, or in an administrator PowerShell:
-    powershell -ExecutionPolicy Bypass -File .\virgil-check.ps1 [-Interface IP] [-Minutes 20]
+    powershell -ExecutionPolicy Bypass -File .\virgil-check.ps1 [-Interface IP] [-Minutes 3]
 
 The signal: transmit channel n carries a tone at 250 x n Hz (TX 1 250 Hz,
 TX 2 500 Hz ... TX 8 2000 Hz) peaking at -20 dBFS (-23 dBFS RMS, as the
@@ -28,14 +28,19 @@ built with -DVIRGIL_STATIC_RUNTIME=ON).
 #>
 param(
     [string]$Interface,
-    [double]$Minutes = 20,
+    # How long it keeps listening after its last step. Dante Controller
+    # looks devices up again about every 3 minutes, so 3 shows a renamed
+    # channel or a new id; give more for a soak. (Until check 7r the kit
+    # ran 20 minutes from its start, most of it waiting.)
+    [double]$Minutes = 3,
     [string]$Name = 'vd-virgil',
     [ValidateRange(2, 16)] [int]$Channels = 8,
     [switch]$NoCapture,
     [switch]$NoFirewallRule,
     # No questions and no Explorer window: for running it over SSH. Steps 5
     # and 6 then wait for a file go-multicast or go-receive in the results
-    # folder instead of Enter.
+    # folder instead of Enter, and a file stop there ends the check as Q
+    # does.
     [switch]$Unattended,
     # Only steps 5 and 6 (multicast flows), not the restarts of steps 1 to 4.
     [switch]$MulticastOnly,
@@ -114,7 +119,7 @@ function Wait-Go([string]$question, [string]$flag) {
     while (-not (Test-Path $path)) {
         Start-Sleep -Milliseconds 500
         Show-VirgilLog
-        if ($script:proc.HasExited) { return }
+        if ($script:proc.HasExited -or (Test-Quit)) { return }
     }
 }
 
@@ -127,6 +132,7 @@ function Stop-Check([string]$text) {
 }
 
 function Test-Quit {
+    if (Test-Path (Join-Path $out 'stop')) { return $true }
     try {
         while ([Console]::KeyAvailable) {
             if ([Console]::ReadKey($true).Key -eq 'Q') { return $true }
@@ -242,7 +248,9 @@ function Start-Virgil([string]$advertiseUs) {
         Get-Content $vlog, (Join-Path $out "virgild-errors-$tag.txt") -ErrorAction SilentlyContinue | Select-Object -Last 15 | ForEach-Object { Say "  $_" }
         return $false
     }
-    $script:player = Start-Process -FilePath $tone -ArgumentList 'play', ($secs + 600) -NoNewWindow -PassThru `
+    # The check has no fixed length now (steps, then -Minutes); the player is
+    # stopped with vd-virgil, so a day is only an upper bound.
+    $script:player = Start-Process -FilePath $tone -ArgumentList 'play', ([int]($Minutes * 60) + 86400) -NoNewWindow -PassThru `
         -RedirectStandardOutput (Join-Path $out "tone-out-$tag.txt") -RedirectStandardError (Join-Path $out "tone-errors-$tag.txt")
     # Virgil plays on its own clock until it locks to the Dante leader's;
     # vd-virgil keeps its audio muted until then, as Dante devices do. Wait
@@ -419,7 +427,6 @@ try {
     }
 
 
-    $secs = [int][Math]::Round($Minutes * 60)
     $start = Get-Date
     Say ''
     Say "Starting '$Name' (Virgil on virgil-dante) on $ip with $Channels transmit and $Channels receive channels."
@@ -513,16 +520,19 @@ try {
     Say "  - Screenshots of the routing view and of AVIOAO2's and ${Name}'s Device View"
     Say '    (Status, Latency) help. If the routing view shows a warning triangle, hover over it'
     Say '    and take a screenshot of its message.'
-    Say "Press Q to stop (the results are kept); it stops by itself after $Minutes minutes in all."
+    $quit = if ($Unattended) { 'A file stop in the results folder ends it' } else { 'Press Q to stop (the results are kept)' }
+    Say "$quit; it stops by itself $Minutes minutes from now (-Minutes to change)."
     Say ''
-    $next = ((Get-Date) - $start).TotalSeconds + 20
+    $now = ((Get-Date) - $start).TotalSeconds
+    $end = $now + $Minutes * 60
+    $next = $now + 20
     while (-not $script:proc.HasExited) {
         Start-Sleep -Milliseconds 500
         $elapsed = ((Get-Date) - $start).TotalSeconds
         Show-VirgilLog
         if ($elapsed -ge $next) { Show-Listen $elapsed; $next = $elapsed + 30 }
         if (Test-Quit) { Say 'Stopping early.'; break }
-        if ($elapsed -ge $secs) { break }
+        if ($elapsed -ge $end) { break }
     }
     if ($script:proc.HasExited) { Say "virgild stopped by itself (exit code $($script:proc.ExitCode))." }
     Say ''
