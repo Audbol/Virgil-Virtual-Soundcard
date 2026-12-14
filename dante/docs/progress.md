@@ -424,9 +424,23 @@ repository). The owner ran it at the shop with the loop cable in.
   which message carries Mute Status: Dante Controller showed our device
   "Unmuted" (needs a capture of an AVIO starting up).
 - The Tesira FORTÉ DAN when it is available; a RedNet elsewhere.
-- How Dante Controller sends a latency change: tried against vd-virgil
-  (above), where it sends nothing; needs a capture of it setting an AVIO's
-  latency.
+- Dante Controller's latency change: recorded at the shop on 2026-12-14
+  (it sends 0x1101 to the device, `docs/protocol-facts.md`); our parser
+  takes only netaudio's form of 0x1101, so vd-virgil would refuse Dante
+  Controller's. Next: take both, then retry from Dante Controller on the
+  owner's PC, where it sent nothing at all.
+
+### Recordings for M7 (2026-12-14, Elite1)
+
+The owner recorded, with `tools/dc-capture.ps1` and `tools/mc-capture.ps1`,
+Dante Controller creating a multicast flow of CH1 on AVIOAI2-61b6ac
+(0x2601), reading it (0x2600) and deleting it (0x2602); the flow's mDNS
+records (`_netaudio-bund`, the `b.N` key on the channel, the address
+claim); AVIOAO2-2fc3a0 receiving it (0x3410, its mDNS lookups, its flow
+list with the group); and the multicast audio itself, with Elite1 joined
+to the group. All in `docs/protocol-facts.md`; the Dante packets in
+`captures/owner-shop/elite1-2026-12-14-*.pcapng`. M7 has the recordings it
+needs to start.
 
 ## M5: PTP (follower and leader built, 2026-12-09)
 

@@ -171,8 +171,8 @@ Acceptance:
 - Test with real hardware (RedNet, AVIO, Tio, Dante Controller). They have it;
   this container does not.
 - Captures:
-  - a multicast flow;
-  - Dante Controller renaming a channel and changing latency;
+  - a multicast flow (recorded 2026-12-14: an AVIO making, receiving and deleting one);
+  - Dante Controller renaming a channel and changing latency (both recorded by 2026-12-14);
   - an AVIO as PTP leader;
   - a full flow setup between Dante Controller, an AVIO and a RedNet.
 

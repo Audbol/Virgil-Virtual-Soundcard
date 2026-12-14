@@ -185,8 +185,34 @@ Facts from the field:
 * **A RedNet's chan TXT may have no `dbcp1` key, and `fpp` may be a single
   number or a range.** Parse both leniently [cap: RedNet]. Virgil's `fpp` is
   `<default>,<min>` with no range [vcap].
-* `_netaudio-bund` advertises multicast bundles. **NEEDS CAPTURE**: its TXT
-  keys from a device that has a multicast flow.
+* `_netaudio-bund` advertises multicast bundles [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-flow.pcapng`. When Dante
+  Controller made flow 2 with CH1 on AVIOAI2-61b6ac, the AVIO announced
+  `2@AVIOAI2-61b6ac._netaudio-bund._udp.local` (the flow number, `@`, the
+  device name): SRV port 4455, target `AVIOAI2-61b6ac.local`, TTL 120; TXT
+  TTL 3600, strings `txtvers=1`, `id=2`, `nchan=1`, `latency_ns=1000000`,
+  `fpp=16`, `rate=48000`, `enc=24`, `a.0=239.255.178.144`, `p.0=4321`. It
+  sent them with CH1's chan SRV and TXT and its A record, three times (1 s,
+  then 2 s apart). CH1's chan TXT gained `b.2=1` while the flow existed and
+  lost it after the delete. No TTL-0 record for the bund came in the 3 s
+  recorded after the delete.
+* At each flow's creation the AVIO also probed (a query with the record in
+  the authority section, three times) and then announced an A record named
+  after a multicast address, reversed, under `in-addr.local`, with address
+  169.254.173.182, cache flush, TTL 4500, repeated 1, 2, 4 and 8 s later.
+  At the delete it sent TTL 0 for the record of the address the flow used.
+  In both recordings the flow used the address the AVIO had announced at the
+  creation before, and announced a new one: at 11:01 it announced
+  `207.34.255.239.in-addr.local` while the flow used 239.255.178.144 (TTL 0
+  for `144.178.255.239` at the delete) [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-flow.pcapng`; at 11:48 it announced
+  `137.109.255.239.in-addr.local` while the flow used 239.255.34.207 (TTL 0
+  for `207.34.255.239` at the delete) [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-audio.pcapng`. What 169.254.173.182
+  stands for is not known.
+* A receiver finds a multicast flow through these records. 0.1 s after
+  Dante Controller asked AVIOAO2-2fc3a0 to receive CH1 of AVIOAI2-61b6ac
+  (0x3410, below), AVIOAO2 queried `CH1@AVIOAI2-61b6ac._netaudio-chan`,
+  then `2@AVIOAI2-61b6ac._netaudio-bund` (the flow named by CH1's `b.2=1`),
+  which AVIOAI2 answered 0.1 s later; AVIOAO2's flow list then held the
+  bund's address and port [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-audio.pcapng`.
 
 ## 3. ARC request/response header (UDP 4440)
 
@@ -249,6 +275,9 @@ Requests with protocol 0x2809/0x280C/0x280F must be answered with the same id
 | 0x2010 | tx friendly names, paged (layout below) | [na] `core/parser.rs` |
 | 0x2013 | set tx channel name | [na] `commands/mod.rs`, `commands/device.rs` |
 | 0x2200 | transmit (multicast) flow operations. **NEEDS CAPTURE**: 0x2201/0x2202 bodies | [na] `endpoint_control/mod.rs` |
+| 0x2600 | transmit (multicast) flow list, protocol 0x2809 (below) | [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-flow.pcapng` |
+| 0x2601 | create a multicast transmit flow, protocol 0x2809 (below) | [cap] same |
+| 0x2602 | delete a multicast transmit flow, protocol 0x2809 (below) | [cap] same |
 | 0x2204 | tx flow labels | [na] `commands/mod.rs` |
 | 0x3000 | rx channels, paged (layout below) | [na] `core/parser.rs` |
 | 0x3001 | set rx channel name | [na] `commands/mod.rs`, `commands/device.rs` |
@@ -386,6 +415,31 @@ Released Virgil 0.8.7 answers 99 bytes [vcap]: offsets 10–15 zero; 16 →
   [vsrc] `src/common/config.cpp`, `include/virgil/config.h`.
 * 0x1102 request is the 10-byte header; netaudio's responder answers the
   header and 2 zero bytes [na].
+* Dante Controller (on Elite1, 2026-12-14) changed AVIOAI2-61b6ac's latency
+  from 1 to 2 ms and back with 0x1101 from its Device View's socket
+  (protocol id 0x2809) [cap] `captures/owner-shop/elite1-2026-12-14-dc-sets-avio-latency.pcapng`. Its form: byte 10 = 0x05, byte 11 = the
+  number of entries (3), then 4-byte entries: id, then for an id with bit
+  0x8000 the offset from the packet start of a u32, otherwise a u16 value.
+  The entries: 0x8205 → offset 0x20, 0x0211 → 32 (2 ms) or 16 (1 ms),
+  0x8301 → offset 0x24; bytes 24 to 31 are zeros in one request and leftover
+  bytes of an earlier 0x1100 request (`82 19 83 01 83 02 83 06`) in the
+  other; the latency in ns at 0x20 and again at 0x24; 40 bytes in all.
+* The AVIO answered with result 0x0001, byte 10 = byte 11 = 3, the entries
+  0x8205 → 0x18, a second one and 0x8301 → 0x1c, and the latency at 0x18 and
+  0x1c (32 bytes); the second entry was `02 11 00 10` in one answer and `00 02
+  02 11` in the other [cap] same. Dante Controller then read the 18 ids
+  0x0201, 0x8204, 0x8205, 0x0210, 0x0211, 0x8218, 0x8219, 0x8301, 0x8302,
+  0x8306, 0x0310, 0x0311, 0x0303, 0x8021, 0x00F0, 0x8060, 0x0022, 0x0063 with
+  0x1100, and 0x3300.
+* The AVIO's 0x1100 answer at both latencies [cap] same: 0x8204 1 ms, 0x8205
+  and 0x8301 the latency set, 0x8302 20.3125 ms (20,312,500), 0x8306 1 ms;
+  inline 0x0201 = 1, 0x0210 = 0x0211 = 0x0310 = 0x0311 = 16 (unchanged at 2
+  ms), 0x0303 = 0, 0x0022 = 1, 0x0063 = 1; 0x8021 = 0; 0x8218, 0x8219 and
+  0x00F0 as unknown rows (0, id). The answer's entries have the same form as
+  the 0x1101 entries (the ids and inline values above, u32 values behind the
+  offsets of ids with bit 0x8000).
+* Dante Controller's Network View polls from another socket (UDP port 62169
+  on Elite1) with protocol id 0x27FF [cap] same.
 * 0x1101 sets the latency: the result word, a 22-byte preamble
   `05 04 82 05 00 20 02 11 00 04 83 01 00 24 03 10 00 04 83 02 83 06`, then the
   latency in ns (u32) twice [na] `commands/mod.rs` (`LATENCY_SET_PREAMBLE`),
@@ -613,6 +667,56 @@ the channel's route like a 0x3010 record with both pointers 0 [na]
 `endpoint_control/mod.rs` (`clear_receiver`). Released Virgil 0.8.7 answers
 the 10-byte header with 0x0001, and the rx record loses its names and status
 [vcap] `virgil-0.8.7-m3-control-4ch.pcap`.
+
+### 0x2600, 0x2601, 0x2602 multicast transmit flows (AVIO)
+
+From Dante Controller's Device View on Elite1 (its socket from UDP port
+49823, protocol id 0x2809) to AVIOAI2-61b6ac's port 4440, creating a flow
+with CH1 and deleting it 30 s later [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-flow.pcapng`. Offsets are from the start
+of the packet. Fields not named here are not known yet.
+
+* 0x2601 request, 96 bytes: 12 = 0x0001, 14 = 0x0010, 16 = 0x01 0x01, 18 =
+  0x0014, a record at 20 starting `14 26 00 00 00 00 00 03 00 02 00 00 00 00
+  00 02`, then mostly zeros with 0x0812 at 60, 0x0001 at 68, 0x040A at 76,
+  0x0406 at 84, 0x0001 at 86, 0x0001 at 88 and 0x0200 at 92.
+* Its answer, 108 bytes, result 0x0001: 16 = 0x01 0x01, 18 = 0x0020, a record
+  at 32 like the request's but with 0x0002 at 34 (the flow number the AVIO
+  gave it, as in the bund name and `id=2`), 0x0014 0x0018 0x000F4240 at 52
+  (1 ms at 56), 0x0812 at 72, 0x0001 at 80, 0x040A at 88, 0x0406 at 96,
+  0x0001 at 98 and 100, 0x0200 at 104, 0x0010 at 106.
+* 0x2600 request, 34 bytes: zeros but 0x0001 at 16, 18 and 20, and leftover
+  bytes from earlier requests at 28 to 33 in one of them (as in 0x1101,
+  below). Answer with the flow, 116 bytes, result 0x0001: 16 = 0x02 (the
+  AVIO's two transmit flows, as its 0x1000 offset 22 says) and 0x01 (one
+  flow), 18 = 0x0020 (pointer), 26 = 0xBB80 (48000), 30 = 0x0018 (24), the
+  record from 32 as in the 0x2601 answer, and at 90 `01 01 00 6c`: one
+  address, at 108 (0x6c): `08 02 10 e1 ef ff b2 90`, port 4321 and
+  239.255.178.144, the address in the bund TXT. Answer without flows, 22
+  bytes: 16 = 0x02 0x00, then zeros.
+* 0x2602 request, 34 bytes: 0x0001 at 16, 0x0003 at 18, 0x0002 (the flow
+  number) at 22, the rest zero. Answer: the 10-byte header, result 0x0001.
+* Elite1 received no packets to 239.255.178.144 while the flow existed (no
+  receiver had subscribed to it, and Elite1 had not joined the group).
+
+Receiving it: Dante Controller's Device View to AVIOAO2-2fc3a0, routing
+AVIOAI2-61b6ac CH1 to an AVIOAO2 channel while AVIOAI2 had flow 2 with CH1
+[cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-audio.pcapng`:
+
+* 0x3410 request, 55 bytes: zeros at 10 to 15, then `08 00 02 01 00 01 00
+  03`, 0x0024 and 0x0028 at 24 and 26 (offsets of the strings), zeros to
+  35, `CH1` NUL at 36, `AVIOAI2-61b6ac` NUL at 40. Answer: 20 bytes, result
+  0x0001, `01 00 00 00` at 16. Removing the route: the same request with
+  zeros for the two offsets and no strings (36 bytes); answer `01 00 00 34`
+  at 16.
+* Dante Controller then read 0x3400 (receive channels; the answer has `CH1`
+  and `AVIOAI2-61b6ac` among its strings while routed) and 0x3600. The
+  0x3600 answer while routed, 116 bytes: 16 = 0x02 0x01, 18 = 0x0020, 20 =
+  0x007C, a record at 32 starting `14 22 00 01 00 00 00 03 00 01`, the
+  latency 0x000F4240 at 56, 0x0A0E at 72, `00 01 00 6c` at 84, `04 00 01
+  00 00 64` at 92, at 100 (0x64) `08 02 10 e1 ef ff 22 cf`: port 4321 and
+  239.255.34.207, the group of AVIOAI2's flow; and at 108 (0x6c) `00 01 00
+  02 00 00 01 00`. After the route was
+  removed: 22 bytes, 16 = 0x02 0x00.
 
 ### 0x2200 and 0x3200 flow lists
 
@@ -881,6 +985,12 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 | 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`). **NEEDS CAPTURE** to confirm at 44.1/96 kHz |
 | 9 | ... | interleaved PCM, big-endian, 16/24/32-bit, frames × channels |
 
+* Multicast flows use the same packets. AVIOAI2-61b6ac's flow of CH1 to
+  239.255.34.207 port 4321 (its bund TXT `p.0`): from UDP port 61440, IP TTL
+  32, DSCP 46, 65-byte UDP datagrams (9 + 16 frames × 1 channel × 3 bytes),
+  3000 a second, each media time 16 samples after the one before. They
+  reached Elite1 once it had joined the group, and stopped with the 0x2602
+  delete [cap] `captures/owner-shop/elite1-2026-12-14-avio-multicast-audio.pcapng`.
 * The packet is 9 bytes of header plus whole frames; a frame is one sample per
   slot of the flow. netaudio rejects an empty payload, a partial frame and
   datagrams over 65,507 bytes [na] `native_audio/mod.rs` (`Packet::decode`).
