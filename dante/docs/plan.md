@@ -202,6 +202,25 @@ Acceptance:
 - Write the Windows socket path (plain sockets first; RIO later if it helps) and
   the macOS path.
 
+Where it stood at the start (2026-12-14): vd-virgil already ran on Windows at
+the shop on plain sockets (one call per packet; multicast; Virgil's scheduling
+since M6), so what is left there is speed. macOS had never been built.
+Nothing had been built or measured on the Pi.
+
+1. Compile checks for the Pi (`aarch64-unknown-linux-gnu`) and macOS
+   (`aarch64-apple-darwin`) on the Windows PC. Done: clippy clean.
+2. What the audio path costs on Windows, against Linux on the same PC (the
+   `load` example). Done: about twice Linux's CPU, all of it per packet
+   (progress.md).
+3. Windows: RIO, only if a prototype measured with `load` cuts the cost per
+   packet. USO/URO cannot help: each flow sends one or two packets a tick on
+   its own socket.
+4. macOS: real-time scheduling for the audio thread, an absolute sleep and a
+   state folder. Compile-only: there is no Mac to run it on.
+5. A Pi build of vd-virgil; then `tools/measure-pi.sh` on the shop's Pi 4 with
+   released Virgil and with vd-virgil, 64 ch each way (the user's OK for each
+   run).
+
 ## Things only the user can do
 
 - Test with real hardware (RedNet, AVIO, Tio, Dante Controller). They have it;

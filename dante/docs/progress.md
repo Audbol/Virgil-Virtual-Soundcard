@@ -3,6 +3,61 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M8: Raspberry Pi 4 and Windows/macOS (started 2026-12-14)
+
+### Where M8 stood
+
+- Windows: vd-virgil has run at the shop since check 5 on the portable path:
+  plain sockets with one `send_to` or `recv_from` per packet (`sys.rs`),
+  multicast joins and sends through socket2 (checks 7m, 7r, 7w), ICMP errors
+  skipped, and Virgil's own scheduling for the audio thread (M6). Linux-only
+  are the batched calls (`sendmmsg`, `recvmmsg`), `CLOCK_TAI`,
+  `clock_nanosleep` and `SCHED_FIFO`. PTP is timestamped in user space on
+  every system.
+- macOS: never built. The portable fallbacks cover it, but there the audio
+  thread gets no real-time scheduling, sleeps relative to now, and the
+  routes file would go under `~/.local/state`.
+- Pi 4: `tools/measure-pi.sh` is ready (tested on the netns bench); no
+  aarch64 build and no numbers yet.
+
+### Compile checks for the Pi and macOS (2026-12-14)
+
+With the Rust targets `aarch64-unknown-linux-gnu` and `aarch64-apple-darwin`
+installed on the Windows PC, `cargo clippy --workspace --all-targets --target
+T -- -D warnings` is clean for both. These are type checks: nothing is linked.
+
+### What the audio path costs on Windows (2026-12-14)
+
+The `load` example (`crates/dante-net/examples/load.rs`) runs two audio
+threads in one process that send each other CH channels each way on
+127.0.0.1, shaped as the device's unicast flows: 8 channels a flow, a socket
+per flow each way, 32 frames a packet (1500 packets a second a flow), a 1 ms
+tick, real-time scheduling. It counts the process's CPU time exactly: cycles
+on Windows (the tick-sampled process times agree within 3 points),
+`CLOCK_PROCESS_CPUTIME_ID` on Linux. Same PC, back to back, Windows 11 and
+then WSL2 (Ubuntu 24.04, the netns bench's VM), 20 to 30 s a run. Percent of
+one core for one device (half the process):
+
+| | 64 ch each way | 128 ch each way | 64 ch, nothing sent | 128 ch, nothing sent |
+|---|---|---|---|---|
+| Windows: one call per packet | 17.2, 17.8 % | 32.7 % | 2.3 % | 3.6 % |
+| Linux (WSL2): `sendmmsg`, `recvmmsg` | 9.1, 9.3 % | 14.7 % | | 3.8 % |
+
+Every run carried its packets (24,000 or 48,000 a second each way, at most
+5 late in a run).
+
+- Waiting on empty sockets each tick costs the same on both systems (the
+  "nothing sent" columns). The difference is the work per packet: at 128 ch,
+  about 6 µs per packet sent or received on Windows against 2.3 µs on Linux,
+  loopback delivery included.
+- USO and URO (Windows' segmentation offloads) would not help: each flow
+  sends one or two packets a tick, each flow on its own socket.
+- Only RIO could cut the cost per packet on Windows. Whether it is worth its
+  size needs a prototype measured with `load`.
+- On loopback the process pays for both ends' kernel work. On a network
+  adapter part of the receive work runs outside the process, so these are
+  upper bounds for a device.
+
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
 ### Shop check 7w: Dante Controller and our 0x3200 (Elite1, 2026-12-14 17:26, run remotely)
