@@ -166,10 +166,11 @@ keys now wait for the bund's first announcement, as from the AVIO. Step 5
 (vd-virgil received AVIOAI2's flow and fell back to unicast at its delete;
 check 7r). Step 6 passed on the bench the same day: 128 channels each way
 at 18 to 20 % of a core, where released Virgil takes 28 to 30 % for 64 in
-the same hour (`docs/progress.md`). Left from step 5: fall back on the
-group claim's goodbye, a second sooner; 0x3200 receive flow records (needs
-a recording of released Virgil's 0x3200 with flows). Left from step 6:
-more than 32 transmit flows (AVIOs take 2 channels per flow).
+the same hour (`docs/progress.md`). Since then a group claim's goodbye
+moves receivers to unicast at once, and a device takes 64 transmit flows.
+Left: 0x3200 receive flow records, so that Dante Controller knows what a
+device receives (needs a recording of released Virgil's 0x3200 with a
+multicast flow).
 
 1. dante-proto `arc`: parse 0x2201 and 0x2202, write their answers and a
    transmit flow record in 0x2200. Unit tests against the recordings, fuzz

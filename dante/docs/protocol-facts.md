@@ -65,6 +65,8 @@ either, the device shows "Sync Status: Disabled" in Dante Controller [log, markw
 * A query whose source port is not 5353 is a "legacy unicast" query: answer it
   by unicast to its source, with its id and its questions repeated, TTLs at
   most 10 s and no cache-flush bits. [std] RFC 6762 §6.7.
+* Responses are sent from UDP port 5353; a receiver silently ignores a
+  multicast response from any other port. [std] RFC 6762 §6.
 * Answer a question for a unique record at once; delay an answer that has
   only shared records by a random 20–120 ms. Leave out a record the query
   already lists as a known answer with at least half our TTL. [std] RFC 6762

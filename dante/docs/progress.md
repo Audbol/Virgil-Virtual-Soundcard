@@ -5,6 +5,38 @@ hardware, captures or a machine this session did not have.
 
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
+### After step 6: the group goodbye and 64 transmit flows (2026-12-14)
+
+- **Unicast a second sooner when a multicast flow goes.** At the delete in
+  check 7r, AVIOAI2 gave up the flow's group (TTL 0 on its `in-addr.local`
+  claim) 1.08 s before its chan records lost `b.2`, and vd-virgil waited
+  for the chan records. A device now takes such a goodbye, from port 5353
+  and from the address of a transmitter whose flow it receives on that
+  group, as the end of the flow: those channels go unicast at once, and
+  stay unicast while the transmitter's chan records still point at the
+  group (the claim announced again ends that). `discovery::group_claims`
+  reads the claims out of a response; its unit test uses the 7r goodbye
+  (frame 206), and the `dns_message` fuzz target runs it (2.38 M runs in 5 minutes, no failure).
+  Bench: vd-b received vd-a's multicast flow 64, then a goodbye for its
+  group came from vd-a's address while the flow went on. vd-b asked vd-a
+  for unicast 0.16 ms after the goodbye and left the group 11 ms later
+  (status 0x0009); the build before stayed on multicast (0x000a). A real
+  delete still moves vd-b to unicast 1 ms after the last group packet.
+- **64 transmit flows.** A device took at most 32 (`max_tx_flows`) while
+  its 0x1000 answer reports 64, as released Virgil's does, and Dante
+  Controller numbers a new multicast flow from the top of those 64 (flow
+  64 on vd-virgil and on the Pi). The default is now 64, shared by unicast
+  and multicast flows as their numbers are, and the audio thread keeps
+  state for 128 flows each way: 64 transmit, and 64 unicast receive flows
+  plus 16 groups, which its old 64 did not cover.
+  Bench: `sine --slots 2` (new: the channels per flow it asks of
+  transmitters) on vd-b, 128 channels one way for a minute, so that vd-a
+  sends 64 two-channel flows, 96,000 packets a second: 348 M samples
+  checked on all 128 channels, 0 wrong; 1,179 packets late (0.03 %) in
+  10 of 50 seconds, the sender at 40 % of a core and the receiver never
+  waking late. CPU at 128 × 128 in eight-channel flows is unchanged:
+  18.1 to 18.5 % per process (17.5 to 19.7 before).
+
 ### Step 6: 128 channels each way (bench, 2026-12-14)
 
 The netns pair in WSL2 Ubuntu 24.04 (vd-a 10.77.0.1, vd-b 10.77.0.2), two
@@ -15,7 +47,7 @@ other work throughout, so every figure below was taken in the same hour.
 
 | Test | Result |
 |---|---|
-| 128 × 128 both ways, 2 minutes, every sample checked | **pass.** 16 flows each way, 2.80 M packets each way. 714 M samples checked: 0 wrong. One stall of the VM at 100 s, in both devices at once (they woke 1.7 and 2.7 ms late; the oldest packet was 5.1 ms old against the 4 ms latency), dropped 32 and 35 packets as late; no other late packets or gaps after the start. Otherwise the oldest packet was 2.4 to 2.6 ms old. |
+| 128 × 128 both ways, 2 minutes, every sample checked | **pass.** 16 flows each way, 2.80 M packets each way. 1.43 billion samples checked, all 128 channels each way: 0 wrong. The VM stalled four times (worst at 26 s, both devices waking 7 ms late), and each stall dropped 16 to 128 packets as late; otherwise the oldest packet was 2.4 to 2.6 ms old. The first run checked channels 1 to 64 only (714 M samples, 0 wrong): `sine` had sines for 64 channels and counted the rest as "other". It has them for 512 now. |
 | CPU, 128 × 128, library only | **pass:** 17.8 and 17.5 %, 17.9 and 19.7 % per process (two runs), where released Virgil 0.8.7 measured **28.0 and 29.9 %** at 64 × 64 in the same hour (`tools/baseline.sh 40 64`; 25.8 and 26.2 % in M0). With the test signal and the checker running: 23.3 and 23.1 %. |
 | 256 × 256, library only (samples not checked) | flows up: 32 each way, 1.7 M packets each way in 40 s, 33.1 and 32.8 % per process. |
 
@@ -44,10 +76,10 @@ stack, so on real Ethernet the sender pays less. Packets set the cost, not
 our code; fewer system calls (plan lever 3, one receive socket for every
 flow) would save some of the 3.2.
 
-Limits found: a device takes at most 32 transmit flows by default
-(`max_tx_flows`, a socket each). Receivers asking 8 channels per flow can
-take 256 channels; AVIOs, which take 2 per flow, would reach the limit at
-64. Receiving takes at most 64 flows (`MAX_RX_FLOWS`): 128 channels from
+Limits found: a device took at most 32 transmit flows (`max_tx_flows`, a
+socket each), so a two-channel AVIO, which takes at most 2 channels per
+flow, would have found the limit at 64 channels; 64 since (above).
+Receiving takes at most 64 flows (`MAX_RX_FLOWS`): 128 channels from
 two-channel flows, 512 from eight-channel ones.
 
 To run it:

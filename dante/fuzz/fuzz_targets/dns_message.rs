@@ -5,7 +5,7 @@
 #![no_main]
 use std::fmt::Write;
 
-use dante_proto::discovery::{split_channel, BundInfo, ChanInfo, Fpp};
+use dante_proto::discovery::{group_claims, split_channel, BundInfo, ChanInfo, Fpp};
 use dante_proto::dns::{
     check_wire_name, Message, MessageWriter, Name, RData, RDataOut, Section, CLASS_TOP_BIT,
     MAX_NAME,
@@ -90,6 +90,10 @@ fuzz_target!(|data: &[u8]| {
                 }
             }
         }
+    }
+    // A group claim read back names a multicast group.
+    for (group, _) in group_claims(&msg) {
+        assert_eq!(group[0] & 0xF0, 0xE0);
     }
 
     let mut buf = vec![0u8; usize::from(u16::MAX)];

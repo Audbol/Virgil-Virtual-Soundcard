@@ -24,6 +24,7 @@ use dante_proto::arc;
 use dante_proto::conmon::{self, ClockState, ClockStatus, Group, Link, Monitor, Statistics};
 use dante_proto::control::{Control, Event, LatencyLimits, MulticastFlow, MULTICAST_PORT};
 use dante_proto::discovery::{self, BundInfo, Bundle, ChanInfo, TxChannel};
+use dante_proto::dns;
 use dante_proto::flow;
 use dante_proto::mdns::{self, Browser, Endpoint, Responder};
 use dante_proto::media::{self, Encoding};
@@ -73,7 +74,11 @@ pub struct AudioSettings {
     pub frames_per_packet: u16,
     /// Channels per flow asked of transmitters (released Virgil asks 8).
     pub flow_slots: u16,
-    /// Most flows other devices may take from this one.
+    /// Most flows other devices may take from this one, unicast and
+    /// multicast together: their numbers are 1 to this. 64, the count our
+    /// 0x1000 answer reports as released Virgil's does; Dante Controller
+    /// numbers a new multicast flow from the top of it
+    /// (`docs/protocol-facts.md` section 3) [vcap].
     pub max_tx_flows: u16,
     /// Media time: PTP time once the device's follower (or the caller)
     /// publishes an estimate, TAI before.
@@ -111,7 +116,7 @@ impl Default for AudioSettings {
             ring_frames: 16_384,
             frames_per_packet: 32,
             flow_slots: 8,
-            max_tx_flows: 32,
+            max_tx_flows: 64,
             clock: Arc::new(MediaClock::new()),
             realtime: Some(60),
             tx_ring: None,
@@ -345,6 +350,12 @@ pub struct Device {
     /// Multicast flows whose group another device claimed: they move to
     /// another group.
     group_conflicts: Vec<u16>,
+    /// Groups a transmitter gave up (its address, the group) while we
+    /// received from them: their channels go unicast at once rather than a
+    /// second later, when the transmitter's chan records lose the flow
+    /// (`docs/protocol-facts.md` section 2). Kept while a routed channel's
+    /// records still point at the group.
+    released_groups: Vec<([u8; 4], [u8; 4])>,
     mdns: MdnsSocket,
     arc: UdpSocket,
     cmc: UdpSocket,
@@ -856,6 +867,7 @@ impl Device {
             published_bundles: Vec::new(),
             held_bundles: Vec::new(),
             group_conflicts: Vec::new(),
+            released_groups: Vec::new(),
             control,
             stats: Stats::default(),
             config,
@@ -1175,6 +1187,7 @@ impl Device {
     /// for the ones not found.
     fn refresh_locations(&mut self, now: u64) {
         let mut routed: Vec<(String, String)> = Vec::new();
+        let mut released = Vec::new();
         for slot in self.control.rx() {
             if let Some((c, d)) = &slot.source {
                 if !routed.iter().any(|(rc, rd)| rc == c && rd == d) {
@@ -1195,6 +1208,13 @@ impl Device {
                 .as_ref()
                 .and_then(|i| i.bundle)
                 .and_then(|(flow, slot)| self.multicast_of(&device, flow, slot, now));
+            let multicast = match (multicast, instance.address) {
+                (Some(m), Some(address)) if self.released_groups.contains(&(address, m.group)) => {
+                    released.push((address, m.group));
+                    None
+                }
+                (multicast, _) => multicast,
+            };
             let location = match (instance.address, instance.port, id) {
                 (Some(address), Some(port), Some(channel)) => Some(Location {
                     address,
@@ -1212,6 +1232,26 @@ impl Device {
                 let _ = self.browser.resolve(&name, now);
             }
             self.receiver.locate(&channel, &device, location);
+        }
+        self.released_groups.retain(|r| released.contains(r));
+    }
+
+    /// Notes the group claims in an mDNS message from `from`: a claim given
+    /// up (TTL 0) by a transmitter we receive a multicast flow from on that
+    /// group marks the group released; a claim announced again unmarks it.
+    fn note_group_claims(&mut self, message: &dns::Message<'_>, from: [u8; 4]) {
+        for (group, ttl) in discovery::group_claims(message) {
+            if ttl > 0 {
+                self.released_groups.retain(|&(_, g)| g != group);
+            } else if !self.released_groups.contains(&(from, group))
+                && self
+                    .receiver
+                    .flows()
+                    .iter()
+                    .any(|f| f.group == Some(group) && f.address == from)
+            {
+                self.released_groups.push((from, group));
+            }
         }
     }
 
@@ -1825,12 +1865,16 @@ impl Device {
             Incoming::Mdns(packet, from) => {
                 self.responder.handle(now, &packet, from);
                 self.browser.handle(now, &packet);
+                let message = dns::Message::parse(&packet).ok();
+                // Responses come from port 5353 (RFC 6762 section 6).
+                if let Some(message) = message.as_ref().filter(|_| from.port == dns::PORT) {
+                    self.note_group_claims(message, from.address);
+                }
                 if self.control.rx().iter().any(|s| s.source.is_some()) {
                     self.refresh_locations(now);
                     self.flows(now);
                 }
-                let query =
-                    dante_proto::dns::Message::parse(&packet).is_ok_and(|m| !m.is_response());
+                let query = message.is_some_and(|m| !m.is_response());
                 if query {
                     let address = SocketAddr::from((from.address, from.port));
                     self.trace("mdns", address, &packet, None);

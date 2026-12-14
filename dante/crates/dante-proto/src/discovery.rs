@@ -9,6 +9,7 @@ use alloc::format;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::dns;
 use crate::mdns::{self, Responder};
 use crate::Error;
 
@@ -36,6 +37,45 @@ pub fn bund_label(flow: u16, device: &str) -> String {
 pub fn group_name(group: [u8; 4]) -> Result<Vec<u8>, Error> {
     let [a, b, c, d] = group.map(|o| format!("{o}"));
     mdns::local_name(&[&d, &c, &b, &a, "in-addr"])
+}
+
+/// The group a claim name gives ([`group_name`] read back):
+/// `d.c.b.a.in-addr.local` for a.b.c.d, when that is a multicast group
+/// (224.0.0.0/4).
+pub fn claimed_group(name: &dns::Name<'_>) -> Option<[u8; 4]> {
+    let mut labels = name.labels();
+    let mut group = [0u8; 4];
+    for i in (0..4).rev() {
+        group[i] = octet(labels.next()?)?;
+    }
+    let (in_addr, local) = (labels.next()?, labels.next()?);
+    let claim = labels.next().is_none()
+        && in_addr.eq_ignore_ascii_case(b"in-addr")
+        && local.eq_ignore_ascii_case(b"local")
+        && group[0] & 0xF0 == 0xE0;
+    claim.then_some(group)
+}
+
+/// The group claims a response announces, each with its TTL: A records
+/// named as [`group_name`] makes them. TTL 0 gives the group up, as a
+/// transmitter does when its multicast flow is deleted, a second before
+/// its chan records lose the flow's `b.<flow>` key
+/// (`docs/protocol-facts.md` section 2) [cap]. A query announces none.
+pub fn group_claims<'a>(message: &dns::Message<'a>) -> impl Iterator<Item = ([u8; 4], u32)> + 'a {
+    let response = message.is_response();
+    message
+        .answers()
+        .filter(move |r| response && r.rtype == dns::TYPE_A && r.class == dns::CLASS_IN)
+        .filter_map(|r| Some((claimed_group(&r.name)?, r.ttl)))
+}
+
+/// A decimal octet label: 1 to 3 digits, at most 255.
+fn octet(label: &[u8]) -> Option<u8> {
+    if label.is_empty() || label.len() > 3 || !label.iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let n = label.iter().fold(0u16, |n, d| n * 10 + u16::from(d - b'0'));
+    u8::try_from(n).ok()
 }
 
 /// A multicast flow to publish.

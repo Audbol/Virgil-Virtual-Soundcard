@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
+//!   sine [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -35,6 +35,8 @@
 //! device does; negative sends ahead). `--sweep SECS` steps it through -3, -1, 0,
 //! +1, +2 and +3 ms, SECS seconds each, round and round: to see how a
 //! receiver reports the timing (its heartbeat's flow latency).
+//! `--slots N` asks transmitters for N channels per flow (default 8, as
+//! released Virgil asks).
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -56,6 +58,8 @@ const SWEEP_US: [i64; 6] = [-3000, -1000, 0, 1000, 2000, 3000];
 
 /// How far ahead of the media clock the generator writes.
 const LEAD_NS: i64 = 20_000_000;
+/// Transmit channel numbers the checker has sines for.
+const CHECKED: usize = 512;
 
 /// One period of transmit channel `k`'s sine (1-based), 24-bit in the top
 /// bits of an i32 so it survives the wire unchanged.
@@ -233,9 +237,10 @@ fn main() {
     let delay_us = value("--delay");
     let sweep = value("--sweep").filter(|&s| s > 0);
     let speed = value("--speed").unwrap_or(0);
+    let slots = value("--slots");
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--tick US] [--delay US] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -245,6 +250,9 @@ fn main() {
 
     let mut config = Config::new(interface, &args[1], tx, rx);
     config.audio.tick_ns = tick_us * 1000;
+    if let Some(n) = slots {
+        config.audio.flow_slots = u16::try_from(n).expect("--slots: 1 to 65535");
+    }
     if let Some(us) = delay_us {
         config.audio.send_delay_ns = us * 1000;
     }
@@ -282,7 +290,9 @@ fn main() {
         std::thread::spawn(move || generate(ring, send_delay_ns, stop, clock))
     });
 
-    let tables: Vec<Vec<i32>> = (1..=64).map(table).collect();
+    // Any channel number a source may have: its channel NN is checked
+    // against sine NN.
+    let tables: Vec<Vec<i32>> = (1..=CHECKED).map(table).collect();
     let rx_ring = device.rx_ring().clone();
     // Per receive channel: whether and how it is locked to its sine.
     let mut locks = vec![Lock::Off; usize::from(rx)];
@@ -359,7 +369,7 @@ fn main() {
                     .source
                     .as_ref()
                     .and_then(|(c, _)| c.parse::<usize>().ok())
-                    .filter(|k| (1..=64).contains(k));
+                    .filter(|k| (1..=CHECKED).contains(k));
                 let first = match (locks[n], k) {
                     (Lock::Off, _) => continue,
                     (Lock::Searching(first), _) if first >= now => continue,

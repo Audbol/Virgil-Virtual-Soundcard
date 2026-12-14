@@ -331,6 +331,62 @@ fn txt_of(strings: &[&str]) -> Vec<u8> {
 }
 
 #[test]
+fn group_claims_and_goodbyes() {
+    // AVIOAI2-61b6ac giving up 239.255.109.137 as Dante Controller deleted
+    // its multicast flow 2
+    // (captures/owner-shop/elite1-2026-12-14-vd-virgil-receives-avio-multicast.pcapng,
+    // frame 206): the claim with TTL 0, its host record in the additionals.
+    let goodbye: [u8; 88] = [
+        0x00, 0x00, 0x84, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x03, 0x31, 0x33,
+        0x37, 0x03, 0x31, 0x30, 0x39, 0x03, 0x32, 0x35, 0x35, 0x03, 0x32, 0x33, 0x39, 0x07, 0x69,
+        0x6e, 0x2d, 0x61, 0x64, 0x64, 0x72, 0x05, 0x6c, 0x6f, 0x63, 0x61, 0x6c, 0x00, 0x00, 0x01,
+        0x80, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x04, 0xa9, 0xfe, 0xad, 0xb6, 0x0e, 0x41, 0x56,
+        0x49, 0x4f, 0x41, 0x49, 0x32, 0x2d, 0x36, 0x31, 0x62, 0x36, 0x61, 0x63, 0xc0, 0x24, 0x00,
+        0x01, 0x80, 0x01, 0x00, 0x00, 0x00, 0x78, 0x00, 0x04, 0xc0, 0xa8, 0x08, 0xb5,
+    ];
+    let message = Message::parse(&goodbye).unwrap();
+    let claims: Vec<_> = group_claims(&message).collect();
+    assert_eq!(claims, [([239, 255, 109, 137], 0)]);
+
+    // Our own claims read back; announced, they carry their TTL.
+    let response = |name: &[u8], ttl: u32| {
+        let mut buf = [0u8; 512];
+        let mut w = dns::MessageWriter::new(&mut buf, 0, 0x8400).unwrap();
+        let class = dns::CLASS_IN | dns::CLASS_TOP_BIT;
+        let a = dns::RDataOut::A([10, 0, 0, 1]);
+        w.record(dns::Section::Answer, name, dns::TYPE_A, class, ttl, &a)
+            .unwrap();
+        let len = w.len();
+        buf[..len].to_vec()
+    };
+    let ours = response(&group_name([239, 255, 184, 224]).unwrap(), 120);
+    let message = Message::parse(&ours).unwrap();
+    assert_eq!(
+        group_claims(&message).collect::<Vec<_>>(),
+        [([239, 255, 184, 224], 120)]
+    );
+
+    // Not claims: other names under in-addr.local, unicast addresses,
+    // octets that are not decimal bytes, and queries.
+    for bad in [
+        &["1", "0", "0", "10", "in-addr"][..],
+        &["137", "109", "255", "239", "in-addr", "x"],
+        &["137", "109", "255", "in-addr"],
+        &["137", "109", "256", "239", "in-addr"],
+        &["137", "1x9", "255", "239", "in-addr"],
+        &["0137", "109", "255", "239", "in-addr"],
+        &["137", "109", "255", "239", "in-arpa"],
+    ] {
+        let bytes = response(&mdns::local_name(bad).unwrap(), 0);
+        let message = Message::parse(&bytes).unwrap();
+        assert_eq!(group_claims(&message).count(), 0, "{bad:?}");
+    }
+    let mut query = goodbye;
+    query[2] = 0x00;
+    assert_eq!(group_claims(&Message::parse(&query).unwrap()).count(), 0);
+}
+
+#[test]
 fn multicast_flows_of_an_avio() {
     // AVIOAI2-61b6ac's CH1 while it was in multicast flow 2, and the flow's
     // bund TXT (captures/owner-shop/elite1-2026-12-14-avio-multicast-flow.pcapng,

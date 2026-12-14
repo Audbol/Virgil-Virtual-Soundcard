@@ -470,8 +470,10 @@ struct RxState {
     expected: Option<u64>,
 }
 
-/// Most flows each way the thread keeps state for.
-const MAX_FLOWS: usize = 64;
+/// Most flows each way the thread keeps state for: 64 transmit flows
+/// (`AudioSettings::max_tx_flows`), and 64 unicast receive flows plus 16
+/// multicast groups.
+const MAX_FLOWS: usize = 128;
 /// Most packets one flow sends in one tick.
 const MAX_BURST: usize = 16;
 
