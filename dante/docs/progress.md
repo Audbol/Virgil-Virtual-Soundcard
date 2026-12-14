@@ -370,11 +370,56 @@ with Dante Controller 4.16 open there and WSL's adapter disabled:
 - Mute Status showed "Unmuted" while vd-virgil was muted waiting for a
   clock (no PTP leader at home), as at the shop.
 
+### Virgil check 6d (Elite1, 2026-12-14 morning)
+
+Kit 6d: check 6 on the build with the Windows scheduling and the id
+MAC + `0001` (results-virgil-ELITE1-20261214-101453, kept outside the
+repository). The owner ran it at the shop with the loop cable in.
+
+- **Heard in all three steps**, and the tone came back to vd-virgil RX 1
+  in all three with 0 gaps in every listener report: the click 556 frames
+  (11.58 ms) round trip with the channels advertising 1 ms, 796 (16.58 ms)
+  with 6 ms, so the AVIO plays at the advertised latency as before.
+- **Muted until the lock:** each start unmuted 7 s after it began (the
+  clock step 4 s in, the lock 2 s later). AVIO-DAO2 kept its subscription
+  through the muted seconds and played again without anyone touching
+  Dante Controller.
+- **The sending thread's wake-ups on Elite1** (Virgil's diagnostics, step
+  3, 252 s of sending): worst 1.92 ms late; over 1 ms 350 times, over 2 ms
+  never; 0 late sends. Check 5 had an 11 ms wake-up and an 8.3 ms gap, and
+  the M4 runs up to 121 ms. Longest computer stall 2.6 ms. So the real-time
+  scheduling (above) was what Elite1 lacked.
+- Three late deliveries by vd_tone itself (9.5, 6.3 and 0.9 ms, 10:20:22
+  to 10:20:48, while screenshots were taken): the test app's own thread,
+  not ours.
+- Dante Controller on the shop PC now read vd-virgil fully: Status shows
+  Sync Status "Locked", Frequency Offset 23 ppm, Mute Status "Unmuted",
+  address, MAC and utilization (5 Mbps out, 4 in); Device Config shows the
+  latency 4.0 msec, disabled. Renaming TX 1 and RX 1 from Dante Controller
+  reached Virgil (its log, 10:19:00 and 10:19:07). After the rename the
+  routing view showed a warning on AVIO-DAO2 CH1, which is subscribed to
+  the name "TX 1"; the tone kept playing.
+- **Packets older than the receive latency:** in step 3 the owner also
+  routed AVIOUSBC-559db3 Left to RX 5 and TX 1 of Virgil-cslyoga3-ThinkPad
+  (released Virgil on a laptop) to RX 6. Virgil's diagnostics then counted
+  274,887 packets older than the 4 ms receive latency, the worst 21.6 ms,
+  reported as "still played (close to the limit)". Not RX 1's flow (no
+  gaps there); RX 5 showed a level and RX 6 none, so most likely the
+  laptop's. Our library drops such packets (`age > latency`), as the C
+  header says ("too late to play"), but Virgil's diagnostics read the
+  counter as Inferno's, whose second copy still played most of them
+  (`src/daemon/diagnostics.cpp`): with virgil-dante that audio is lost and
+  Virgil does not say so. Which flow it was needs a capture of those two
+  flows.
+- Dante Controller's "Primary Leader Clocks" listed AVIOAI2-61b6ac and an
+  "Unknown Device*"; in the capture only AVIOAI2 sends Sync (vd-virgil
+  sends only Delay_Req), so the second is not vd-virgil.
+
 ### Not done yet
 
-- Check 6 on the shop's AVIOs: muting until the lock, and whether
-  AVIO-DAO2 keeps its subscription while vd-virgil sends nothing for those
-  seconds.
+- Virgil's diagnostics under virgil-dante: packets dropped as too late
+  should show as lost (check 6d above); either Virgil's diagnostics change
+  or the C interface reports them as missing samples.
 - Whether a muted Dante device sends no media packets or silent ones, and
   which message carries Mute Status: Dante Controller showed our device
   "Unmuted" (needs a capture of an AVIO starting up).
