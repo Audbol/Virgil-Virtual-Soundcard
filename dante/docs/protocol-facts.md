@@ -1174,6 +1174,25 @@ Flow-control result codes [na] `source.rs`:
 | 0x03F0 | resource unavailable (no free flow, wrong rate or bits, too many slots, frames per packet out of range) |
 | 0x8301 | success with a warning: a slot named an unknown channel (that slot becomes empty) |
 
+**A flow at another sample rate** is refused at both ends:
+
+* **The transmitter** answers 0x03F0 to a 0x0100 whose rate (u32 at 12) or
+  bits (u16 at 18) is not its own [na] `native_audio/endpoint_control/source.rs`
+  (the request is checked before anything is allocated).
+* **The receiver** does not ask. Before it asks for a flow it compares each
+  routed channel's chan TXT `rate` (and `enc`) with its own and stops with
+  an error when they differ [na] `native_audio/eligibility.rs`
+  (`qualify_with_profile`). The subscription status for that is 0x0010
+  CHANNEL_FORMAT, "Channel format mismatch" (the table in section 3); a
+  multicast flow in another format is 0x0011 BUNDLE_FORMAT. Which of the two
+  an Audinate device shows, and when, is **NEEDS CAPTURE**: no check so far
+  routed devices at two rates (check 9 moved every device together).
+* **Released Virgil** (0.8.7, at 48 kHz, routed both ways with a device at
+  96 kHz) asks anyway: a 0x0100 at 48000, and again 10 s later when it is
+  refused; its receive channels then show 0x0015 (TX_FAIL). Asked at
+  96000 itself, it answers 0x0301, not 0x03F0, and logs "sample rate
+  mismatch" [vcap] `virgil-0.8.7-other-rate.pcap`.
+
 From the field:
 
 * A **RedNet sends 0x0100 with a block pointer** after the channel list. Reading

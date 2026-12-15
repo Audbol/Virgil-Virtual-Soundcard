@@ -26,6 +26,7 @@ fn at(address: [u8; 4], channel: u16) -> Option<Location> {
         port: 4455,
         channel,
         frames_per_packet: None,
+        sample_rate: None,
         multicast: None,
     })
 }
@@ -138,6 +139,76 @@ fn replies_retries_and_refusals() {
     assert!(rx.on_reply(18_000, B, &out[..n]));
     assert_eq!(rx.status(1), subscription::TX_FAIL);
     assert_eq!(rx.next_timeout(), Some(18_000 + RETRY));
+}
+
+fn rated(address: [u8; 4], channel: u16, rate: u32) -> Option<Location> {
+    at(address, channel).map(|l| Location {
+        sample_rate: Some(rate),
+        ..l
+    })
+}
+
+/// A Dante receiver does not ask for a channel whose chan TXT says another
+/// rate; a Dante transmitter refuses a request at another rate with 0x03F0
+/// (`docs/protocol-facts.md` section 4, "A flow at another sample rate").
+#[test]
+fn a_channel_at_another_rate_is_not_asked_for() {
+    let mut tx = transmitter(4, 4);
+    let mut rx = Receiver::new(config(4, &[5000, 5001]));
+    rx.set_route(1, Some(("01", "vd-b")));
+    rx.set_route(2, Some(("02", "vd-b")));
+    rx.set_route(3, Some(("01", "vd-c")));
+    rx.locate("01", "vd-b", rated(B, 1, 48_000));
+    rx.locate("02", "vd-b", rated(B, 2, 48_000));
+    rx.locate("01", "vd-c", rated(C, 1, 96_000));
+    let t = settle(&mut rx, 0);
+    let requests = sent(&mut rx);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, B);
+    assert_eq!(rx.status(3), subscription::CHANNEL_FORMAT);
+    assert_eq!(rx.status(1), subscription::IN_PROGRESS);
+    let mut out = [0u8; 64];
+    let n = tx.answer(0, &requests[0].2, &mut out).unwrap();
+    assert!(rx.on_reply(t, B, &out[..n]));
+    assert_eq!(rx.status(2), subscription::DYNAMIC);
+
+    // vd-c comes to our rate: asked for.
+    rx.locate("01", "vd-c", rated(C, 1, 48_000));
+    let t = settle(&mut rx, t + 1);
+    let requests = sent(&mut rx);
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].0, C);
+    assert_eq!(rx.status(3), subscription::IN_PROGRESS);
+
+    // vd-b moves to 96 kHz under a running flow: stopped, not asked again.
+    rx.locate("01", "vd-b", rated(B, 1, 96_000));
+    rx.locate("02", "vd-b", rated(B, 2, 96_000));
+    settle(&mut rx, t + 1);
+    let requests = sent(&mut rx);
+    assert_eq!(requests.len(), 1);
+    let n = tx.answer(1, &requests[0].2, &mut out).unwrap();
+    assert_eq!(parse_header(&out[..n]).unwrap().status, status::SUCCESS);
+    assert!(tx.flows().is_empty());
+    assert!(rx.flows().iter().all(|f| f.address == C));
+    assert_eq!(rx.status(1), subscription::CHANNEL_FORMAT);
+    assert_eq!(rx.status(2), subscription::CHANNEL_FORMAT);
+
+    // A transmitter that says no rate is asked; ours refuses another rate.
+    let mut rx = Receiver::new(Config {
+        sample_rate: 96_000,
+        ..config(1, &[5000])
+    });
+    rx.set_route(1, Some(("01", "vd-b")));
+    rx.locate("01", "vd-b", at(B, 1));
+    let t = settle(&mut rx, 0);
+    let request = sent(&mut rx).remove(0).2;
+    let n = tx.answer(2, &request, &mut out).unwrap();
+    assert_eq!(
+        parse_header(&out[..n]).unwrap().status,
+        status::RESOURCE_UNAVAILABLE
+    );
+    assert!(rx.on_reply(t, B, &out[..n]));
+    assert_eq!(rx.status(1), subscription::TX_FAIL);
 }
 
 #[test]
@@ -348,6 +419,7 @@ fn avio(frames_per_packet: Option<u16>) -> Option<Location> {
         port: 4455,
         channel: 1,
         frames_per_packet,
+        sample_rate: None,
         multicast: None,
     })
 }
@@ -449,6 +521,7 @@ fn in_flow(channel: u16, flow: u16, slot: u16, slots: u16, group: [u8; 4]) -> Op
         port: 4455,
         channel,
         frames_per_packet: Some(16),
+        sample_rate: Some(48_000),
         multicast: Some(Multicast {
             flow,
             slot,

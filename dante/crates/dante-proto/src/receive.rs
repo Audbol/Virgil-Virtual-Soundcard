@@ -48,6 +48,10 @@ pub mod subscription {
     pub const STATIC: u16 = 0x000A;
     /// The transmitter did not answer.
     pub const NO_CONNECTION: u16 = 0x000F;
+    /// The transmitting channel is at another sample rate: not asked for
+    /// (`docs/protocol-facts.md` section 4, "A flow at another sample
+    /// rate").
+    pub const CHANNEL_FORMAT: u16 = 0x0010;
     /// No free media port here.
     pub const NO_RX: u16 = 0x0012;
     /// The transmitter refused the flow.
@@ -225,6 +229,10 @@ pub struct Location {
     /// `fpp`, when it advertises one: an Audinate AVIO advertises `16,16`
     /// and sends 16 whatever is asked (`docs/protocol-facts.md` section 4).
     pub frames_per_packet: Option<u16>,
+    /// The channel's sample rate, its chan TXT `rate`, when it advertises
+    /// one. A channel at another rate than ours is not asked for, as a
+    /// Dante receiver does not ask (`docs/protocol-facts.md` section 4).
+    pub sample_rate: Option<u32>,
     /// The device's multicast flow the channel is in, when its chan TXT
     /// names one and the flow's bund TXT is known.
     pub multicast: Option<Multicast>,
@@ -506,6 +514,14 @@ impl Receiver {
         }
     }
 
+    /// Whether the transmitting channel at `location` advertises another
+    /// sample rate than ours.
+    fn other_rate(&self, location: &Location) -> bool {
+        location
+            .sample_rate
+            .is_some_and(|rate| rate != self.config.sample_rate)
+    }
+
     /// Whether this device can receive multicast flow `m`: on the port its
     /// sockets are bound to, in our format, the slot within the flow, and
     /// no more slots or frames than a packet the audio thread takes.
@@ -537,6 +553,9 @@ impl Receiver {
             let Some(location) = self.location(channel, device) else {
                 continue;
             };
+            if self.other_rate(&location) {
+                continue;
+            }
             let Some(m) = location.multicast.filter(|m| self.receivable(m)) else {
                 continue;
             };
@@ -599,7 +618,7 @@ impl Receiver {
             let Some(location) = self.location(channel, device) else {
                 continue;
             };
-            if taken[i] {
+            if taken[i] || self.other_rate(&location) {
                 continue;
             }
             let open = wanted.iter_mut().find(|f| {
@@ -658,12 +677,15 @@ impl Receiver {
                 .any(|f| f.port == h.0 && matches!(f.state, State::Running(..)))
         });
 
-        // Statuses: routed and found, or not.
+        // Statuses: routed and found, or not, or at another rate.
         for (i, route) in self.routes.iter().enumerate() {
             self.status[i] = match route {
                 None => subscription::NONE,
-                Some((c, d)) if self.location(c, d).is_none() => subscription::UNRESOLVED,
-                Some(_) => self.status[i],
+                Some((c, d)) => match self.location(c, d) {
+                    None => subscription::UNRESOLVED,
+                    Some(l) if self.other_rate(&l) => subscription::CHANNEL_FORMAT,
+                    Some(_) => self.status[i],
+                },
             };
         }
 

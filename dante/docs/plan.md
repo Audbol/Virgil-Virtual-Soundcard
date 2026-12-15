@@ -295,7 +295,10 @@ every rate; the bench's `sine` example is fixed at 48 kHz.
    the menu, and its 96k (after Yes) reached the bench device and raised
    the event (home, 2026-12-15).
 6. A flow at a rate other than the device's: refused as Dante devices
-   refuse it.
+   refuse it. Built 2026-12-15 as netaudio does it: the transmitter
+   answers 0x03F0 (it already did); the receiver no longer asks for a
+   channel whose chan TXT gives another rate and shows 0x0010 (Channel
+   format mismatch). What an AVIO shows and answers is for a shop run.
 
 Acceptance:
 

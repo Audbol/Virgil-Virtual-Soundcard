@@ -1320,6 +1320,7 @@ impl Device {
                         .as_ref()
                         .and_then(|i| i.fpp.as_ref())
                         .map(|f| f.default),
+                    sample_rate: info.as_ref().and_then(|i| i.rate),
                     multicast,
                 }),
                 _ => None,

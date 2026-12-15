@@ -217,6 +217,38 @@ The late packets and gaps vd-b counted came while it moved from unicast to
 the multicast flows (489 late before, with a stall over 2 ms; 4 after).
 44.1 and 48 kHz are unchanged.
 
+### Step 6: flows at another rate (2026-12-15)
+
+netaudio refuses them at both ends (`docs/protocol-facts.md` section 4, "A
+flow at another sample rate"): its transmitter answers 0x03F0 to a request
+at another rate, and its receiver compares the channel's chan TXT `rate`
+with its own and does not ask. Our transmitter already answered 0x03F0.
+Our receiver asked anyway, was refused, showed 0x0015 (Transmitter setup
+failed) and asked again later. Now it does not ask for a channel whose chan
+TXT says another rate, shows 0x0010 (Channel format mismatch), and stops a
+running flow whose transmitter changes rate. A channel that advertises no
+rate is still asked for.
+
+On the netns bench, our `sine` at 96 kHz in vd-a and a device at 48 kHz in
+vd-b, two channels routed each way, statuses read over ARC after 12 s:
+
+| Device in vd-b | Receiving | Before | After |
+|---|---|---|---|
+| our `sine` | vd-b | asks at 48000, refused 0x03F0, 0x0015 | not asked, 0x0010 |
+| | vd-a | asks at 96000, refused 0x03F0, 0x0015 | not asked, 0x0010 |
+| released Virgil 0.8.7 | Virgil | asks at 48000 every 10 s, refused 0x03F0, 0x0015 | the same |
+| | vd-a | asks at 96000, Virgil answers 0x0301, 0x0015 | not asked, 0x0010 |
+
+Released Virgil does not check the rate before it asks, and refuses with
+0x0301 rather than netaudio's 0x03F0 (it logs "sample rate mismatch"). The
+receiver fuzz target now also checks that a channel at another rate is in
+no flow and shows 0x0010 (1,423,908 runs in 10 minutes, clean). Not on the audio path: no CPU
+numbers needed.
+
+Which status Dante Controller shows for an AVIO routed to a device at
+another rate, and what the AVIO answers when asked, still need a shop run:
+no check so far has had devices at two rates on purpose.
+
 ## M8: Raspberry Pi 4 and Windows/macOS (done, 2026-12-15)
 
 ### Where M8 stood

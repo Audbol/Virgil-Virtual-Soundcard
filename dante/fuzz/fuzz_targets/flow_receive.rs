@@ -1,14 +1,15 @@
 //! The receiver's flow table: routes set and located from the first bytes,
 //! then any datagrams taken as replies from either transmitter, and media
 //! counts that move or stand still. Nothing panics, every request it sends
-//! parses, and statuses stay known codes.
+//! parses, statuses stay known codes, and a channel at another sample rate
+//! is never in a flow and shows 0x0010.
 #![no_main]
 use dante_proto::flow::AllocateRequest;
 use dante_proto::media::Encoding;
-use dante_proto::receive::{subscription, Config, Location, Multicast, Receiver};
+use dante_proto::receive::{subscription, Config, Location, Multicast, Receiver, SETTLE};
 use libfuzzer_sys::fuzz_target;
 
-const KNOWN: [u16; 8] = [
+const KNOWN: [u16; 9] = [
     subscription::NONE,
     subscription::UNRESOLVED,
     subscription::IN_PROGRESS,
@@ -17,6 +18,7 @@ const KNOWN: [u16; 8] = [
     subscription::NO_CONNECTION,
     subscription::NO_RX,
     subscription::TX_FAIL,
+    subscription::CHANNEL_FORMAT,
 ];
 
 fuzz_target!(|data: &[u8]| {
@@ -37,6 +39,8 @@ fuzz_target!(|data: &[u8]| {
         multicast_groups: 2,
     });
     let devices = ["b", "c"];
+    // (channel, device) located at another rate than ours, last word.
+    let mut other_rate: Vec<(u16, usize)> = Vec::new();
     for (n, &byte) in setup.iter().enumerate() {
         let channel = format!("{:02}", byte & 0x0F);
         let device = devices[usize::from(byte >> 7)];
@@ -49,6 +53,13 @@ fuzz_target!(|data: &[u8]| {
                 port: 4455,
                 channel: u16::from(byte & 0x0F),
                 frames_per_packet: (byte & 0x10 != 0).then_some(u16::from(byte & 0x0F) * 4),
+                // Device c's channels 4 to 7 and 12 to 15 say 96 kHz, b's
+                // 48 kHz; the rest say nothing.
+                sample_rate: match (byte >> 7, byte & 0x04) {
+                    (_, 0) => None,
+                    (0, _) => Some(48_000),
+                    _ => Some(96_000),
+                },
                 // Odd channels with a frame count: in a multicast flow of
                 // either device, on the group port or another.
                 multicast: (byte & 0x11 == 0x11).then_some(Multicast {
@@ -62,6 +73,11 @@ fuzz_target!(|data: &[u8]| {
                     bits: 24,
                 }),
             };
+            let key = (u16::from(byte & 0x0F), usize::from(byte >> 7));
+            other_rate.retain(|&k| k != key);
+            if location.sample_rate == Some(96_000) {
+                other_rate.push(key);
+            }
             rx.locate(&channel, device, Some(location));
         }
     }
@@ -81,6 +97,17 @@ fuzz_target!(|data: &[u8]| {
             rx.on_reply(now, address, datagram);
         }
         assert!((1..=8).all(|n| KNOWN.contains(&rx.status(n))));
+        for flow in rx.flows() {
+            let device = usize::from(flow.device == "c");
+            assert!(flow.slots.iter().all(|&c| !other_rate.contains(&(c, device))));
+        }
+        // Once the routes have settled and been planned.
+        for (n, &byte) in setup.iter().enumerate() {
+            let key = (u16::from(byte & 0x0F), usize::from(byte >> 7));
+            if now >= SETTLE && byte & 0x40 != 0 && other_rate.contains(&key) {
+                assert_eq!(rx.status(n as u16 + 1), subscription::CHANNEL_FORMAT);
+            }
+        }
         // One unicast flow per port, one multicast flow per group.
         let groups = rx.flows().iter().filter(|f| f.group.is_some()).count();
         assert!(groups <= 2 && rx.flows().len() - groups <= 3);
