@@ -236,6 +236,101 @@ Nothing had been built or measured on the Pi.
    under the same name for its flows again. Done: a unicast flow that brings
    no media for 5 s is asked for again, as an AVIO does (progress.md).
 
+M8 done 2026-12-15.
+
+### The rest, roughly (drafted 2026-12-15)
+
+A rough order for the rest of the project, agreed with the owner on
+2026-12-15. Each milestone gets its steps written out when it starts.
+Still open: whether a tester beta of the swap (M13) comes right after M9;
+whether this project does the Virgil side of M13 or someone else does;
+who can test a RedNet, a Tio and a Mac.
+
+Out of scope, as Virgil has none of them: a secondary (redundant)
+network, AES67, Dante Domain Manager and encryption.
+
+### M9: Sample rates
+
+Virgil offers 44.1, 48, 88.2 and 96 kHz (its `src/common/config.cpp`);
+everything here has run at 48 kHz only.
+
+- A recording of an AVIO set to 96 and to 44.1 kHz: its media timestamps
+  and TXT records at those rates (section 5 marks the sub-second count
+  **NEEDS CAPTURE**).
+- Every rate through the library: packets, timestamps, the ring, flow
+  setup and advertisements.
+- Dante Controller's sample-rate menu on our device.
+
+Acceptance:
+
+- Each rate both ways on the bench, against released Virgil, and with an
+  AVIO at the shop.
+
+### M10: Gaps with Dante Controller and devices
+
+- The facts still marked **NEEDS CAPTURE** in `docs/protocol-facts.md`
+  (a channel rename, an AVIO as PTP leader, what a muted device sends, a
+  full flow setup between Dante Controller, an AVIO and a RedNet, and the
+  rest).
+- Dante Virtual Soundcard sending to vd-virgil (it has only received).
+- Dante Controller's Preferred Leader on vd-virgil, so that a network with
+  only Dante Virtual Soundcard needs no setting to have a leader.
+- The Tesira FORTÉ DAN, a RedNet and a Tio whenever one is available.
+
+Acceptance:
+
+- Each item recorded or written off in `docs/protocol-facts.md`; a check
+  with every device that was available.
+
+### M11: Latency
+
+- The targets above: 2 ms minimum transmit latency on x86, 3 ms on the Pi.
+- Send each packet when its first frame is due (about 0.5 ms sooner than
+  now).
+- Measured with the AVIO loop and with Dante Virtual Soundcard, on
+  Windows, Linux and the Pi.
+
+Acceptance:
+
+- An AVIO receives vd-virgil at 2 ms (x86) and 3 ms (Pi) with 0 late
+  packets for 30 minutes.
+
+### M12: Long runs and failures
+
+- 24 hours at the shop, unicast and multicast both ways.
+- A cable pulled, the clock leader changed, an AVIO rebooted, Dante
+  Controller restarted, the computer's address changed.
+- Memory and handles flat over the run; the fuzz targets in a short CI run.
+
+Acceptance:
+
+- No unexplained gaps in 24 hours; after each failure vd-virgil recovers
+  as an AVIO does, within the same time.
+
+### M13: The swap in Virgil
+
+In the Virgil repository, and only when the owner asks.
+
+- Virgil built against the library on Windows, Linux and the Pi, and on
+  macOS with a tester's Mac.
+- Virgil's diagnostics count the packets the library drops as too late as
+  lost (open since check 6d).
+- A beta for testers next to released Virgil, then the default.
+- Then `bridge/` and `third_party/` deleted, and this repository merged
+  into Virgil's with its history.
+
+Acceptance:
+
+- The beta in testers' use with no interop problem released Virgil does
+  not also have.
+
+### M14: Release
+
+- The C interface's version frozen.
+- A provenance review of the whole tree against `PROVENANCE.md`.
+- Licence notices and documentation.
+- Public or not: the owner's call.
+
 ## Things only the user can do
 
 - Test with real hardware (RedNet, AVIO, Tio, Dante Controller). They have it;
