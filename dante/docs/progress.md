@@ -244,6 +244,25 @@ CPU per packet sent or received:
   the receive sockets, which was not tried on a RIO socket. Not done: the
   user's call.
 
+Latency, the same runs with `--latency`: only A sends; B takes packets as
+fast as it can instead of ticking and notes when each appears. Each packet
+carries the time just before its send call, so this is the one-way time
+through the stack and the receive call. A's sends a tick: from before its
+first send call to after its last. Two rounds of 20 s each way, Windows,
+median / 99 % / 99.9 %:
+
+| | 1 flow, through the stack | 8 flows (64 ch), through the stack | 8 flows, A's sends a tick |
+|---|---|---|---|
+| plain | 22 / 72 / 230 and 1188 µs | 14 / 48 / 167 and 565 µs | 116 / 172 / 469 µs; 117 / 176 / 446 µs |
+| RIO | 19 and 20 / 50 and 54 / 194 and 170 µs | **8** / 40 and 42 / 155 and 226 µs | 109 / 176 / 438 µs; 110 / 175 / 432 µs |
+
+- RIO adds no latency: through the stack it is a few µs faster (8 against
+  14 µs median at 64 channels), and sending a tick's packets takes the same.
+- The 99.9 % figures change places between rounds, and every run of either
+  had a worst case of 2.0 to 2.3 ms: Windows scheduling, not the sockets.
+- In the device a packet waits for the receiver's next 1 ms tick anyway, so
+  a few µs either way do not change what latency it can run at.
+
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
 ### Shop check 7w: Dante Controller and our 0x3200 (Elite1, 2026-12-14 17:26, run remotely)

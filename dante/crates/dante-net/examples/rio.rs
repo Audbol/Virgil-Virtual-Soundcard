@@ -5,7 +5,7 @@
 //! 24-bit, after the 9-byte header), 1500 a second a flow, a 1 ms tick and
 //! real-time scheduling. Only the socket work runs, no audio.
 //!
-//!     cargo run --release -p dante-net --example rio -- [FLOWS] [SECS] [--plain | --poll] [--no-send]
+//!     cargo run --release -p dante-net --example rio -- [FLOWS] [SECS] [--plain | --poll] [--no-send | --latency]
 //!
 //! `--plain` sends and receives as the audio thread does now, with the
 //! `sys` Outbox and Inbox: a call per packet on Windows, `sendmmsg` and
@@ -17,9 +17,12 @@
 //! with one `WSAPoll` over the receive sockets a tick, so only those with
 //! something waiting are read. FLOWS defaults to 8 (64 channels) and
 //! SECS to 20. `--no-send` sends nothing: what waiting on the empty sockets
-//! costs. It prints the CPU time of the whole process (both ends'
-//! kernel work on loopback included), the packets each way, and that time
-//! per packet sent or received.
+//! costs. `--latency`: only A sends, and B, instead of ticking, takes
+//! packets as fast as it can and notes when each appears; each packet
+//! carries the time just before its send call, so this is the one-way time
+//! through the stack and the receive call, to a few µs. It prints the CPU time of the whole process (both ends'
+//! kernel work on loopback included), the packets each way, that time per
+//! packet sent or received, and how long A's sends took each tick.
 //!
 //! RIO's and `WSAPoll`'s calls, structures and constants: the Windows SDK's
 //! `mswsock.h`, `mswsockdef.h`, `winsock2.h` and `ws2def.h` (10.0.26100.0).
@@ -58,9 +61,9 @@ struct Sockets {
 trait Io: Send {
     /// Sends `packets` packets on each flow; returns how many went.
     fn send(&mut self, packets: usize) -> u64;
-    /// Takes what came; returns the packets from the right place and the
-    /// rest.
-    fn receive(&mut self) -> (u64, u64);
+    /// Takes what came, handing each good packet to `seen`; returns the
+    /// packets from the right place and the rest.
+    fn receive(&mut self, seen: &mut dyn FnMut(&[u8])) -> (u64, u64);
 }
 
 /// The audio thread's way now.
@@ -69,7 +72,6 @@ struct Plain {
     peers: Vec<std::net::SocketAddrV4>,
     outbox: Outbox,
     inbox: Inbox,
-    sequence: u64,
 }
 
 impl Plain {
@@ -87,7 +89,6 @@ impl Plain {
             peers,
             outbox: Outbox::new(8),
             inbox: Inbox::new(64),
-            sequence: 0,
         }
     }
 }
@@ -98,8 +99,7 @@ impl Io for Plain {
         for (socket, &peer) in self.sockets.tx.iter().zip(&self.peers) {
             for _ in 0..packets {
                 if let Some(buf) = self.outbox.slot() {
-                    self.sequence += 1;
-                    buf[..8].copy_from_slice(&self.sequence.to_be_bytes());
+                    buf[..8].copy_from_slice(&sys::mono_ns().to_be_bytes());
                     self.outbox.push(PACKET, peer);
                 }
             }
@@ -108,10 +108,10 @@ impl Io for Plain {
         sent
     }
 
-    fn receive(&mut self) -> (u64, u64) {
+    fn receive(&mut self, seen: &mut dyn FnMut(&[u8])) -> (u64, u64) {
         let mut counts = (0, 0);
         for k in 0..self.sockets.rx.len() {
-            self.drain(k, &mut counts);
+            self.drain(k, &mut counts, seen);
         }
         counts
     }
@@ -119,12 +119,13 @@ impl Io for Plain {
 
 impl Plain {
     /// Takes what waits on receive socket `k`, as the audio thread does.
-    fn drain(&mut self, k: usize, (good, bad): &mut (u64, u64)) {
+    fn drain(&mut self, k: usize, (good, bad): &mut (u64, u64), seen: &mut dyn FnMut(&[u8])) {
         loop {
             let n = self.inbox.receive(&self.sockets.rx[k]);
             for i in 0..n {
                 let (datagram, from) = self.inbox.get(i);
                 if datagram.len() == PACKET && from.ip().is_loopback() {
+                    seen(datagram);
                     *good += 1;
                 } else {
                     *bad += 1;
@@ -142,6 +143,7 @@ fn main() {
     let poll = args.iter().any(|a| a == "--poll");
     let plain = poll || args.iter().any(|a| a == "--plain");
     let no_send = args.iter().any(|a| a == "--no-send");
+    let latency = args.iter().any(|a| a == "--latency");
     let numbers: Vec<u64> = args.iter().filter_map(|a| a.parse().ok()).collect();
     let flows = numbers.first().copied().unwrap_or(8).clamp(1, 64) as usize;
     let secs = numbers.get(1).copied().unwrap_or(20).max(1);
@@ -166,9 +168,13 @@ fn main() {
     let threads: Vec<_> = [io_a, io_b]
         .into_iter()
         .zip(counts.iter().cloned())
-        .map(|(io, counts)| {
+        .enumerate()
+        .map(|(end, (io, counts))| {
             let stop = stop.clone();
-            thread::spawn(move || run(io, &counts, &stop, !no_send))
+            thread::spawn(move || match (latency, end) {
+                (true, 1) => spin(io, &counts, &stop),
+                _ => run(io, &counts, &stop, !no_send),
+            })
         })
         .collect();
 
@@ -181,9 +187,10 @@ fn main() {
     thread::sleep(Duration::from_secs(secs));
     let (c1, n1) = (cpu::now(), read());
     stop.store(true, Ordering::Relaxed);
-    for t in threads {
-        let _ = t.join();
-    }
+    let times: Vec<Histogram> = threads
+        .into_iter()
+        .map(|t| t.join().expect("thread"))
+        .collect();
 
     let delta = |end: usize, k: usize| n1[end][k] - n0[end][k];
     let packets = (0..2).map(|e| delta(e, 0) + delta(e, 1)).sum::<u64>();
@@ -203,6 +210,11 @@ fn main() {
             delta(end, 1) / secs,
             delta(end, 2)
         );
+    }
+    println!("  A's sends a tick: {}", times[0].describe());
+    if latency {
+        println!("  stamp to seen at B: {}", times[1].describe());
+        return;
     }
     match cpu::percent(c0, c1) {
         Some(p) => {
@@ -256,11 +268,64 @@ fn socket(rio: bool) -> UdpSocket {
     UdpSocket::bind("127.0.0.1:0").expect("bind")
 }
 
-fn run(mut io: Box<dyn Io>, counts: &Counts, stop: &AtomicBool, send: bool) {
+/// Times in µs: a count per µs up to 10 ms, and the largest.
+struct Histogram {
+    counts: Vec<u64>,
+    max_ns: i64,
+}
+
+impl Histogram {
+    fn new() -> Self {
+        Histogram {
+            counts: vec![0; 10_001],
+            max_ns: 0,
+        }
+    }
+
+    fn add(&mut self, ns: i64) {
+        let us = (ns.max(0) / 1_000).min(10_000) as usize;
+        self.counts[us] += 1;
+        self.max_ns = self.max_ns.max(ns);
+    }
+
+    fn total(&self) -> u64 {
+        self.counts.iter().sum()
+    }
+
+    /// The time `p` (0 to 1) of the counts are at or below, µs.
+    fn quantile(&self, p: f64) -> usize {
+        let wanted = (p * self.total() as f64).ceil() as u64;
+        let mut sum = 0;
+        for (us, &c) in self.counts.iter().enumerate() {
+            sum += c;
+            if sum >= wanted.max(1) {
+                return us;
+            }
+        }
+        self.counts.len() - 1
+    }
+
+    fn describe(&self) -> String {
+        format!(
+            "median {} us, 99 % {} us, 99.9 % {} us, max {:.0} us ({} counted)",
+            self.quantile(0.5),
+            self.quantile(0.99),
+            self.quantile(0.999),
+            self.max_ns as f64 / 1e3,
+            self.total()
+        )
+    }
+}
+
+/// Ticks: sends `send` says, takes what came. Returns how long the sends
+/// took each tick that had any, once settled.
+fn run(mut io: Box<dyn Io>, counts: &Counts, stop: &AtomicBool, send: bool) -> Histogram {
     let realtime = sys::make_realtime(60, TICK_NS);
     if let Err(e) = realtime.granted() {
         eprintln!("no real-time scheduling: {e}");
     }
+    let mut sends = Histogram::new();
+    let settled = sys::mono_ns() + SETTLE.as_nanos() as i64;
     let mut next = sys::mono_ns() + TICK_NS;
     // 48 frames a tick, 32 a packet: 1.5 packets a tick a flow.
     let mut frames = 0;
@@ -270,12 +335,43 @@ fn run(mut io: Box<dyn Io>, counts: &Counts, stop: &AtomicBool, send: bool) {
         frames += 48;
         let packets = if send { frames / 32 } else { 0 };
         frames %= 32;
+        let before = sys::mono_ns();
         let sent = io.send(packets);
+        let after = sys::mono_ns();
+        if packets > 0 && before > settled {
+            sends.add(after - before);
+        }
         counts.sent.fetch_add(sent, Ordering::Relaxed);
-        let (good, bad) = io.receive();
+        let (good, bad) = io.receive(&mut |_| {});
         counts.received.fetch_add(good, Ordering::Relaxed);
         counts.errors.fetch_add(bad, Ordering::Relaxed);
     }
+    sends
+}
+
+/// Takes packets as fast as it can, sending none. Returns, once settled,
+/// the time from each packet's stamp (just before its send call) to here.
+fn spin(mut io: Box<dyn Io>, counts: &Counts, stop: &AtomicBool) -> Histogram {
+    let realtime = sys::make_realtime(60, TICK_NS);
+    if let Err(e) = realtime.granted() {
+        eprintln!("no real-time scheduling: {e}");
+    }
+    let mut delays = Histogram::new();
+    let settled = sys::mono_ns() + SETTLE.as_nanos() as i64;
+    while !stop.load(Ordering::Relaxed) {
+        let (good, bad) = io.receive(&mut |packet| {
+            let now = sys::mono_ns();
+            let mut stamp = [0u8; 8];
+            stamp.copy_from_slice(&packet[..8]);
+            let stamp = i64::from_be_bytes(stamp);
+            if stamp > settled {
+                delays.add(now - stamp);
+            }
+        });
+        counts.received.fetch_add(good, Ordering::Relaxed);
+        counts.errors.fetch_add(bad, Ordering::Relaxed);
+    }
+    delays
 }
 
 #[cfg(windows)]
@@ -339,7 +435,7 @@ mod poll {
             self.plain.send(packets)
         }
 
-        fn receive(&mut self) -> (u64, u64) {
+        fn receive(&mut self, seen: &mut dyn FnMut(&[u8])) -> (u64, u64) {
             let mut counts = (0, 0);
             // SAFETY: `fds` holds our open sockets; no waiting.
             let ready = unsafe { WSAPoll(self.fds.as_mut_ptr(), self.fds.len() as u32, 0) };
@@ -348,7 +444,7 @@ mod poll {
             }
             for k in 0..self.fds.len() {
                 if self.fds[k].revents & (POLLRDNORM | POLLERR) != 0 {
-                    self.plain.drain(k, &mut counts);
+                    self.plain.drain(k, &mut counts, seen);
                 }
             }
             counts
@@ -376,7 +472,7 @@ mod rio {
     use std::sync::OnceLock;
 
     use super::{Io, Sockets, PACKET};
-    use dante_net::sys::DATAGRAM;
+    use dante_net::sys::{self, DATAGRAM};
 
     type Socket = usize;
     type Cq = *mut c_void;
@@ -612,7 +708,6 @@ mod rio {
         rx: Vec<Queue>,
         tx: Vec<Queue>,
         results: Vec<Completion>,
-        sequence: u64,
     }
 
     // SAFETY: the queues and buffer are used by one thread at a time.
@@ -647,7 +742,6 @@ mod rio {
                 rx: Vec::new(),
                 tx: Vec::new(),
                 results: vec![Completion::default(); depth as usize],
-                sequence: 0,
             };
             for k in 0..flows {
                 let rq = rio.queue(k, true)?;
@@ -772,8 +866,7 @@ mod rio {
                     let slot = self.tx[f].next;
                     self.tx[f].next = (slot + 1) % TX_DEPTH;
                     let at = self.tx_data(f, slot);
-                    self.sequence += 1;
-                    self.buffer[at..at + 8].copy_from_slice(&self.sequence.to_be_bytes());
+                    self.buffer[at..at + 8].copy_from_slice(&sys::mono_ns().to_be_bytes());
                     let data = self.buf(at, PACKET);
                     let flags = if p + 1 < count { RIO_MSG_DEFER } else { 0 };
                     let context = (SEND | ((f as u64) << 16) | slot as u64) as *mut c_void;
@@ -789,7 +882,7 @@ mod rio {
             sent
         }
 
-        fn receive(&mut self) -> (u64, u64) {
+        fn receive(&mut self, seen: &mut dyn FnMut(&[u8])) -> (u64, u64) {
             let (mut good, mut bad) = (0, 0);
             // SAFETY: room for `len` results.
             let n = unsafe {
@@ -816,6 +909,8 @@ mod rio {
                 let a = &self.buffer[at + 4..at + 8];
                 let from = Ipv4Addr::new(a[0], a[1], a[2], a[3]);
                 if r.status == 0 && r.bytes as usize == PACKET && from.is_loopback() {
+                    let at = self.rx_data(f, slot);
+                    seen(&self.buffer[at..at + PACKET]);
                     good += 1;
                 } else {
                     bad += 1;

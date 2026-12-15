@@ -216,7 +216,8 @@ Nothing had been built or measured on the Pi.
    packet. USO/URO cannot help: each flow sends one or two packets a tick on
    its own socket. Prototype measured 2026-12-14 (the `rio` example): RIO
    cuts the socket work by 17 to 21 %, still about twice Linux's; most of
-   Windows' cost is its stack's work per packet. Not in the audio path.
+   Windows' cost is its stack's work per packet. It does not change
+   latency (a few µs less). Not in the audio path.
 4. macOS: real-time scheduling for the audio thread, an absolute sleep and a
    state folder. Done, compile-only: there is no Mac to run it on.
 5. A Pi build of vd-virgil. Done: the library built for the Pi on Windows,
