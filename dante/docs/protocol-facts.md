@@ -247,6 +247,22 @@ Facts from the field:
   Controller deleted the flow without a warning while vd-virgil, whose
   0x3200 receive flow list is empty, received it; it had warned when
   AVIOAO2 received vd-virgil's flow [cap] `captures/owner-shop/elite1-2026-12-14-vd-virgil-receives-avio-multicast.pcapng`.
+* Dante Virtual Soundcard takes a multicast flow the same way. With
+  vd-virgil's flow 64 of TX 1 and TX 2 in place and DVS's RX 1 and RX 2
+  routed to them, the DVS PC reported membership of 239.255.217.24
+  (IGMPv3) and sent vd-virgil no flow-control request; Dante Controller
+  showed "Connected (multicast)". From then on it asked only for the SRV
+  records (of TX 1, TX 2 and `64@vd-virgil._netaudio-bund`, several in one
+  message, QM) every 98 to 99 s, about 80 % of their 120 s TTL, as RFC 6762
+  section 5.2 has a cache refresh. The recording started after its first
+  question [cap] `results/home-2026-12-15-check-8m/dvs-receives-vd-virgil-multicast.pcapng` (gitignored: it holds a household PC's packets).
+* While released Virgil ran on the same PC as DVS, DVS's routes stayed
+  "Unresolved" ("cannot find this channel on the network"): that PC asked
+  for TX 1, TX 2 and the bund, each in its own message (SRV and TXT, QM),
+  every 10 s, vd-virgil answered each within 0.5 ms, and no host joined the
+  group. They resolved once the owner stopped Virgil there [hw] the owner's
+  screenshots and report, 2026-12-15, [cap] the same recording. Which
+  program asked, and why the answers did not count, is not known.
 
 ## 3. ARC request/response header (UDP 4440)
 
@@ -1550,6 +1566,19 @@ requestingSourceCommunicationTechnology at 49, requestingSourceUuid (6) at
     or leads a leader, "like Dante devices that are still settling", and
     with NULL when it loses it or stops (`Engine::report_clock_master`,
     `Engine::housekeeping`).
+  * With `master_capable = true` under `[ptp]` in its settings file,
+    Virgil leads when it has heard no master for a while: it logs "ptp: no
+    master found, acting as PTPv1 master" and names its own clock as the
+    grandmaster, so the library counts it as locked (`PtpClock::run`,
+    `src/common/config.cpp`). On the owner's PC it led 4 s after the start
+    and Dante Virtual Soundcard followed it (Delay_Req to 224.0.1.129:319)
+    [cap] `results/home-2026-12-15-check-8m/dvs-receives-vd-virgil-multicast.pcapng` (gitignored: it holds a household PC's packets).
+* **Dante Virtual Soundcard never leads.** Dante Controller's Clock Status
+  showed it "Follower Only" under Preferred Leader, muted, its Primary v1
+  Multicast "Listening", and "Primary Leader Clock Unknown" with no other
+  leader on the network; nothing sent PTP in 20 s recorded [hw] the owner's
+  screenshot, 2026-12-15. A network of DVS and Virgils needs a Virgil that
+  may lead.
 
 ## 7. What Dante Controller needs to show a device
 

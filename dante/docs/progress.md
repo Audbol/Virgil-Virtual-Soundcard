@@ -3,7 +3,7 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
-## M8: Raspberry Pi 4 and Windows/macOS (started 2026-12-14)
+## M8: Raspberry Pi 4 and Windows/macOS (done, 2026-12-15)
 
 ### Where M8 stood
 
@@ -340,6 +340,52 @@ input CH1.
 A RIO socket's multicast send (the address with each packet) has not met a
 device yet: it needs a multicast flow made in Dante Controller. The results
 are in the gitignored `results/elite1-2026-12-14-check-8r`.
+
+### Home check 8m: a multicast flow through RIO meets DVS (2026-12-15)
+
+At home: vd-virgil on the owner's PC (kit 8r's binaries, the kit run by the
+owner in an administrator PowerShell with `-MulticastOnly -Unattended
+-PtpLeader`, `-Interface` its wired address), Dante Virtual Soundcard on
+a second PC on the same switch, Dante Controller on the owner's PC.
+
+- Dante Controller made multicast flow 64 of TX 1 and TX 2 on vd-virgil
+  (Virgil logged `multicast flow 64 sends transmit channel(s) [1, 2] to
+  239.255.217.24:4321`); vd-virgil TX 1 and TX 2 routed to DVS's RX 1 and
+  RX 2 showed "Connected (multicast)" and DVS's inputs a level. DVS joined
+  the group (IGMPv3) and sent vd-virgil no flow request.
+- 5 s of the group recorded in full on the owner's PC: 15,031 packets,
+  3,000 a second, each 16 samples after the one before, at most 2.55 ms
+  apart, IP TTL 32, DSCP 46, 113-byte datagrams, as with ordinary sockets
+  in check 7m. TX 1 holds 250 Hz and TX 2 500 Hz at -23.0 dBFS RMS: the
+  kit's signal. The kit's own 10 s recording held 30,068 packets, all 16
+  samples apart. (Its packets are cut to 128 bytes by pktmon, so only 13 of
+  each packet's 16 frames are in it: decoded, the tones read 16/13 too
+  high. Decode tones from a full-length recording.)
+- DVS received for 4 minutes (11:24 to 11:28); vd-virgil sent the flow for
+  10. Virgil's diagnostics over the 11 minutes: the sending thread's worst
+  wake-up 2.0 ms late, 0 late sends, no warnings in the log. vd_tone, the
+  kit's tone player, fell behind 14 times on this busy PC (Virgil sent
+  silence in its place, up to 157 ms): the test app, not the network side.
+
+Two things stood in the way first, neither in the library:
+
+- No clock leader. DVS is "Follower Only" (Dante Controller's Clock
+  Status) and the network had no other Dante hardware, so nothing sent PTP
+  (none in 20 s recorded), vd-virgil's clock ran free and its audio stayed
+  muted. The kit's new `-PtpLeader` sets Virgil's `[ptp] master_capable`:
+  vd-virgil then leads 4 s after the start, counts as locked and unmutes,
+  and DVS follows it.
+- Released Virgil on the DVS PC. While it ran there, DVS's routes stayed
+  "Unresolved: cannot find this channel on the network": the PC asked for
+  TX 1, TX 2 and the bund record every 10 s, vd-virgil answered each within
+  0.5 ms, and nothing joined the group. Once the owner stopped Virgil there,
+  DVS joined the group and from then on only refreshed the records it had
+  (every 98 s). Why is not known.
+
+M8 has no step left. Facts in `docs/protocol-facts.md` sections 2 and 6.
+The recordings and the kit's results are in the gitignored
+`results/home-2026-12-15-check-8m` (they hold the DVS PC's packets, a
+household PC's).
 
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 

@@ -45,7 +45,11 @@ param(
     # Only steps 5 and 6 (multicast flows), not the restarts of steps 1 to 4.
     [switch]$MulticastOnly,
     # Only step 6 (receiving an AVIO's multicast flow).
-    [switch]$ReceiveOnly
+    [switch]$ReceiveOnly,
+    # Lets vd-virgil lead the PTP clock when no leader is heard (Virgil's
+    # [ptp] master_capable), for a network without one: a home network with
+    # only Dante Virtual Soundcard, which is "Follower Only".
+    [switch]$PtpLeader
 )
 
 $ErrorActionPreference = 'Continue'
@@ -214,7 +218,7 @@ function Write-Config {
         "tx_channels = $Channels",
         "rx_channels = $Channels",
         'control_port = 8481'
-    ) | Set-Content -Path $conf -Encoding ascii
+    ) + @(if ($PtpLeader) { '[ptp]', 'master_capable = true' }) | Set-Content -Path $conf -Encoding ascii
 }
 
 # How many times virgild's log says vd-virgil's audio was unmuted.

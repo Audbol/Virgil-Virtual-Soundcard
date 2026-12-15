@@ -68,6 +68,9 @@ Options (in an administrator PowerShell, in this folder):
   ... -Interface 192.168.1.50   the computer's address on the Dante network
   ... -Name vd-virgil2          another device name
   ... -NoCapture                no traffic recording
+  ... -PtpLeader                vd-virgil leads the clock when nothing else
+                                does (a network with only Dante Virtual
+                                Soundcard, which can only follow)
 
 Files: virgild.exe (Virgil's daemon, built on virgil-dante), vd_tone.exe
 (the test signal and listener), virgil-check.ps1 (this test), run.cmd.

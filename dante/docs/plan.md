@@ -220,8 +220,9 @@ Nothing had been built or measured on the Pi.
    latency (a few µs less). In the audio path since 2026-12-14, on by
    default: 16 % less CPU with `load` at 64 and 128 channels (progress.md,
    "RIO in the audio path"); shop check 8r: unicast both ways with the
-   AVIOs for 47 minutes, keepalives both ways. A multicast send through RIO
-   is still to meet a device.
+   AVIOs for 47 minutes, keepalives both ways. Home check 8m (2026-12-15):
+   Dante Virtual Soundcard received vd-virgil's multicast flow sent through
+   RIO ("Connected (multicast)", the kit's tones intact).
 4. macOS: real-time scheduling for the audio thread, an absolute sleep and a
    state folder. Done, compile-only: there is no Mac to run it on.
 5. A Pi build of vd-virgil. Done: the library built for the Pi on Windows,
