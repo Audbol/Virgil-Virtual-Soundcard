@@ -34,6 +34,7 @@ fn config(tx: Arc<Ring>, rx: Arc<Ring>, send_delay_ns: i64, offsets: (u64, u64))
         realtime: None,
         tx_ring_offset: offsets.0,
         rx_ring_offset: offsets.1,
+        registered_io: None,
     }
 }
 
@@ -49,34 +50,50 @@ fn run_offset(
     send_delay_ns: i64,
     offsets: (u64, u64),
 ) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
+    run_with(rx_latency_ns, send_delay_ns, offsets, false)
+}
+
+/// A socket on 127.0.0.1; with `rio`, one for RIO.
+fn bind(rio: bool) -> UdpSocket {
+    #[cfg(windows)]
+    if rio {
+        let socket = crate::rio::socket().unwrap();
+        let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+        socket.bind(&address.into()).unwrap();
+        return socket.into();
+    }
+    assert!(!rio);
+    UdpSocket::bind("127.0.0.1:0").unwrap()
+}
+
+/// As [`run_offset`]; with `rio`, both threads use RIO.
+fn run_with(
+    rx_latency_ns: i64,
+    send_delay_ns: i64,
+    offsets: (u64, u64),
+    rio: bool,
+) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
     let tx_ring = marked(4);
     let quiet = Arc::new(Ring::new(4, FRAMES));
     let rx_ring = Arc::new(Ring::new(4, FRAMES));
-    let sockets: Vec<UdpSocket> = (0..2)
-        .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
-        .collect();
+    let sockets: Vec<UdpSocket> = (0..2).map(|_| bind(rio)).collect();
     let destinations: Vec<SocketAddrV4> = sockets.iter().map(v4).collect();
-    let tx_sockets: Vec<UdpSocket> = (0..2)
-        .map(|_| UdpSocket::bind("127.0.0.1:0").unwrap())
-        .collect();
+    let tx_sockets: Vec<UdpSocket> = (0..2).map(|_| bind(rio)).collect();
     let sources: Vec<SocketAddrV4> = tx_sockets.iter().map(v4).collect();
-    let sender = Audio::start(
-        config(
+    let registered = |n: usize| -> Config {
+        let mut c = config(
             tx_ring.clone(),
             quiet.clone(),
             send_delay_ns,
             (offsets.0, 0),
-        ),
-        tx_sockets,
-        Vec::new(),
-    )
-    .unwrap();
-    let receiver = Audio::start(
-        config(quiet, rx_ring.clone(), 0, (0, offsets.1)),
-        Vec::new(),
-        sockets,
-    )
-    .unwrap();
+        );
+        c.registered_io = rio.then_some(n);
+        c
+    };
+    let sender = Audio::start(registered(0), tx_sockets, Vec::new()).unwrap();
+    let mut c = config(quiet.clone(), rx_ring.clone(), 0, (0, offsets.1));
+    c.registered_io = rio.then_some(2);
+    let receiver = Audio::start(c, Vec::new(), sockets).unwrap();
     receiver.set_plan(Plan {
         tx: Vec::new(),
         rx: vec![
@@ -152,6 +169,44 @@ fn samples_arrive_where_they_were_sent() {
     // The sources the control thread sends keepalives to.
     let source = unpack(receiver.shared().sources[0].load(Ordering::Relaxed));
     assert_eq!(source.map(|s| *s.ip()), Some(Ipv4Addr::LOCALHOST));
+}
+
+/// Through RIO the samples arrive as through ordinary sockets, and the
+/// receiver's thread sends the keepalives that the sender's takes.
+#[cfg(windows)]
+#[test]
+fn registered_io_carries_samples_and_keepalives() {
+    let (tx_ring, rx_ring, mut sender, mut receiver) = run_with(60_000_000, 0, (0, 0), true);
+    std::thread::sleep(Duration::from_millis(300));
+    let now = frame_of(sys::tai_ns(), 48_000);
+    sender.stop();
+    receiver.stop();
+    let rx = &receiver.shared().stats;
+    let tx = &sender.shared().stats;
+    assert!(Stats::get(&tx.tx_packets) > 500);
+    assert!(Stats::get(&rx.rx_packets) > 500);
+    assert_eq!(Stats::get(&rx.late_packets), 0);
+    assert_eq!(Stats::get(&rx.gaps), 0);
+    assert_eq!(Stats::get(&rx.recv_errors), 0);
+    assert_eq!(Stats::get(&tx.send_errors), 0);
+    assert_eq!(Stats::get(&rx.send_errors), 0);
+    for f in now - 7_200..now - 2_400 {
+        assert_eq!(rx_ring.get(f, 0), tx_ring.get(f, 0), "frame {f}");
+        assert_eq!(rx_ring.get(f, 1), tx_ring.get(f, 1));
+        assert_eq!(rx_ring.get(f, 2), 0);
+        assert_eq!(rx_ring.get(f, 3), tx_ring.get(f, 2));
+    }
+    // Keepalives each way: from each receive socket to its flow's source,
+    // where the sender saw them come from.
+    assert!(Stats::get(&rx.keepalives_sent) >= 4);
+    let shared = sender.shared();
+    for k in 0..2 {
+        assert!(shared.keepalives_heard[k].load(Ordering::Relaxed) >= 2);
+        let from = unpack(shared.keepalives[k].load(Ordering::Relaxed)).unwrap();
+        let to = unpack(receiver.shared().sources[k].load(Ordering::Relaxed)).unwrap();
+        assert_eq!(*from.ip(), Ipv4Addr::LOCALHOST);
+        assert_ne!(from, to);
+    }
 }
 
 #[test]

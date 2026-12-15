@@ -203,12 +203,22 @@ pub struct Config {
     /// this many frames; 0 when the ring is indexed by the stamps (Virgil:
     /// its receive latency). [`Audio::set_rx_ring_offset`] changes it.
     pub rx_ring_offset: u64,
+    /// Windows: send and receive through RIO ([`crate::rio`]) on every
+    /// transmit socket and on the first this many receive sockets, all made
+    /// by `rio::socket`; the other receive sockets (the multicast groups')
+    /// ordinarily. Nothing else can use RIO sockets, so the thread then
+    /// also sends the receive flows' keepalives and takes those that come
+    /// back to the transmit sockets ([`Shared::keepalives`]). `None` for
+    /// ordinary sockets only.
+    pub registered_io: Option<usize>,
 }
 
 /// Counters, as `VgDanteRxStats` and `VgDanteTxStats` have them, updated
 /// once per tick.
 #[derive(Default)]
 pub struct Stats {
+    /// Keepalives this thread sent ([`Config::registered_io`] only).
+    pub keepalives_sent: AtomicU64,
     /// Media packets received and used.
     pub rx_packets: AtomicU64,
     /// Packets that came after the receive latency.
@@ -301,6 +311,11 @@ pub struct Shared {
     /// For each receive socket, how many packets of its flow it has had,
     /// so the control thread can tell a flow whose media stopped.
     pub received: Box<[AtomicU64]>,
+    /// With [`Config::registered_io`], for each transmit socket: where the
+    /// last keepalive that came back to it came from (see [`pack`]), and
+    /// how many came.
+    pub keepalives: Box<[AtomicU64]>,
+    pub keepalives_heard: Box<[AtomicU64]>,
     /// [`Config::send_delay_ns`], changeable while running.
     send_delay_ns: AtomicI64,
     /// [`Config::rx_ring_offset`], changeable while running.
@@ -340,13 +355,29 @@ impl Audio {
         tx_sockets: Vec<UdpSocket>,
         rx_sockets: Vec<UdpSocket>,
     ) -> std::io::Result<Self> {
-        for socket in &rx_sockets {
-            socket.set_nonblocking(true)?;
+        let rio_rx = config.registered_io.map(|n| n.min(rx_sockets.len()));
+        for (i, socket) in rx_sockets.iter().enumerate() {
+            // RIO sockets refuse the switch and need none.
+            if rio_rx.map_or(true, |n| i >= n) {
+                socket.set_nonblocking(true)?;
+            }
+        }
+        #[cfg(windows)]
+        let rio = rio_rx
+            .map(|n| RioState::new(&tx_sockets, &rx_sockets[..n]))
+            .transpose()?;
+        #[cfg(not(windows))]
+        if rio_rx.is_some() {
+            return Err(std::io::Error::other(
+                "registered I/O (RIO) is Windows only",
+            ));
         }
         let shared = Arc::new(Shared {
             stats: Stats::default(),
             sources: rx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
             received: rx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
+            keepalives: tx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
+            keepalives_heard: tx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
             send_delay_ns: AtomicI64::new(config.send_delay_ns),
             rx_ring_offset: AtomicU64::new(config.rx_ring_offset),
             muted: AtomicBool::new(false),
@@ -355,7 +386,8 @@ impl Audio {
         });
         let (plans, plan_rx) = std::sync::mpsc::channel();
         let (retire, retired) = std::sync::mpsc::channel();
-        let state = State::new(
+        #[allow(unused_mut)]
+        let mut state = State::new(
             config,
             shared.clone(),
             tx_sockets,
@@ -363,6 +395,10 @@ impl Audio {
             plan_rx,
             retire,
         );
+        #[cfg(windows)]
+        {
+            state.rio = rio;
+        }
         let thread = std::thread::Builder::new()
             .name("dante-audio".into())
             .spawn(move || state.run())?;
@@ -480,6 +516,215 @@ struct RxState {
 const MAX_FLOWS: usize = 128;
 /// Most packets one flow sends in one tick.
 const MAX_BURST: usize = 16;
+/// How often receive flows get a keepalive when this thread sends them
+/// ([`Config::registered_io`]), ns: as the device sends them otherwise,
+/// and as released Virgil does (`docs/protocol-facts.md` section 4).
+#[cfg(windows)]
+const KEEPALIVE_NS: i64 = 250_000_000;
+/// RIO receive buffers of each receive socket. A datagram that comes while
+/// none is posted is lost ([`crate::rio`]), and they are posted again in
+/// batches of a sixth, so at least 40 wait: 26 ms of a flow of 1500
+/// packets a second, for a thread that wakes late.
+#[cfg(windows)]
+const RIO_RECEIVES: usize = 48;
+/// RIO send buffers of the last transmit socket, which a device's
+/// multicast flows share.
+#[cfg(windows)]
+const RIO_SHARED_SENDS: usize = 256;
+
+/// The thread's RIO queues ([`Config::registered_io`]).
+#[cfg(windows)]
+struct RioState {
+    queues: crate::rio::Queues,
+    /// Receive sockets 0 to `rx` - 1 have queues 0 to `rx` - 1; transmit
+    /// socket k has queue `rx` + k.
+    rx: usize,
+    next_keepalive: i64,
+}
+
+#[cfg(windows)]
+impl RioState {
+    fn new(tx: &[UdpSocket], rx: &[UdpSocket]) -> std::io::Result<Self> {
+        use crate::rio::{Depth, Queues};
+        // Receive sockets send only keepalives; transmit sockets receive
+        // only keepalives.
+        let receiving = Depth {
+            receive: RIO_RECEIVES,
+            send: 2,
+        };
+        let sending = Depth {
+            receive: 8,
+            send: MAX_BURST + 4,
+        };
+        let shared = Depth {
+            receive: 8,
+            send: RIO_SHARED_SENDS,
+        };
+        let last = tx.len().saturating_sub(1);
+        let sockets: Vec<(&UdpSocket, Depth)> = rx
+            .iter()
+            .map(|s| (s, receiving))
+            .chain(
+                tx.iter()
+                    .enumerate()
+                    .map(|(k, s)| (s, if k == last { shared } else { sending })),
+            )
+            .collect();
+        Ok(RioState {
+            queues: Queues::new(&sockets)?,
+            rx: rx.len(),
+            next_keepalive: 0,
+        })
+    }
+}
+
+/// What receiving needs for one tick, worked out once.
+struct RxTick<'a> {
+    rate: u32,
+    encoding: Encoding,
+    now_frame: u64,
+    /// The receive latency, frames.
+    latency: u64,
+    /// The last frame a packet may fill.
+    horizon: u64,
+    /// The receive ring's offset, frames.
+    offset: u64,
+    muted: bool,
+    ring: &'a Ring,
+}
+
+/// Takes a datagram that came on `flow`'s socket from `from`: into the
+/// ring, or counted where it is not used. Returns whether it was the
+/// flow's media (from its source, a media packet of its frames per
+/// packet), used or not.
+fn take(
+    t: &RxTick,
+    flow: &RxFlow,
+    state: &mut RxState,
+    local: &mut Local,
+    scratch: &mut [i32],
+    datagram: &[u8],
+    from: SocketAddrV4,
+) -> bool {
+    if *from.ip() != flow.source {
+        local.recv_errors += 1;
+        return false;
+    }
+    let Ok((header, payload)) = media::parse(datagram) else {
+        local.recv_errors += 1;
+        return false;
+    };
+    let slots = flow.channels.len();
+    let (Ok(frames), Some(first)) = (
+        media::frames(payload, t.encoding, slots),
+        header.frame(t.rate),
+    ) else {
+        local.recv_errors += 1;
+        return false;
+    };
+    if frames != usize::from(flow.frames_per_packet) {
+        local.recv_errors += 1;
+        return false;
+    }
+    if t.muted {
+        // Nothing plays, and nothing counts against the stream: its stamps
+        // may be on another timeline.
+        local.muted_packets += 1;
+        state.expected = None;
+        return true;
+    }
+    let age = t.now_frame.saturating_sub(first);
+    local.max_age = local.max_age.max(age);
+    if age > t.latency {
+        local.late_packets += 1;
+        return true;
+    }
+    let end = first.saturating_add(frames as u64);
+    if end > t.horizon {
+        // Past the frames just cleared: it would land on frames that are
+        // cleared again before they play, or wrap onto frames still to be
+        // played.
+        local.early_packets += 1;
+        return true;
+    }
+    match state.expected {
+        Some(expected) if first > expected => {
+            local.gaps += 1;
+            local.missing += first - expected;
+        }
+        _ => {}
+    }
+    state.expected = Some(state.expected.map_or(end, |e| e.max(end)));
+    let samples = frames * slots;
+    let Some(scratch) = scratch.get_mut(..samples) else {
+        local.recv_errors += 1;
+        return true;
+    };
+    media::decode_samples(
+        t.encoding,
+        &payload[..samples * t.encoding.bytes()],
+        scratch,
+    );
+    for (k, frame) in scratch.chunks_exact(slots).enumerate() {
+        for (s, &channel) in flow.channels.iter().enumerate() {
+            if channel != 0 && usize::from(channel) <= t.ring.channels() {
+                t.ring.set(
+                    first + t.offset + k as u64,
+                    usize::from(channel) - 1,
+                    frame[s],
+                );
+            }
+        }
+    }
+    local.rx_packets += 1;
+    local.rx_bytes += datagram.len() as u64;
+    true
+}
+
+/// Where one flow's packets of a tick go: the ordinary batch and its
+/// socket, or a RIO queue.
+enum Out<'a> {
+    Plain(&'a mut Outbox, &'a UdpSocket),
+    #[cfg(windows)]
+    Rio(&'a mut crate::rio::Queues, usize),
+}
+
+impl Out<'_> {
+    fn slot(&mut self) -> Option<&mut [u8]> {
+        match self {
+            Out::Plain(outbox, _) => outbox.slot(),
+            #[cfg(windows)]
+            Out::Rio(queues, q) => queues.slot(*q),
+        }
+    }
+
+    /// Queues the slot's first `len` bytes for `to` (where a `connected`
+    /// socket sends anyway). Returns whether it was queued.
+    fn push(&mut self, len: usize, to: SocketAddrV4, connected: bool) -> bool {
+        match self {
+            Out::Plain(outbox, _) => {
+                let _ = connected;
+                outbox.push(len, to);
+                true
+            }
+            #[cfg(windows)]
+            Out::Rio(queues, q) => queues.push(*q, len, (!connected).then_some(to)),
+        }
+    }
+
+    /// Sends what was queued; returns how many went.
+    fn send(&mut self, connected: bool) -> usize {
+        match self {
+            Out::Plain(outbox, socket) if connected => outbox.send_connected(socket),
+            Out::Plain(outbox, socket) => outbox.send(socket),
+            #[cfg(windows)]
+            Out::Rio(queues, q) => {
+                let _ = connected;
+                queues.commit(*q)
+            }
+        }
+    }
+}
 
 struct State {
     config: Config,
@@ -500,11 +745,15 @@ struct State {
     /// [`Audio::set_muted`], read once a tick.
     muted: bool,
     local: Local,
+    /// Last, so that the sockets close first ([`crate::rio`]).
+    #[cfg(windows)]
+    rio: Option<RioState>,
 }
 
 /// Counters kept on the thread and published once per tick.
 #[derive(Default)]
 struct Local {
+    keepalives_sent: u64,
     rx_packets: u64,
     late_packets: u64,
     muted_packets: u64,
@@ -585,6 +834,8 @@ impl State {
             cleared: 0,
             muted: false,
             local: Local::default(),
+            #[cfg(windows)]
+            rio: None,
         }
     }
 
@@ -611,6 +862,8 @@ impl State {
             self.take_plan();
             self.receive(now);
             self.send(now);
+            #[cfg(windows)]
+            self.keepalives();
             self.publish();
             deadline += tick;
             if now - deadline > NS || deadline - now > NS {
@@ -739,107 +992,129 @@ impl State {
         ring.clear(self.cleared, ahead);
         self.cleared = ahead;
 
-        let bytes = self.config.encoding.bytes();
+        let t = RxTick {
+            rate,
+            encoding: self.config.encoding,
+            now_frame,
+            latency,
+            horizon,
+            offset,
+            muted: self.muted,
+            ring: &ring,
+        };
+        #[cfg(windows)]
+        if let Some(rio) = &mut self.rio {
+            let (send_errors, receive_errors) = rio.queues.collect();
+            self.local.send_errors += send_errors;
+            self.local.recv_errors += receive_errors;
+        }
         for f in 0..self.plan.rx.len().min(MAX_FLOWS) {
             let flow = &self.plan.rx[f];
-            let Some(socket) = self.rx_sockets.get(flow.socket) else {
-                continue;
-            };
-            let mut heard = 0u64;
-            loop {
-                let n = self.inbox.receive(socket);
-                for i in 0..n {
-                    let (datagram, from) = self.inbox.get(i);
-                    if *from.ip() != flow.source {
-                        self.local.recv_errors += 1;
-                        continue;
-                    }
-                    let Ok((header, payload)) = media::parse(datagram) else {
-                        self.local.recv_errors += 1;
-                        continue;
-                    };
-                    let slots = flow.channels.len();
-                    let (Ok(frames), Some(first)) = (
-                        media::frames(payload, self.config.encoding, slots),
-                        header.frame(rate),
-                    ) else {
-                        self.local.recv_errors += 1;
-                        continue;
-                    };
-                    if frames != usize::from(flow.frames_per_packet) {
-                        self.local.recv_errors += 1;
-                        continue;
-                    }
+            let (state, local, scratch) = (
+                &mut self.rx_state[f],
+                &mut self.local,
+                &mut self.scratch[..],
+            );
+            let (mut heard, mut source) = (0u64, None);
+            let mut on = |datagram: &[u8], from: SocketAddrV4| {
+                if take(&t, flow, state, local, scratch, datagram, from) {
                     heard += 1;
-                    let packed = pack(from);
-                    if let Some(source) = self.shared.sources.get(flow.socket) {
-                        if source.load(Ordering::Relaxed) != packed {
-                            source.store(packed, Ordering::Relaxed);
-                        }
-                    }
-                    if self.muted {
-                        // Nothing plays, and nothing counts against the
-                        // stream: its stamps may be on another timeline.
-                        self.local.muted_packets += 1;
-                        self.rx_state[f].expected = None;
-                        continue;
-                    }
-                    let state = &mut self.rx_state[f];
-                    let age = now_frame.saturating_sub(first);
-                    self.local.max_age = self.local.max_age.max(age);
-                    if age > latency {
-                        self.local.late_packets += 1;
-                        continue;
-                    }
-                    let end = first.saturating_add(frames as u64);
-                    if end > horizon {
-                        // Past the frames just cleared: it would land on
-                        // frames that are cleared again before they play,
-                        // or wrap onto frames still to be played.
-                        self.local.early_packets += 1;
-                        continue;
-                    }
-                    match state.expected {
-                        Some(expected) if first > expected => {
-                            self.local.gaps += 1;
-                            self.local.missing += first - expected;
-                        }
-                        _ => {}
-                    }
-                    state.expected = Some(state.expected.map_or(end, |e| e.max(end)));
-                    let samples = frames * slots;
-                    let Some(scratch) = self.scratch.get_mut(..samples) else {
-                        self.local.recv_errors += 1;
-                        continue;
-                    };
-                    media::decode_samples(
-                        self.config.encoding,
-                        &payload[..samples * bytes],
-                        scratch,
-                    );
-                    for (k, frame) in scratch.chunks_exact(slots).enumerate() {
-                        for (s, &channel) in flow.channels.iter().enumerate() {
-                            if channel != 0 && usize::from(channel) <= ring.channels() {
-                                ring.set(
-                                    first + offset + k as u64,
-                                    usize::from(channel) - 1,
-                                    frame[s],
-                                );
-                            }
-                        }
-                    }
-                    self.local.rx_packets += 1;
-                    self.local.rx_bytes += datagram.len() as u64;
+                    source = Some(from);
                 }
-                if n < 64 {
-                    break;
+            };
+            #[allow(unused_mut, unused_assignments)]
+            let mut done = false;
+            #[cfg(windows)]
+            if let Some(rio) = self.rio.as_mut().filter(|r| flow.socket < r.rx) {
+                while let Some((datagram, from)) = rio.queues.next(flow.socket) {
+                    on(datagram, from);
+                }
+                done = true;
+            }
+            if !done {
+                let Some(socket) = self.rx_sockets.get(flow.socket) else {
+                    continue;
+                };
+                loop {
+                    let n = self.inbox.receive(socket);
+                    for i in 0..n {
+                        let (datagram, from) = self.inbox.get(i);
+                        on(datagram, from);
+                    }
+                    if n < 64 {
+                        break;
+                    }
                 }
             }
-            // One store per socket and tick; only this thread writes it.
+            // At most one store each per socket and tick; only this thread
+            // writes them.
+            if let (Some(from), Some(last)) = (source, self.shared.sources.get(flow.socket)) {
+                let packed = pack(from);
+                if last.load(Ordering::Relaxed) != packed {
+                    last.store(packed, Ordering::Relaxed);
+                }
+            }
             if let Some(count) = self.shared.received.get(flow.socket) {
                 if heard != 0 {
                     count.store(count.load(Ordering::Relaxed) + heard, Ordering::Relaxed);
                 }
+            }
+        }
+        #[cfg(windows)]
+        if let Some(rio) = &mut self.rio {
+            // What came back to the transmit sockets: keepalives.
+            for k in 0..self.tx_sockets.len() {
+                let (mut heard, mut source) = (0u64, None);
+                while let Some((datagram, from)) = rio.queues.next(rio.rx + k) {
+                    if media::is_keepalive(datagram) {
+                        heard += 1;
+                        source = Some(from);
+                    }
+                }
+                if let Some(from) = source {
+                    self.shared.keepalives[k].store(pack(from), Ordering::Relaxed);
+                    let count = &self.shared.keepalives_heard[k];
+                    count.store(count.load(Ordering::Relaxed) + heard, Ordering::Relaxed);
+                }
+            }
+            self.local.recv_errors += rio.queues.recycle();
+        }
+    }
+
+    /// With RIO, the receive flows' keepalives, which nothing else can send
+    /// on these sockets: every [`KEEPALIVE_NS`], from each unicast flow's
+    /// socket to where its media comes from, as the device sends them
+    /// otherwise.
+    #[cfg(windows)]
+    fn keepalives(&mut self) {
+        let Some(rio) = self.rio.as_mut() else {
+            return;
+        };
+        let now = sys::mono_ns();
+        if now < rio.next_keepalive {
+            return;
+        }
+        rio.next_keepalive = now + KEEPALIVE_NS;
+        let keepalive = &media::VIRGIL_KEEPALIVE[..];
+        for flow in self.plan.rx.iter().take(MAX_FLOWS) {
+            if flow.socket >= rio.rx {
+                continue;
+            }
+            let source = self.shared.sources.get(flow.socket);
+            let Some(to) = source.and_then(|s| unpack(s.load(Ordering::Relaxed))) else {
+                continue;
+            };
+            let Some(buf) = rio.queues.slot(flow.socket) else {
+                self.local.send_errors += 1;
+                continue;
+            };
+            buf[..keepalive.len()].copy_from_slice(keepalive);
+            if rio.queues.push(flow.socket, keepalive.len(), Some(to))
+                && rio.queues.commit(flow.socket) == 1
+            {
+                self.local.keepalives_sent += 1;
+            } else {
+                self.local.send_errors += 1;
             }
         }
     }
@@ -882,6 +1157,7 @@ impl State {
             let mut next = next;
             let slots = flow.slots.len();
             let samples = fpp as usize * slots;
+            let connected = self.tx_peers.get(flow.socket) == Some(&Some(flow.destination));
             let Some(socket) = self.tx_sockets.get(flow.socket) else {
                 continue;
             };
@@ -891,10 +1167,16 @@ impl State {
             {
                 continue;
             }
-            let mut burst = 0;
-            let mut len = 0;
+            #[cfg(windows)]
+            let mut out = match self.rio.as_mut() {
+                Some(rio) => Out::Rio(&mut rio.queues, rio.rx + flow.socket),
+                None => Out::Plain(&mut self.outbox, socket),
+            };
+            #[cfg(not(windows))]
+            let mut out = Out::Plain(&mut self.outbox, socket);
+            let (mut burst, mut len, mut queued, mut refused) = (0, 0, 0u64, 0u64);
             while next + fpp <= due && burst < MAX_BURST {
-                let Some(buf) = self.outbox.slot() else {
+                let Some(buf) = out.slot() else {
                     break;
                 };
                 let Some(header) = MediaHeader::from_frame(next, rate) else {
@@ -918,21 +1200,20 @@ impl State {
                 }
                 let n = media::encode_samples(encoding, scratch, &mut buf[at..]);
                 len = at + n * encoding.bytes();
-                self.outbox.push(len, flow.destination);
+                if out.push(len, flow.destination, connected) {
+                    queued += 1;
+                } else {
+                    refused += 1;
+                }
                 next += fpp;
                 burst += 1;
             }
             self.tx_state[f].next = Some(next);
-            let queued = self.outbox.len() as u64;
-            let sent = if self.tx_peers.get(flow.socket) == Some(&Some(flow.destination)) {
-                self.outbox.send_connected(socket)
-            } else {
-                self.outbox.send(socket)
-            } as u64;
+            let sent = out.send(connected) as u64;
             self.local.tx_packets += sent;
             // Every packet of a flow has the same length.
             self.local.tx_bytes += sent * len as u64;
-            self.local.send_errors += queued - sent;
+            self.local.send_errors += queued.saturating_sub(sent) + refused;
         }
     }
 
@@ -946,6 +1227,7 @@ impl State {
             }
         };
         add(&s.rx_packets, &mut l.rx_packets);
+        add(&s.keepalives_sent, &mut l.keepalives_sent);
         add(&s.late_packets, &mut l.late_packets);
         add(&s.muted_packets, &mut l.muted_packets);
         add(&s.early_packets, &mut l.early_packets);

@@ -217,7 +217,9 @@ Nothing had been built or measured on the Pi.
    its own socket. Prototype measured 2026-12-14 (the `rio` example): RIO
    cuts the socket work by 17 to 21 %, still about twice Linux's; most of
    Windows' cost is its stack's work per packet. It does not change
-   latency (a few µs less). Not in the audio path.
+   latency (a few µs less). In the audio path since 2026-12-14, on by
+   default: 16 % less CPU with `load` at 64 and 128 channels (progress.md,
+   "RIO in the audio path"); not yet run against the shop's devices.
 4. macOS: real-time scheduling for the audio thread, an absolute sleep and a
    state folder. Done, compile-only: there is no Mac to run it on.
 5. A Pi build of vd-virgil. Done: the library built for the Pi on Windows,

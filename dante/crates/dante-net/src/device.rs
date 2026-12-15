@@ -107,6 +107,11 @@ pub struct AudioSettings {
     /// The receive ring to use instead of one of the device's own, with
     /// `rx` channels.
     pub rx_ring: Option<Arc<Ring>>,
+    /// Windows: media through registered I/O (RIO, [`crate::rio`]) where
+    /// the system has it, which takes a fifth less processor time than
+    /// ordinary sockets and adds no latency (`docs/progress.md`, "RIO
+    /// prototype on Windows"). Ignored elsewhere.
+    pub registered_io: bool,
 }
 
 impl Default for AudioSettings {
@@ -126,6 +131,7 @@ impl Default for AudioSettings {
             tx_ring_offset: 0,
             rx_ring_offset: 0,
             rx_ring_follows_latency: false,
+            registered_io: true,
         }
     }
 }
@@ -367,8 +373,12 @@ pub struct Device {
     receiver: receive::Receiver,
     browser: Browser,
     audio: Audio,
-    /// Clones of the receive sockets, to send keepalives from.
+    /// Clones of the receive sockets, to send keepalives from; none with
+    /// RIO, whose sockets cannot be cloned: the audio thread sends them.
     rx_sockets: Vec<UdpSocket>,
+    /// With RIO, how many keepalives the audio thread had taken from each
+    /// transmit socket at the last look, and had sent.
+    rio_heard: Option<(Vec<u64>, u64)>,
     rx_ports: Vec<u16>,
     /// Clones of the sockets multicast flows are received on, after the
     /// unicast ones in the audio thread's pool, and the group each has
@@ -453,11 +463,39 @@ fn group_receiver(port: u16) -> io::Result<UdpSocket> {
     Ok(socket)
 }
 
+/// Whether the device's media goes through RIO.
+fn registered_io(settings: &AudioSettings) -> bool {
+    #[cfg(windows)]
+    return settings.registered_io && crate::rio::available();
+    #[cfg(not(windows))]
+    {
+        let _ = settings;
+        false
+    }
+}
+
+/// A media socket on `interface`, any port; with `registered`, one for
+/// RIO.
+fn media_udp(what: &str, interface: Ipv4Addr, registered: bool) -> io::Result<UdpSocket> {
+    #[cfg(windows)]
+    if registered {
+        let socket = crate::rio::socket()
+            .and_then(|s| {
+                s.bind(&SocketAddrV4::new(interface, 0).into())?;
+                Ok(s)
+            })
+            .map_err(|e| io::Error::new(e.kind(), format!("{what} port on {interface}: {e}")))?;
+        return Ok(socket.into());
+    }
+    let _ = registered;
+    udp(what, interface, 0)
+}
+
 /// The socket multicast flows are sent from: on `interface`, IP TTL 32 and
 /// DSCP 46 as the AVIO's multicast audio (`docs/protocol-facts.md`
 /// section 5). Windows sets DSCP only by QoS policy and may ignore it.
-fn multicast_sender(interface: Ipv4Addr) -> io::Result<UdpSocket> {
-    let socket = udp("multicast media", interface, 0)?;
+fn multicast_sender(interface: Ipv4Addr, registered: bool) -> io::Result<UdpSocket> {
+    let socket = media_udp("multicast media", interface, registered)?;
     let s = socket2::SockRef::from(&socket);
     s.set_multicast_if_v4(&interface)?;
     s.set_multicast_ttl_v4(32)?;
@@ -687,26 +725,32 @@ impl Device {
         // apart by their source port and send keepalives back to it
         // (`docs/protocol-facts.md` section 5). Transmit flow k uses
         // socket k - 1.
+        let rio = registered_io(&config.audio);
         let mut tx_sockets = (0..config.audio.max_tx_flows)
-            .map(|_| udp("media", config.interface, 0))
+            .map(|_| media_udp("media", config.interface, rio))
             .collect::<io::Result<Vec<_>>>()?;
         // Multicast flows share one more: receivers find them by group and
         // port, not by where they come from.
         let multicast_socket = tx_sockets.len();
-        tx_sockets.push(multicast_sender(config.interface)?);
+        tx_sockets.push(multicast_sender(config.interface, rio)?);
+        // RIO sockets cannot be cloned: then the audio thread takes the
+        // keepalives and sends ours.
         let tx_clones = tx_sockets
             .iter()
+            .filter(|_| !rio)
             .map(UdpSocket::try_clone)
             .collect::<io::Result<Vec<_>>>()?;
         let mut rx_sockets = Vec::new();
         let mut rx_ports = Vec::new();
         for _ in 0..config.rx.min(MAX_RX_FLOWS) {
-            let socket = udp("media", config.interface, 0)?;
+            let socket = media_udp("media", config.interface, rio)?;
             rx_ports.push(socket.local_addr()?.port());
             rx_sockets.push(socket);
         }
+        let rio_rx = rio.then_some(rx_sockets.len());
         let rx_clones = rx_sockets
             .iter()
+            .filter(|_| !rio)
             .map(UdpSocket::try_clone)
             .collect::<io::Result<Vec<_>>>()?;
         // Without the port (another program holding it alone), multicast
@@ -803,7 +847,9 @@ impl Device {
         } else {
             (None, None)
         };
-        threads.push(keepalives_in(tx_clones, to, stop.clone())?);
+        if !rio {
+            threads.push(keepalives_in(tx_clones, to, stop.clone())?);
+        }
 
         let settings = &config.audio;
         let ring = |lent: &Option<Arc<Ring>>, channels: u16| match lent {
@@ -831,6 +877,7 @@ impl Device {
                 realtime: settings.realtime,
                 tx_ring_offset: settings.tx_ring_offset,
                 rx_ring_offset: rx_ring_offset(settings, control.rx_latency_ns),
+                registered_io: rio_rx,
             },
             tx_sockets,
             rx_sockets,
@@ -884,6 +931,7 @@ impl Device {
             browser: Browser::new(seed ^ 0x5EED),
             audio,
             rx_sockets: rx_clones,
+            rio_heard: rio.then(|| (vec![0; multicast_socket + 1], 0)),
             rx_ports,
             group_sockets,
             multicast_socket,
@@ -1381,12 +1429,40 @@ impl Device {
         }
     }
 
-    /// Sends each receive flow's keepalive to where its media comes from.
+    /// Sends each receive flow's keepalive to where its media comes from;
+    /// with RIO, counts those the audio thread sent and hands on those it
+    /// took.
     fn keepalives(&mut self, now: u64) {
         if now < self.next_keepalive {
             return;
         }
         self.next_keepalive = now + KEEPALIVE_INTERVAL;
+        if let Some((seen, sent)) = &mut self.rio_heard {
+            let shared = self.audio.shared();
+            let total = shared.stats.keepalives_sent.load(Ordering::Relaxed);
+            self.stats.keepalives_sent += total - *sent;
+            *sent = total;
+            for (k, seen) in seen.iter_mut().enumerate() {
+                let count = shared.keepalives_heard[k].load(Ordering::Relaxed);
+                if count == *seen {
+                    continue;
+                }
+                let new = count - *seen;
+                *seen = count;
+                let Some(from) = audio::unpack(shared.keepalives[k].load(Ordering::Relaxed)) else {
+                    continue;
+                };
+                if self.transmitter.heard(
+                    now,
+                    from.ip().octets(),
+                    from.port(),
+                    media::VIRGIL_KEEPALIVE,
+                ) {
+                    self.stats.keepalives_heard += new;
+                }
+            }
+            return;
+        }
         let sources = &self.audio.shared().sources;
         // Not to multicast flows: nobody set them up for us.
         for flow in self.receiver.flows().iter().filter(|f| f.group.is_none()) {

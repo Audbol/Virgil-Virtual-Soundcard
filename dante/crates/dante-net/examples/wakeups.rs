@@ -48,6 +48,7 @@ fn main() {
             realtime: realtime.then_some(60),
             tx_ring_offset: 0,
             rx_ring_offset: 0,
+            registered_io: None,
         },
         Vec::new(),
         Vec::new(),

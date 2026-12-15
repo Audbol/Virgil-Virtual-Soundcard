@@ -9,4 +9,6 @@ pub mod audio;
 pub mod clock;
 pub mod device;
 pub mod mdns;
+#[cfg(windows)]
+pub mod rio;
 pub mod sys;

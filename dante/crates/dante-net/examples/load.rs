@@ -6,7 +6,7 @@
 //! flow, each flow on its own socket each way, 32 frames a packet, 48 kHz
 //! 24-bit, a 1 ms tick and real-time scheduling.
 //!
-//!     cargo run --release -p dante-net --example load -- [CH] [SECS] [--no-realtime] [--no-send]
+//!     cargo run --release -p dante-net --example load -- [CH] [SECS] [--no-realtime] [--no-send] [--no-rio]
 //!
 //! CH defaults to 64 and SECS to 30. It prints the CPU time of the whole
 //! process (both threads, user and kernel; one device's share is half) as a
@@ -15,7 +15,9 @@
 //! Windows also gets its tick-sampled process times, as a check. Then the
 //! packets each way and anything lost, late or refused, so a run that did
 //! not carry its audio shows. `--no-send` plans the receive flows but
-//! sends nothing: what waiting on the empty receive sockets costs.
+//! sends nothing: what waiting on the empty receive sockets costs. On
+//! Windows the sockets are RIO's where the system has it, as a device's
+//! are; `--no-rio` makes them ordinary.
 
 #[path = "common/cpu.rs"]
 mod cpu;
@@ -43,14 +45,15 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let realtime = !args.iter().any(|a| a == "--no-realtime");
     let send = !args.iter().any(|a| a == "--no-send");
+    let rio = !args.iter().any(|a| a == "--no-rio") && rio_available();
     let mut numbers = args.iter().filter_map(|a| a.parse::<u64>().ok());
     let channels = numbers.next().unwrap_or(64).clamp(1, 1024) as usize;
     let secs = numbers.next().unwrap_or(30).max(1);
     let flows = channels.div_ceil(SLOTS);
 
     let clock = Arc::new(MediaClock::new());
-    let (mut a, a_rx) = side(channels, flows, &clock, realtime);
-    let (mut b, b_rx) = side(channels, flows, &clock, realtime);
+    let (mut a, a_rx) = side(channels, flows, &clock, realtime, rio);
+    let (mut b, b_rx) = side(channels, flows, &clock, realtime, rio);
     a.set_plan(plan(channels, &b_rx, send));
     b.set_plan(plan(channels, &a_rx, send));
     std::thread::sleep(Duration::from_secs(SETTLE_SECS));
@@ -78,10 +81,11 @@ fn main() {
         (total as f64 / elapsed).round() as u64
     };
     println!(
-        "{} {}, {channels} ch each way, {flows} flows each way{}, {secs} s, real-time {}",
+        "{} {}, {channels} ch each way, {flows} flows each way{}, {secs} s, {}, real-time {}",
         std::env::consts::OS,
         std::env::consts::ARCH,
         if send { "" } else { " (nothing sent)" },
+        if rio { "RIO" } else { "ordinary sockets" },
         match granted {
             [Some(true), Some(true)] => "granted",
             _ if !realtime => "not asked",
@@ -121,8 +125,9 @@ fn side(
     flows: usize,
     clock: &Arc<MediaClock>,
     realtime: bool,
+    rio: bool,
 ) -> (Audio, Vec<SocketAddrV4>) {
-    let bind = || UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).expect("a socket on 127.0.0.1");
+    let bind = || socket(rio);
     let tx: Vec<UdpSocket> = (0..flows).map(|_| bind()).collect();
     let rx: Vec<UdpSocket> = (0..flows).map(|_| bind()).collect();
     let addresses = rx
@@ -144,12 +149,34 @@ fn side(
             realtime: realtime.then_some(60),
             tx_ring_offset: 0,
             rx_ring_offset: 0,
+            registered_io: rio.then_some(flows),
         },
         tx,
         rx,
     )
     .expect("audio thread");
     (audio, addresses)
+}
+
+/// Whether RIO can be used here.
+fn rio_available() -> bool {
+    #[cfg(windows)]
+    return dante_net::rio::available();
+    #[cfg(not(windows))]
+    false
+}
+
+/// A socket on 127.0.0.1, any port; with `rio`, one for RIO.
+fn socket(rio: bool) -> UdpSocket {
+    let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0);
+    #[cfg(windows)]
+    if rio {
+        let socket = dante_net::rio::socket().expect("a RIO socket");
+        socket.bind(&address.into()).expect("a socket on 127.0.0.1");
+        return socket.into();
+    }
+    let _ = rio;
+    UdpSocket::bind(address).expect("a socket on 127.0.0.1")
 }
 
 /// Every channel to the other side, flow k from socket k to its socket k;

@@ -263,6 +263,56 @@ median / 99 % / 99.9 %:
 - In the device a packet waits for the receiver's next 1 ms tick anyway, so
   a few µs either way do not change what latency it can run at.
 
+### RIO in the audio path (2026-12-14)
+
+On Windows the device's media now goes through RIO where the system has it
+(`crates/dante-net/src/rio.rs`, new; `AudioSettings::registered_io`, on by
+default; `VIRGIL_DANTE_NO_RIO` in the environment turns it off in the C
+interface). The audio thread owns one registered buffer and one completion
+queue over every unicast receive socket and every transmit socket, the
+multicast sender included (an address with each packet). The group sockets
+stay ordinary.
+
+Two things the prototype did not show, found by the module's tests:
+
+- A RIO socket cannot be cloned (`WSAENOTSOCK`), and `send_to` on it fails.
+  So the control thread no longer sends the receive flows' keepalives or
+  reads what comes back to the transmit sockets: the audio thread sends the
+  keepalives every 250 ms through RIO, takes those that come back, and
+  publishes, per transmit socket, where the last came from and how many
+  came; the control thread hands them to the transmitter as before.
+  Without RIO nothing changes.
+- A datagram that comes while none of a socket's receive buffers is posted
+  is lost, where an ordinary socket would hold it. Each receive socket has
+  48 buffers, posted again every tick once a sixth wait, so at least 40 are
+  posted: 26 ms of one flow for a thread that wakes late.
+
+The receive path's per-packet work is one function now (`take`) for both
+ways; the send path writes into an `Out` that is the old batch or a RIO
+queue.
+
+Before and after with `load` (now with RIO sockets on Windows where the
+system has them; `--no-rio` for ordinary ones), same PC, Windows 11, 20 s
+runs in turns: the build before this change, this one, and this one with
+`--no-rio`. Whole process (both ends), % of one core:
+
+| | 64 ch each way | 128 ch each way | 64 ch, nothing sent |
+|---|---|---|---|
+| before | 33.0, 32.6, 32.9, 32.0, 31.8 % | 59.6, 60.0 % | 3.8 % |
+| after, RIO | **27.9, 26.9, 27.1, 27.0, 27.1 %** | **50.7, 49.8 %** | **1.8 %** |
+| after, `--no-rio` | 33.2, 31.6 % | 59.2, 59.1 % | 3.9 % |
+
+- RIO takes 16 % off the audio thread's whole cost: per device 16.2 to
+  13.6 % of a core at 64 channels each way, 29.9 to 25.1 % at 128, and
+  half of what waiting on empty sockets cost.
+- Without RIO the reworked thread costs what it did.
+- Every run carried every packet. Some runs of both builds had a few late
+  packets a second (and as many gaps), with wake-ups up to 2 ms late: this
+  PC's scheduling.
+
+Not run yet: a device with RIO on the shop's network (a RIO socket's
+multicast send and the keepalives with an AVIO).
+
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
 ### Shop check 7w: Dante Controller and our 0x3200 (Elite1, 2026-12-14 17:26, run remotely)

@@ -375,6 +375,17 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     settings.clock = media.clone();
     settings.tx_ring = Some(tx_ring);
     settings.rx_ring = Some(rx_ring);
+    // Windows: RIO, unless `VIRGIL_DANTE_NO_RIO` is set, a way back to
+    // ordinary sockets should a system misbehave with it.
+    if std::env::var_os("VIRGIL_DANTE_NO_RIO").is_some() {
+        settings.registered_io = false;
+        if cfg!(windows) {
+            log.say(
+                WARNING,
+                "virgil-dante: media through ordinary sockets (VIRGIL_DANTE_NO_RIO)",
+            );
+        }
+    }
 
     // The caller's clock estimate, on ours, before audio starts.
     {
