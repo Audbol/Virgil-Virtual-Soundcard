@@ -15,9 +15,23 @@ use crate::Error;
 
 /// UDP port multicast flows go to: the AVIO's and released Virgil's [cap].
 pub const MULTICAST_PORT: u16 = 4321;
-/// Frames per packet of a multicast flow when the request leaves it to the
-/// device: the AVIO's and released Virgil's (16) [cap].
+/// Frames per packet of a multicast flow at 44.1 and 48 kHz when the
+/// request leaves it to the device: the AVIO's and released Virgil's (16)
+/// [cap].
 pub const MULTICAST_FPP: u16 = 16;
+
+/// Frames per packet of a multicast flow at `sample_rate` when the request
+/// leaves it to the device: [`MULTICAST_FPP`] at 44.1 and 48 kHz, twice
+/// that at 88.2 and 96 kHz, as AVIO-DAI2 sends its own (16 at 44.1 and
+/// 48 kHz, 32 at 96 kHz, `docs/protocol-facts.md` section 4): about a
+/// third of a millisecond at every rate, and half the packets at 96 kHz.
+pub const fn multicast_frames_per_packet(sample_rate: u32) -> u16 {
+    if sample_rate > 48_000 {
+        2 * MULTICAST_FPP
+    } else {
+        MULTICAST_FPP
+    }
+}
 /// Transmit flow numbers, 1 to this: what 0x1000 reports (Virgil's form).
 pub const TX_FLOW_NUMBERS: u16 = 64;
 /// The answer to a 0x2201 we refuse: 0x0030, the answer Dante Controller got
@@ -90,12 +104,13 @@ impl Control {
     }
 
     /// Makes multicast flow `flow` of `channels` (restoring it from a
-    /// file): the device's format, [`MULTICAST_FPP`], a group from
+    /// file): the device's format, [`multicast_frames_per_packet`], a group from
     /// [`multicast_group`] that no other flow here uses. Refused
     /// ([`Error::BadValue`]) as a 0x2201 would be.
     pub fn add_multicast(&mut self, flow: u16, channels: &[u16]) -> Result<(), Error> {
         self.check_flow(flow, channels)?;
-        self.push_multicast(flow, PERSISTENT, channels, None, MULTICAST_FPP);
+        let fpp = multicast_frames_per_packet(self.format.sample_rate);
+        self.push_multicast(flow, PERSISTENT, channels, None, fpp);
         Ok(())
     }
 
@@ -200,7 +215,7 @@ impl Control {
         let address = request.addresses().next();
         let format = self.format;
         let frames_per_packet = match request.frames_per_packet {
-            0 => MULTICAST_FPP,
+            0 => multicast_frames_per_packet(format.sample_rate),
             n if (self.fpp.min..=self.fpp.max).contains(&n) => n,
             _ => return reply(out, header, REFUSED_FLOW),
         };

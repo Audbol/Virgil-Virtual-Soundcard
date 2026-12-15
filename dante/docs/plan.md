@@ -282,7 +282,10 @@ every rate; the bench's `sine` example is fixed at 48 kHz.
 4. Frames per packet and latency at each rate as those devices have them.
    DVS at 96 kHz asks for 60 frames and sends 48; the AVIOs ask for 32 at
    96 and 44.1 kHz and multicast 16 at 44.1 kHz; our multicast flows
-   send 16 frames at every rate (6,000 packets a second at 96 kHz).
+   send 16 frames at every rate (6,000 packets a second at 96 kHz). Done
+   2026-12-15: the AVIO advertises and multicasts 16 at 44.1 and 48 kHz
+   and 32 at 96 kHz; our multicast flows now do the same (bench at 96 kHz:
+   sender CPU 15.2 to 9.7 %); unicast and latency already matched.
 5. Dante Controller's sample-rate menu on vd-virgil: what it reads and
    sends (recorded on the AVIOs: 0x0081 to port 8700, answered by 0x0080
    on 8702, `docs/protocol-facts.md` section 7), and a C-interface event

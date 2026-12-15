@@ -1087,6 +1087,15 @@ and n slots:
   2,756 a second) [cap] `results/elite1-2026-12-15-check-9/` (gitignored:
   the shop PC's other traffic is in it; `media-*.pcapng` of runs 135622
   and 143044).
+* **What they advertise at each rate.** AVIO-DAI2 (firmware 4.2.4.1)
+  published `fpp=32,32` in its chan TXT and `fpp=32` in its bund TXT at
+  96 kHz, `fpp=16,16` and `fpp=16` at 44.1 kHz (as at 48 kHz, above), with
+  `latency_ns=1000000` at every rate [cap] `results/elite1-2026-12-15-check-9/`
+  (`control-*.pcapng` of runs 135622 at 96 kHz and 141713, 143044 at
+  44.1 kHz). So its packets last about a third of a millisecond at every
+  rate: 16 frames at 44.1 and 48 kHz, 32 at 96 kHz. Dante Virtual
+  Soundcard at 96 kHz published `fpp=48,48` and `latency_ns=6000000` [cap]
+  `results/home-2026-12-15-check-9/` (gitignored, as above).
 
 ### Allocate reply
 

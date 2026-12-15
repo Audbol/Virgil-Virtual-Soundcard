@@ -588,6 +588,26 @@ fn dante_controller_makes_and_deletes_a_multicast_flow() {
 }
 
 #[test]
+fn multicast_frames_per_packet_follow_the_rate() {
+    // As AVIO-DAI2 sends its own: 16 frames at 44.1 and 48 kHz, 32 at
+    // 88.2 and 96 kHz (`docs/protocol-facts.md` section 4).
+    for (rate, fpp) in [(44_100, 16), (48_000, 16), (88_200, 32), (96_000, 32)] {
+        assert_eq!(multicast_frames_per_packet(rate), fpp);
+        let mut c = device(2, 2);
+        c.format.sample_rate = rate;
+        // Dante Controller leaves it to the device (0 in its 0x2201).
+        assert_eq!(
+            status_of(&ask(&mut c, &DC_CREATE_FLOW).unwrap()),
+            status::SUCCESS
+        );
+        // A flow restored from the routes file.
+        c.add_multicast(3, &[2]).unwrap();
+        let fpps: Vec<u16> = c.multicast().iter().map(|f| f.frames_per_packet).collect();
+        assert_eq!(fpps, [fpp, fpp], "{rate} Hz");
+    }
+}
+
+#[test]
 fn multicast_flows_refused() {
     use crate::arc::flows;
     let mut c = device(2, 2);

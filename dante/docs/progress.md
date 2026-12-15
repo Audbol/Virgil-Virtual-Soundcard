@@ -177,6 +177,46 @@ failure.
 Step 5 is done on our side; Virgil restarting at the rate it is given is
 M13.
 
+### Step 4: frames per packet at each rate (2026-12-15)
+
+What the devices use, from the check 9 recordings (`docs/protocol-facts.md`
+section 4, "What they advertise at each rate"):
+
+| | 44.1 kHz | 48 kHz | 96 kHz |
+|---|---|---|---|
+| AVIO-DAI2, advertised and multicast | 16 | 16 | 32 |
+| AVIOs asking us (we advertise 32) | 32 | 32 | 32 |
+| Dante Virtual Soundcard | | | advertises 48, sends 48, asks 60 |
+| Released Virgil, advertised | 32 | 32 | 32 |
+| Ours before: advertised / multicast | 32 / 16 | 32 / 16 | 32 / 16 |
+
+Unicast already matched: we advertise 32 at every rate as released Virgil
+does (the AVIO's own number at 96 kHz), ask a transmitter for what it
+advertises, and accept up to 48 frames at 44.1 and 48 kHz and 96 at 88.2
+and 96 kHz (DVS's 60). Latency is Virgil's setting at every rate (the AVIO
+says 1 ms at all of them, DVS 6 ms). Our multicast flows did not match:
+16 frames at every rate, 6,000 packets a second at 96 kHz where the AVIO
+sends 3,000. Now `multicast_frames_per_packet(rate)` gives 16 at 44.1 and
+48 kHz and 32 at 88.2 and 96 kHz, for flows Dante Controller leaves to the
+device and for flows restored from the routes file; the bund TXT follows.
+
+The netns bench at 96 kHz (WSL2, one run each, same session): two `sine`
+devices, vd-a's 32 transmit channels in four 8-channel multicast flows
+made over ARC as Dante Controller makes them, vd-b receiving all 32 and
+checking every sample; CPU over 20 s once vd-b had moved to the flows
+(script: the session's scratchpad `mc96-bench.sh`, from the M7 bench's).
+
+| | Before (16 frames) | After (32 frames) |
+|---|---|---|
+| vd-a CPU (sending) | 15.2 % | 9.7 % |
+| vd-b CPU (receiving) | 8.0 % | 6.9 % |
+| Packets on port 4321 | about 23,700 a second, 393 bytes | about 11,900 a second, 777 bytes |
+| vd-b's check | 0 wrong | 0 wrong |
+
+The late packets and gaps vd-b counted came while it moved from unicast to
+the multicast flows (489 late before, with a stall over 2 ms; 4 after).
+44.1 and 48 kHz are unchanged.
+
 ## M8: Raspberry Pi 4 and Windows/macOS (done, 2026-12-15)
 
 ### Where M8 stood

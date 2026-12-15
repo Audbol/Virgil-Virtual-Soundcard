@@ -23,7 +23,8 @@ use crate::Error;
 
 mod multicast;
 pub use multicast::{
-    multicast_group, MulticastFlow, MULTICAST_FPP, MULTICAST_PORT, REFUSED_FLOW, TX_FLOW_NUMBERS,
+    multicast_frames_per_packet, multicast_group, MulticastFlow, MULTICAST_FPP, MULTICAST_PORT,
+    REFUSED_FLOW, TX_FLOW_NUMBERS,
 };
 
 /// Longest device or channel name, in characters.
