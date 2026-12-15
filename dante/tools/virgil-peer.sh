@@ -47,7 +47,7 @@ run() {
 [device]
 name = virgil-$side
 interface = eth0
-sample_rate = 48000
+sample_rate = ${RATE:-48000}
 tx_channels = $tx
 rx_channels = $rx
 latency_us = 4000

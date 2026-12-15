@@ -645,6 +645,8 @@ fn record<'a>(
     let mut device = discovery::Device::new(control.name(), control.id(), MAKER, MAKER, channels);
     device.arc_port = config.arc_port;
     device.cmc_port = config.cmc_port;
+    // The chan and bund TXT `rate`.
+    device.rate = config.audio.sample_rate;
     device.latency_ns = control.latency_ns();
     device.bundles = bundles;
     device
@@ -685,6 +687,14 @@ impl Device {
         let invalid = |what: String| io::Error::new(io::ErrorKind::InvalidInput, what);
         let mut control = Control::new(&config.name, config.id, config.tx, config.rx)
             .map_err(|_| invalid(format!("bad device name {:?}", config.name)))?;
+        let rate = config.audio.sample_rate;
+        if !matches!(rate, 44_100 | 48_000 | 88_200 | 96_000) {
+            return Err(invalid(format!(
+                "sample rate {rate} Hz: 44100, 48000, 88200 or 96000"
+            )));
+        }
+        // What controllers read in the channel pages.
+        control.format.sample_rate = rate;
         for (n, name) in (1..).zip(&config.tx_names) {
             if !name.is_empty() && control.set_tx_name(n, name).is_err() {
                 return Err(invalid(format!(
@@ -2165,6 +2175,25 @@ impl Drop for Device {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_records_carry_the_devices_sample_rate() {
+        let mut config = Config::new(Ipv4Addr::LOCALHOST, "vd", 2, 2);
+        config.audio.sample_rate = 96_000;
+        let control = Control::new("vd", config.id, 2, 2).unwrap();
+        let record = record(&config, &control, &[], &[]);
+        assert_eq!(record.rate, 96_000);
+        let txt = record.chan_txt(1, true).unwrap();
+        assert!(txt.windows(10).any(|w| w == b"rate=96000"));
+    }
+
+    #[test]
+    fn a_rate_dante_does_not_use_is_refused() {
+        let mut config = Config::new(Ipv4Addr::LOCALHOST, "vd", 2, 2);
+        config.audio.sample_rate = 22_050;
+        let e = Device::start(config).err().unwrap();
+        assert_eq!(e.kind(), io::ErrorKind::InvalidInput);
+    }
 
     #[test]
     fn the_ring_offset_follows_the_latency_as_virgil_rounds() {

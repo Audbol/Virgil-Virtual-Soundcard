@@ -261,10 +261,33 @@ everything here has run at 48 kHz only.
   setup and advertisements.
 - Dante Controller's sample-rate menu on our device.
 
+Where it stood at the start (2026-12-15): the rate is already a parameter
+from the C interface (`sample_rate`: 44100, 48000, 88200 or 96000) to the
+media timestamps, the ring offsets, the TXT `rate` and the flow records,
+but nothing has run at any rate but 48 kHz; frames per packet are 32 at
+every rate; the bench's `sine` example is fixed at 48 kHz.
+
+1. The bench at every rate: `sine --rate`, two of our devices both ways at
+   44.1, 88.2 and 96 kHz.
+2. Released Virgil at each rate on the bench: what it sends and asks for
+   at those rates [vcap].
+3. Real Audinate devices at other rates: Dante Virtual Soundcard at home
+   (the owner sets its rate and drives its PC; vd-virgil both ways with it)
+   and an AVIO at the shop (Dante Controller sets 96 and 44.1 kHz): media
+   timestamps, frames per packet, TXT records, flow requests, and what a
+   receiver at another rate does with a flow.
+4. Frames per packet and latency at each rate as those devices have them.
+5. Dante Controller's sample-rate menu on vd-virgil: what it reads and
+   sends (recorded on an AVIO or DVS first), and a C-interface event that
+   tells Virgil to change its rate (Virgil's side of it in M13).
+6. A flow at a rate other than the device's: refused as Dante devices
+   refuse it.
+
 Acceptance:
 
 - Each rate both ways on the bench, against released Virgil, and with an
-  AVIO at the shop.
+  AVIO at the shop; Dante Virtual Soundcard at home at one rate other than
+  48 kHz.
 
 ### M10: Gaps with Dante Controller and devices
 

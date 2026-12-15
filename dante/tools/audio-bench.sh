@@ -18,7 +18,9 @@
 #   and once the player stops it sends only dither. Sets up Virgil's ALSA
 #   configuration (its setup-alsa.sh) if ~/.asoundrc lacks it.
 # SECS is at least 20. CPU is measured from /proc over the middle of the
-# run. Results go to results/audio-<mode>-<time>/.
+# run. Results go to results/audio-<mode>-<time>/. RATE=44100, 48000 (the
+# default), 88200 or 96000 runs every device, Virgil and its ALSA player at
+# that sample rate.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 ROOT=$PWD
@@ -27,6 +29,7 @@ CH=$2
 SECS=$3
 shift 3
 VERSION=${VERSION:-0.8.7}
+export RATE=${RATE:-48000}
 OUT=$ROOT/results/audio-$MODE-$(date +%Y%m%d-%H%M%S)
 mkdir -p "$OUT"
 cargo build -q --release -p dante-net --examples
@@ -59,9 +62,9 @@ cpu_over() {
 
 case $MODE in
 pair)
-  ip netns exec vd-a "$BIN/sine" "$@" 10.77.0.1 vd-a "$CH" "$CH" "$SECS" > "$OUT/a.log" 2>&1 &
+  ip netns exec vd-a "$BIN/sine" --rate "$RATE" "$@" 10.77.0.1 vd-a "$CH" "$CH" "$SECS" > "$OUT/a.log" 2>&1 &
   A=$!
-  ip netns exec vd-b "$BIN/sine" "$@" 10.77.0.2 vd-b "$CH" "$CH" "$SECS" > "$OUT/b.log" 2>&1 &
+  ip netns exec vd-b "$BIN/sine" --rate "$RATE" "$@" 10.77.0.2 vd-b "$CH" "$CH" "$SECS" > "$OUT/b.log" 2>&1 &
   B=$!
   PIDS+=("$A" "$B")
   sleep 3
@@ -80,7 +83,7 @@ virgil)
   tools/virgil-peer.sh run b "$CH" "$CH" leader > "$OUT/virgil.log" 2>&1 &
   PIDS+=("$!")
   sleep 6
-  ip netns exec vd-a "$BIN/sine" "$@" 10.77.0.1 vd-a "$CH" "$CH" "$SECS" > "$OUT/a.log" 2>&1 &
+  ip netns exec vd-a "$BIN/sine" --rate "$RATE" "$@" 10.77.0.1 vd-a "$CH" "$CH" "$SECS" > "$OUT/a.log" 2>&1 &
   A=$!
   PIDS+=("$A")
   sleep 3

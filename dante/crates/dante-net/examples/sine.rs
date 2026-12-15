@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
+//!   sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -36,7 +36,9 @@
 //! +1, +2 and +3 ms, SECS seconds each, round and round: to see how a
 //! receiver reports the timing (its heartbeat's flow latency).
 //! `--slots N` asks transmitters for N channels per flow (default 8, as
-//! released Virgil asks).
+//! released Virgil asks). `--rate HZ` runs the device at 44100, 48000
+//! (the default), 88200 or 96000 Hz; the sines are in samples, so their
+//! pitch follows the rate.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -52,7 +54,6 @@ use dante_proto::conmon::{self, Query};
 use dante_proto::receive::subscription;
 use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
 
-const RATE: u32 = 48_000;
 /// `--sweep SECS` steps the send delay through these, µs, SECS each.
 const SWEEP_US: [i64; 6] = [-3000, -1000, 0, 1000, 2000, 3000];
 
@@ -100,11 +101,17 @@ fn trace_line(t: &Trace, at: f32) -> String {
     )
 }
 
-fn generate(ring: Arc<Ring>, delay_ns: i64, stop: Arc<AtomicBool>, clock: Arc<MediaClock>) {
+fn generate(
+    ring: Arc<Ring>,
+    rate: u32,
+    delay_ns: i64,
+    stop: Arc<AtomicBool>,
+    clock: Arc<MediaClock>,
+) {
     let tables: Vec<Vec<i32>> = (1..=ring.channels()).map(table).collect();
-    let mut written = frame_of(clock.now() - delay_ns, RATE);
+    let mut written = frame_of(clock.now() - delay_ns, rate);
     while !stop.load(Ordering::Relaxed) {
-        let until = frame_of(clock.now() - delay_ns + LEAD_NS, RATE);
+        let until = frame_of(clock.now() - delay_ns + LEAD_NS, rate);
         // Far ahead or behind (the clock moved to PTP time): start again.
         if until > written + ring.frames() / 2 || until + ring.frames() / 2 < written {
             written = until - ring.frames() / 4;
@@ -238,9 +245,16 @@ fn main() {
     let sweep = value("--sweep").filter(|&s| s > 0);
     let speed = value("--speed").unwrap_or(0);
     let slots = value("--slots");
+    let rate = match value("--rate").unwrap_or(48_000) {
+        r @ (44_100 | 48_000 | 88_200 | 96_000) => r as u32,
+        r => {
+            eprintln!("sine: --rate {r}: 44100, 48000, 88200 or 96000");
+            std::process::exit(2);
+        }
+    };
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -249,6 +263,7 @@ fn main() {
     let secs: u64 = args[4].parse().unwrap();
 
     let mut config = Config::new(interface, &args[1], tx, rx);
+    config.audio.sample_rate = rate;
     config.audio.tick_ns = tick_us * 1000;
     if let Some(n) = slots {
         config.audio.flow_slots = u16::try_from(n).expect("--slots: 1 to 65535");
@@ -287,7 +302,7 @@ fn main() {
     let stop = Arc::new(AtomicBool::new(false));
     let generator = sine.then(|| {
         let (ring, stop, clock) = (device.tx_ring().clone(), stop.clone(), device.clock());
-        std::thread::spawn(move || generate(ring, send_delay_ns, stop, clock))
+        std::thread::spawn(move || generate(ring, rate, send_delay_ns, stop, clock))
     });
 
     // Any channel number a source may have: its channel NN is checked
@@ -315,7 +330,7 @@ fn main() {
     }
     let stats_line = |d: &Device, c: &Check, t: u64| {
         let s = d.audio_stats();
-        let ms = |frames: u64| frames as f64 * 1000.0 / f64::from(RATE);
+        let ms = |frames: u64| frames as f64 * 1000.0 / f64::from(rate);
         format!(
             "{t:>4} s  send_delay {} us  tx {} rx {} late {} gaps {} missing {} recv_err {} send_err {}  age {:.2} ms  lag {:.2} ms (>1 ms {}, >2 ms {})  ka out {} in {}  check {} near {} wrong {} silent {} other {}  {}",
             d.send_delay_ns() / 1000,
@@ -350,15 +365,15 @@ fn main() {
                 let _ = writeln!(file, "{}", trace_line(&t, start.elapsed().as_secs_f32()));
             }
         }
-        let now = frame_of(clock.now() - latency_ns - 2_000_000, RATE);
-        if checked == 0 || now + u64::from(RATE) < checked {
+        let now = frame_of(clock.now() - latency_ns - 2_000_000, rate);
+        if checked == 0 || now + u64::from(rate) < checked {
             checked = now;
         }
         for (n, slot) in device.control.rx().iter().enumerate() {
             let receiving = matches!(slot.status, subscription::DYNAMIC | subscription::STATIC);
             locks[n] = match (receiving, locks[n]) {
                 // Once its flow runs, plus a moment to settle.
-                (true, Lock::Off) => Lock::Searching(now + u64::from(RATE) / 10),
+                (true, Lock::Off) => Lock::Searching(now + u64::from(rate) / 10),
                 (true, lock) => lock,
                 (false, _) => Lock::Off,
             };

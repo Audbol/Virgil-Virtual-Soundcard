@@ -13,9 +13,10 @@ counts the samples that break it.
 import array
 import ctypes
 import math
+import os
 import sys
 
-RATE = 48000
+RATE = int(os.environ.get("RATE", "48000"))
 S32_LE, RW_INTERLEAVED = 10, 3
 asound = ctypes.CDLL("libasound.so.2")
 asound.snd_strerror.restype = ctypes.c_char_p

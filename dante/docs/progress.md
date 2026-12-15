@@ -3,6 +3,51 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M9: Sample rates (started 2026-12-15)
+
+### Where M9 stood
+
+The sample rate was already a parameter from the C interface (44.1, 48,
+88.2 or 96 kHz) to the media timestamps, ring offsets and flow records,
+but nothing had run at any rate but 48 kHz, and the bench's `sine` was
+fixed at 48 kHz.
+
+### The bench at every rate (2026-12-15)
+
+`sine --rate HZ`; `RATE=HZ tools/audio-bench.sh` runs every device,
+released Virgil and its ALSA player at that rate. WSL2 netns bench, 8
+channels each way, 30 s, 1 ms tick, 4 ms receive latency.
+
+Two of our devices (`pair 8 30`), both ways:
+
+| Rate | Samples checked (one side) | Late, gaps, wrong, silent | CPU per device | Oldest packet (median of seconds) |
+|---|---|---|---|---|
+| 44.1 kHz | 9.2 M | 0, 0, 0, 0 | 4.6 % | 2.8 ms |
+| 48 kHz | 10.0 M | 0, 0, 0, 0 | 5.4 % | 2.4 ms |
+| 88.2 kHz | 18.4 M | 0, 0, 0, 0 | 5.6 % | 2.4 ms |
+| 96 kHz | 20.1 M | 0, 0, 0, 0 | 6.0 % | 2.2 ms |
+
+A first 96 kHz run had 3 gaps each way where one device woke over 2 ms
+late three times (the oldest packet 7.7 ms against the 4 ms latency); the
+rerun and the 48 kHz control right after were clean.
+
+Released Virgil 0.8.7 at the same rate as us (`virgil 8 30`): it played
+our sines exactly on 8 of 8 channels at 44.1, 48, 88.2 and 96 kHz. Its
+sines to us were right in every second its ALSA player played (seconds 5
+to 18): no wrong or silent samples, about a quarter one 24-bit step off
+(its dither), the same at all four rates; after the player stops it sends
+only dither, which the totals count as wrong and silent alike at every
+rate.
+
+Found and fixed: at 96 kHz our chan and bund TXT still said `rate=48000`
+and the channel pages Dante Controller reads said 48 kHz. Both now carry
+the device's rate, and a rate other than 44.1, 48, 88.2 or 96 kHz is
+refused at start. Released Virgil had taken the flow regardless; its own
+records and packets at 96 kHz are in `docs/protocol-facts.md` section 5.
+
+Next: Dante Virtual Soundcard at home and an AVIO at the shop at other
+rates (step 3).
+
 ## M8: Raspberry Pi 4 and Windows/macOS (done, 2026-12-15)
 
 ### Where M8 stood

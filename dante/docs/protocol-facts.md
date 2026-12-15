@@ -1204,8 +1204,18 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 |---|---|---|
 | 0 | 1 | discriminator = 2 |
 | 1 | 4 | seconds (PTP time) |
-| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`). **NEEDS CAPTURE** to confirm at 44.1/96 kHz |
+| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`); released Virgil's at 96 kHz too [vcap]. **NEEDS CAPTURE** of a Dante device at 44.1/88.2/96 kHz |
 | 9 | ... | interleaved PCM, big-endian, 16/24/32-bit, frames × channels |
+
+* Released Virgil 0.8.7 at 96 kHz (`sample_rate = 96000`), on the bench
+  with our device at 96 kHz [vcap] `captures/virgil-0.8.7/virgil-0.8.7-m9-96k.pcap`:
+  its chan TXT says `rate=96000`, `fpp=32,2`, `latency_ns=4000000`,
+  `enc=24`, `pcm=3 e`, as at 48 kHz but the rate; its 0x0100 flow
+  request carries 96000 at offset 12 (section 4); its media packets hold
+  32 frames (3,000 a second) and their sub-second count runs from 0 to
+  95,999, each packet 32 after the one before across the second. It took
+  our 96 kHz flow while our chan TXT still said `rate=48000` (since fixed),
+  so it does not check the rate it is offered.
 
 * Multicast flows use the same packets. AVIOAI2-61b6ac's flow of CH1 to
   239.255.34.207 port 4321 (its bund TXT `p.0`): from UDP port 61440, IP TTL
