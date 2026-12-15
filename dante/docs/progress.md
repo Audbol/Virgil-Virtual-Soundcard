@@ -194,6 +194,56 @@ No change. The late packets came in single runs on both sides, with the
 receiver's thread waking more than 2 ms late at those moments (7 times in
 the 2240 run, between 14 and 26 s): WSL's scheduling, not the change.
 
+### RIO prototype on Windows (2026-12-14)
+
+The `rio` example (`crates/dante-net/examples/rio.rs`, new) runs only the
+socket work of `load`'s shape: two threads in one process send each other
+FLOWS flows on 127.0.0.1, a socket per flow each way, 777-byte packets,
+1500 a second a flow, a 1 ms tick, real-time scheduling, and counts CPU as
+`load` does (its counter now in `examples/common/cpu.rs`). Three ways:
+
+- plain: the audio thread's `Outbox` and `Inbox` as they are (on Windows a
+  call per packet, and a `recv_from` per socket a tick that finds nothing);
+- poll: plain with one `WSAPoll` over the receive sockets a tick, reading
+  only those with something waiting;
+- RIO: one registered buffer and one polled completion queue a thread, a
+  request queue per socket, each socket's sends committed with one call a
+  tick, used receive buffers posted again in batches and committed once
+  fewer than half of 16 are waiting. Reading the completion queue needs no
+  system call.
+
+The RIO declarations follow the Windows SDK headers. Its request queues
+reserve room in the completion queue for their receives and sends, so the
+completion queue is sized for both (`RIOCreateRequestQueue` refused with
+WSAENOBUFS otherwise), and RIO sockets refuse the non-blocking switch, which
+they do not need. Every run carried every packet with no errors.
+
+Same PC, Windows 11, then WSL2, runs in turns, 15 to 20 s each. Whole
+process (both ends, both ends' kernel work on loopback), % of one core, and
+CPU per packet sent or received:
+
+| | 64 ch each way | 128 ch each way | 64 ch, nothing sent | 128 ch, nothing sent |
+|---|---|---|---|---|
+| Windows, plain | 26.6, 26.7, 27.1 % (5.5 to 5.6 µs) | 48.8, 48.9, 48.9 % (5.1 µs) | 3.3, 3.5 % | 4.9, 5.0 % |
+| Windows, poll | 27.1 % (5.6 µs) | 50.9 % (5.3 µs) | 3.2 % | 3.7 % |
+| Windows, RIO | **21.1, 22.3, 22.5 %** (4.4 to 4.7 µs) | **40.1, 40.2, 40.4 %** (4.2 µs) | **1.2, 1.3 %** | **1.2, 1.2 %** |
+| Linux (WSL2), plain: `sendmmsg`, `recvmmsg` | 11.6 % (2.4 µs) | 19.1 % (2.0 µs) | 3.5 % | 4.8 % |
+
+- RIO cuts the socket work by 17 to 21 %: about 2.5 points of a core per
+  device at 64 channels each way, 4.3 at 128.
+- About 40 % of that is waiting on empty sockets, which RIO makes free (1.2 %
+  is the tick's wake-ups alone). The rest is the work per packet: net of
+  waiting, 4.9 µs plain against 4.3 µs with RIO, and 1.7 µs on Linux.
+- `WSAPoll` does not help: the poll costs about what the empty reads did.
+- What is left is the Windows stack's own work per packet, which neither
+  way changes. On loopback the process pays for both ends; on a network
+  adapter part of the receive work runs elsewhere.
+- In the audio path RIO would take every socket the audio thread uses
+  (unicast receive and send, the multicast send socket with an address per
+  packet, the group sockets), and the control thread sends keepalives on
+  the receive sockets, which was not tried on a RIO socket. Not done: the
+  user's call.
+
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 
 ### Shop check 7w: Dante Controller and our 0x3200 (Elite1, 2026-12-14 17:26, run remotely)
