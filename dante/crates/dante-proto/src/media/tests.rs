@@ -5,7 +5,9 @@ use crate::testutil::torture;
 fn keepalive() {
     assert!(is_keepalive(b"KEEPALIVE\0"));
     assert!(is_keepalive(b""));
-    assert!(!is_keepalive(b"KEEPALIVE"));
+    // Dante Virtual Soundcard's, without the NUL.
+    assert!(is_keepalive(b"KEEPALIVE"));
+    assert!(!is_keepalive(b"KEEPALIV"));
     assert!(!is_keepalive(b"KEEPALIVE\0\0"));
 }
 

@@ -645,6 +645,8 @@ fn record<'a>(
     let mut device = discovery::Device::new(control.name(), control.id(), MAKER, MAKER, channels);
     device.arc_port = config.arc_port;
     device.cmc_port = config.cmc_port;
+    // The dbc SRV port, where subscribers send flow requests.
+    device.dbc_port = config.flow_port;
     // The chan and bund TXT `rate`.
     device.rate = config.audio.sample_rate;
     device.latency_ns = control.latency_ns();
@@ -2177,12 +2179,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_records_carry_the_devices_sample_rate() {
+    fn the_records_carry_the_devices_sample_rate_and_ports() {
         let mut config = Config::new(Ipv4Addr::LOCALHOST, "vd", 2, 2);
         config.audio.sample_rate = 96_000;
+        // Virgil's other ports, when other Dante software holds 8800.
+        (config.arc_port, config.cmc_port, config.flow_port) = (24_440, 24_441, 24_442);
         let control = Control::new("vd", config.id, 2, 2).unwrap();
         let record = record(&config, &control, &[], &[]);
         assert_eq!(record.rate, 96_000);
+        assert_eq!(
+            (record.arc_port, record.cmc_port, record.dbc_port),
+            (24_440, 24_441, 24_442)
+        );
         let txt = record.chan_txt(1, true).unwrap();
         assert!(txt.windows(10).any(|w| w == b"rate=96000"));
     }

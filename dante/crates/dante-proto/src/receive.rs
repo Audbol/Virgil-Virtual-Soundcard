@@ -696,14 +696,15 @@ impl Receiver {
 
     /// What to ask a transmitter advertising `advertised` for: that, when
     /// it is within what a flow of up to [`Config::slots`] slots can carry
-    /// (`ceil(rate × 62.5 µs)` to `min(48, (1472 − 9) / (slots × bytes))`,
+    /// (`ceil(rate × 62.5 µs)` to `min(max, (1472 − 9) / (slots × bytes))`,
     /// the transmitter's own limits in `docs/protocol-facts.md` section 4),
     /// else the configured number.
     fn frames_per_packet(&self, advertised: Option<u16>) -> u16 {
         let minimum = (u64::from(self.config.sample_rate) * 62_500).div_ceil(1_000_000_000);
         let frame = usize::from(self.config.slots.max(1)) * self.config.encoding.bytes();
-        let maximum = ((transmit::MAX_PAYLOAD - media::HEADER_LEN) / frame)
-            .min(usize::from(transmit::MAX_FRAMES_PER_PACKET));
+        let maximum = ((transmit::MAX_PAYLOAD - media::HEADER_LEN) / frame).min(usize::from(
+            transmit::max_frames_per_packet(self.config.sample_rate),
+        ));
         match advertised {
             Some(f) if u64::from(f) >= minimum.max(1) && usize::from(f) <= maximum => f,
             _ => self.config.frames_per_packet,

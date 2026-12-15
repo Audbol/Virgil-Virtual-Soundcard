@@ -181,6 +181,18 @@ fn frames_per_packet_range() {
 }
 
 #[test]
+fn frames_per_packet_range_at_96_khz() {
+    let mut c = config(64);
+    c.sample_rate = 96_000;
+    // Dante Virtual Soundcard at 96 kHz asks for 4 slots of 60 frames.
+    assert_eq!(c.frames_per_packet(4), 6..=96);
+    // (1472 - 9) / (8 × 3) = 60.
+    assert_eq!(c.frames_per_packet(8), 6..=60);
+    c.sample_rate = 44_100;
+    assert_eq!(c.frames_per_packet(4), 3..=48);
+}
+
+#[test]
 fn stop_and_remap() {
     let mut tx = Transmitter::new(config(8));
     let reply = answer(&mut tx, 0, &request(&[1, 2], 32, TO));

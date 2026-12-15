@@ -45,8 +45,42 @@ the device's rate, and a rate other than 44.1, 48, 88.2 or 96 kHz is
 refused at start. Released Virgil had taken the flow regardless; its own
 records and packets at 96 kHz are in `docs/protocol-facts.md` section 5.
 
-Next: Dante Virtual Soundcard at home and an AVIO at the shop at other
-rates (step 3).
+### Home check 9: Dante Virtual Soundcard at 96 kHz (2026-12-15)
+
+The kit (`-PtpLeader -Rate 96000`, run unattended while Claude drove
+Dante Controller on this PC) against DVS on the household PC, set to
+96 kHz by its owner. Three bugs of ours came out, each fixed, rebuilt and
+run again:
+
+1. Our dbc SRV record said 4455 while vd-virgil listened on 24442: this PC
+   runs Dante Controller, so Virgil moves to its other ports, and the
+   record never followed (the shop's Elite1 kept 4455). DVS's requests
+   went unanswered ("Flow creation in progress").
+2. DVS asks for 60 frames per packet at 96 kHz; we allowed at most 48
+   and refused (0x03F0). Now up to 96 at 88.2 and 96 kHz.
+3. DVS's keepalive is `KEEPALIVE` without the NUL; we ended each flow
+   after its 5 s grace ("No audio data").
+
+Then, all at 96 kHz:
+
+- vd-virgil TX 1 and TX 2 to DVS: "Connected (unicast)", 1,600 packets
+  a second of 60 frames for 20 s without a break, 250 and 500 Hz at
+  -23 dBFS on the wire.
+- DVS TX 01 and 02 to vd-virgil RX 1 and RX 2: "Connected (unicast)",
+  48-frame packets. Something on the household PC passes DVS's inputs to
+  its outputs, so the kit heard its own TX 1 and TX 2 come back: steady,
+  0 gaps, 28.67 ms round trip.
+- A multicast flow of TX 3 and TX 4 to DVS 03 and 04: "Connected
+  (multicast)", 750 and 1000 Hz right on the wire (16 frames per
+  packet).
+- Dante Controller's Device Config shows no sample rate for vd-virgil
+  ("does not support sample rate configuration"): step 5.
+
+The recordings and the kit's results are in the gitignored
+`results/home-2026-12-15-check-9/`; the facts are in
+`docs/protocol-facts.md` sections 4 and 5.
+
+Next: an AVIO at the shop at 96 and 44.1 kHz (the rest of step 3).
 
 ## M8: Raspberry Pi 4 and Windows/macOS (done, 2026-12-15)
 

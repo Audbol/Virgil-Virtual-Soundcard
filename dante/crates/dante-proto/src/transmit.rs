@@ -19,8 +19,21 @@ use crate::media::{self, Encoding};
 
 /// Largest media payload a flow may need, bytes [na].
 pub const MAX_PAYLOAD: usize = 1472;
-/// Most frames per packet [na].
+/// Most frames per packet at 44.1 and 48 kHz [na]; see
+/// [`max_frames_per_packet`] for the other rates.
 pub const MAX_FRAMES_PER_PACKET: u16 = 48;
+
+/// Most frames per packet at `sample_rate`: [`MAX_FRAMES_PER_PACKET`] at
+/// 44.1 and 48 kHz, twice that at 88.2 and 96 kHz (1 ms at 96 kHz, ours:
+/// Dante Virtual Soundcard at 96 kHz asks for 60, `docs/protocol-facts.md`
+/// section 4).
+pub const fn max_frames_per_packet(sample_rate: u32) -> u16 {
+    if sample_rate > 48_000 {
+        2 * MAX_FRAMES_PER_PACKET
+    } else {
+        MAX_FRAMES_PER_PACKET
+    }
+}
 /// How long a new flow may go without a keepalive, ms [na].
 pub const KEEPALIVE_GRACE: u64 = 5_000;
 /// How long a flow may go between keepalives, ms [na].
@@ -43,12 +56,13 @@ pub struct Config {
 
 impl Config {
     /// The frames per packet a flow of `slots` slots may ask for:
-    /// `ceil(rate × 62.5 µs)` to `min(48, (1472 − 9) / (slots × bytes))`.
+    /// `ceil(rate × 62.5 µs)` to `min(max, (1472 − 9) / (slots × bytes))`,
+    /// max from [`max_frames_per_packet`].
     pub fn frames_per_packet(&self, slots: usize) -> core::ops::RangeInclusive<u16> {
         let minimum = (u64::from(self.sample_rate) * 62_500).div_ceil(1_000_000_000);
         let frame = slots.max(1) * self.encoding.bytes();
-        let maximum =
-            ((MAX_PAYLOAD - media::HEADER_LEN) / frame).min(usize::from(MAX_FRAMES_PER_PACKET));
+        let maximum = ((MAX_PAYLOAD - media::HEADER_LEN) / frame)
+            .min(usize::from(max_frames_per_packet(self.sample_rate)));
         (minimum.max(1) as u16)..=(maximum as u16)
     }
 }
@@ -318,7 +332,7 @@ impl Transmitter {
             || slots.is_empty()
             || slots.len() > usize::from(self.config.max_slots)
             || slots.iter().any(|&c| c > self.config.channels)
-            || !(1..=MAX_FRAMES_PER_PACKET).contains(&frames_per_packet)
+            || !(1..=max_frames_per_packet(self.config.sample_rate)).contains(&frames_per_packet)
         {
             return false;
         }

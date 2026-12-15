@@ -1070,6 +1070,15 @@ and n slots:
   (`minimum_frames_per_packet`, `maximum_frames_per_packet`,
   `default_flow_capacity`, `maximum_media_payload_bytes` 1472),
   `endpoint_control/mod.rs` (`MAXIMUM_TRANSMIT_FRAMES_PER_PACKET` = 48).
+* Dante Virtual Soundcard at 96 kHz, subscribing to two of vd-virgil's
+  channels, sends its 0x0100 request to the port of vd-virgil's
+  `_netaudio-dbc._udp` SRV record, not to 4455: while that record still
+  said 4455 and vd-virgil listened on 24442 (Virgil's other ports), the
+  requests went unanswered to 4455 and Dante Controller showed "Flow
+  creation in progress". The request: rate 96000 at offset 12, 24 bits,
+  one interface, 4 slots (TX 1, TX 2, 0, 0) and **60 frames per packet**
+  (0.625 ms) in the parameter block; it repeats every 5 s while refused
+  (0x03F0, when we allowed at most 48) or unanswered [cap] `results/home-2026-12-15-check-9/` (gitignored: it holds a household PC's packets).
 
 ### Allocate reply
 
@@ -1204,7 +1213,7 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 |---|---|---|
 | 0 | 1 | discriminator = 2 |
 | 1 | 4 | seconds (PTP time) |
-| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`); released Virgil's at 96 kHz too [vcap]. **NEEDS CAPTURE** of a Dante device at 44.1/88.2/96 kHz |
+| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`); released Virgil's at 96 kHz too [vcap], and Dante Virtual Soundcard's at 96 kHz [cap] (below). **NEEDS CAPTURE** of a Dante device at 44.1/88.2 kHz |
 | 9 | ... | interleaved PCM, big-endian, 16/24/32-bit, frames × channels |
 
 * Released Virgil 0.8.7 at 96 kHz (`sample_rate = 96000`), on the bench
@@ -1216,6 +1225,10 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
   95,999, each packet 32 after the one before across the second. It took
   our 96 kHz flow while our chan TXT still said `rate=48000` (since fixed),
   so it does not check the rate it is offered.
+* Dante Virtual Soundcard at 96 kHz sending vd-virgil two channels: 48
+  frames per packet (297-byte payload), 2,000 packets a second, the
+  sub-second count running 0 to 95,999, each packet 48 after the one
+  before; media time about 2 ms behind arrival [cap] `results/home-2026-12-15-check-9/` (gitignored: it holds a household PC's packets).
 
 * Multicast flows use the same packets. AVIOAI2-61b6ac's flow of CH1 to
   239.255.34.207 port 4321 (its bund TXT `p.0`): from UDP port 61440, IP TTL
@@ -1235,6 +1248,10 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 
 * **Reverse keepalive**: the receiver sends `KEEPALIVE\0` (10 bytes) back to the
   sender. An empty datagram is also accepted [na] `native_audio/mod.rs`.
+* **Dante Virtual Soundcard sends `KEEPALIVE` without the NUL** (9 bytes),
+  every 250 ms, from its media port to the flow's source port. Our
+  transmitter, which took only the 10-byte form, ended each flow at its
+  5 s grace and DVS showed "No audio data" [cap] `results/home-2026-12-15-check-9/` (gitignored: it holds a household PC's packets).
 * An AVIO receiving a flow sends the empty form: a UDP datagram with no
   payload from its media port to the flow's source port, 69 in 20.02 s
   [cap] `captures/owner-shop/elite1-2026-12-09-run2-keepalives.pcapng`.

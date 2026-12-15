@@ -28,10 +28,17 @@ pub const MAX_DATAGRAM: usize = 65_507;
 /// The reverse keepalive released Virgil 0.8.7 sends [vcap].
 pub const VIRGIL_KEEPALIVE: &[u8; 2] = &[0x13, 0x37];
 
+/// The reverse keepalive Dante Virtual Soundcard sends: `KEEPALIVE` without
+/// the NUL, every 250 ms [cap].
+pub const DVS_KEEPALIVE: &[u8; 9] = b"KEEPALIVE";
+
 /// Whether a datagram is a reverse keepalive: `KEEPALIVE\0` or empty [na],
-/// or Virgil's two bytes [vcap].
+/// Dante Virtual Soundcard's `KEEPALIVE` [cap] or Virgil's two bytes [vcap].
 pub fn is_keepalive(datagram: &[u8]) -> bool {
-    datagram.is_empty() || datagram == KEEPALIVE || datagram == VIRGIL_KEEPALIVE
+    datagram.is_empty()
+        || datagram == KEEPALIVE
+        || datagram == DVS_KEEPALIVE
+        || datagram == VIRGIL_KEEPALIVE
 }
 
 /// The media header: the media time of the packet's first frame.

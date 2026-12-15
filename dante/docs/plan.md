@@ -277,6 +277,8 @@ every rate; the bench's `sine` example is fixed at 48 kHz.
    timestamps, frames per packet, TXT records, flow requests, and what a
    receiver at another rate does with a flow.
 4. Frames per packet and latency at each rate as those devices have them.
+   DVS at 96 kHz asks for 60 frames and sends 48; our multicast flows
+   still send 16 frames at 96 kHz (6,000 packets a second).
 5. Dante Controller's sample-rate menu on vd-virgil: what it reads and
    sends (recorded on an AVIO or DVS first), and a C-interface event that
    tells Virgil to change its rate (Virgil's side of it in M13).

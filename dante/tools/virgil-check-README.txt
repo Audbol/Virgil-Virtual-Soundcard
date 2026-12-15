@@ -71,6 +71,9 @@ Options (in an administrator PowerShell, in this folder):
   ... -PtpLeader                vd-virgil leads the clock when nothing else
                                 does (a network with only Dante Virtual
                                 Soundcard, which can only follow)
+  ... -Rate 96000               vd-virgil runs at 44100, 48000 (the
+                                default), 88200 or 96000 Hz; set the
+                                other devices to the same rate first
 
 Files: virgild.exe (Virgil's daemon, built on virgil-dante), vd_tone.exe
 (the test signal and listener), virgil-check.ps1 (this test), run.cmd.

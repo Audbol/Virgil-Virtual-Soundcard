@@ -49,7 +49,11 @@ param(
     # Lets vd-virgil lead the PTP clock when no leader is heard (Virgil's
     # [ptp] master_capable), for a network without one: a home network with
     # only Dante Virtual Soundcard, which is "Follower Only".
-    [switch]$PtpLeader
+    [switch]$PtpLeader,
+    # The sample rate vd-virgil runs at (Virgil's [device] sample_rate). Set
+    # the other devices to the same rate in Dante Controller or Dante
+    # Virtual Soundcard first.
+    [ValidateSet(44100, 48000, 88200, 96000)] [int]$Rate = 48000
 )
 
 $ErrorActionPreference = 'Continue'
@@ -214,7 +218,7 @@ function Write-Config {
         "name = `"$Name`"",
         "interface = `"$ip`"",
         "shm_name = `"$($env:VIRGIL_SHM_NAME)`"",
-        'sample_rate = 48000',
+        "sample_rate = $Rate",
         "tx_channels = $Channels",
         "rx_channels = $Channels",
         'control_port = 8481'
