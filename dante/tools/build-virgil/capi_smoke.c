@@ -51,6 +51,10 @@ static void on_rename(int is_tx, uint32_t index, const char* name) {
   renames++;
 }
 
+static void on_rate(uint32_t sample_rate) {
+  printf("Dante Controller asks for %u Hz\n", (unsigned)sample_rate);
+}
+
 enum { FRAMES = 16384, CH = 2 };
 static int32_t tx_ring[FRAMES * CH], rx_ring[FRAMES * CH];
 
@@ -67,6 +71,8 @@ int main(int argc, char** argv) {
   vg_dante_set_clock_master(NULL);
   vg_dante_set_rename_callback(on_rename);
   vg_dante_set_rename_callback(NULL);
+  vg_dante_set_rate_callback(on_rate);
+  vg_dante_set_rate_callback(NULL);
   CHECK(vg_dante_channel_name(1, 0, buf, sizeof buf) == 0);
   memset(&rx, 0xff, sizeof rx);
   vg_dante_rx_stats(&rx);
@@ -111,6 +117,7 @@ int main(int argc, char** argv) {
     c.rx_latency_ns = 2000000;
     if (argc > 3) c.alt_port = (uint16_t)atoi(argv[3]);
     vg_dante_set_rename_callback(on_rename);
+    vg_dante_set_rate_callback(on_rate);
     vg_dante_set_clock_master(leader);
     dev = vg_dante_start(&c);
     CHECK(dev != NULL);
@@ -136,6 +143,7 @@ int main(int argc, char** argv) {
            (unsigned long long)rx.gaps, (unsigned long long)tx.late_wakeups,
            (unsigned long long)tx.running_wakeups);
     vg_dante_set_rename_callback(NULL);
+    vg_dante_set_rate_callback(NULL);
     vg_dante_set_clock_master(NULL);
     vg_dante_stop(dev);
     /* The ports are free again: a second start works. */

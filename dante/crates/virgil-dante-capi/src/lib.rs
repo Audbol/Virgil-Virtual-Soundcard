@@ -99,6 +99,7 @@ pub struct VgDanteTxStats {
 }
 
 type RenameFn = unsafe extern "C" fn(c_int, u32, *const c_char);
+type RateFn = unsafe extern "C" fn(u32);
 type LogFn = unsafe extern "C" fn(c_int, *const c_char);
 
 /// How long the device thread runs between looks at the clock leader and
@@ -115,6 +116,8 @@ const VIRGIL_MAX_LATENCY_NS: u32 = 200_000_000;
 /// The rename callback. Held while it runs, so clearing it waits for a
 /// rename in flight, as Virgil expects (`src/daemon/engine.cpp`, `stop`).
 static RENAME: Mutex<Option<RenameFn>> = Mutex::new(None);
+/// The sample-rate callback, held while it runs like the rename callback.
+static RATE: Mutex<Option<RateFn>> = Mutex::new(None);
 /// Why the last start failed.
 static LAST_ERROR: Mutex<Option<CString>> = Mutex::new(None);
 /// The version `vg_dante_set_version` gave, for the next start.
@@ -354,6 +357,8 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
         identity.firmware = conmon::version(major, minor, patch);
     }
     config.identity = identity;
+    // Device Config offers every rate only when Virgil can change to one.
+    config.rate_settable = lock(&RATE).is_some();
     // SAFETY: as the caller promises.
     config.tx_names = unsafe { names(c.tx_names, tx, true, log) };
     // SAFETY: as the caller promises.
@@ -796,6 +801,9 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
                 latency = true;
                 log.say(INFO, &latency_message(&device));
             }
+            if let Event::SampleRate(rate) = event {
+                rate_asked(&device, rate, log);
+            }
             renamed(&mut device, live, event);
         }
         if let Some(kept) = &mut kept {
@@ -848,6 +856,21 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
 }
 
 /// What the log says when a controller sets the latency.
+/// Tells Virgil that Dante Controller asked for `rate`.
+fn rate_asked(device: &Device, rate: u32, log: Log) {
+    log.say(
+        INFO,
+        &format!(
+            "virgil-dante: Dante Controller asks for {rate} Hz (running at {} Hz)",
+            device.control.format.sample_rate
+        ),
+    );
+    if let Some(callback) = *lock(&RATE) {
+        // SAFETY: the callback takes the rate in Hz.
+        unsafe { callback(rate) };
+    }
+}
+
 fn latency_message(device: &Device) -> String {
     format!(
         "virgil-dante: a controller set the latency to {} us: received audio now goes into Virgil's ring that long after its stamps ({} frames), and our channels ask their receivers for it",
@@ -1063,6 +1086,15 @@ fn uuid_of(id: [u8; 8]) -> [u8; 6] {
 #[no_mangle]
 pub extern "C" fn vg_dante_set_rename_callback(cb: Option<RenameFn>) {
     guard((), || *lock(&RENAME) = cb);
+}
+
+/// Called from the device thread when Dante Controller asks for another
+/// sample rate (Device Config): the rate in Hz, one of 44100, 48000, 88200
+/// and 96000. Set it before `vg_dante_start`: only then does Device Config
+/// offer the rates. NULL removes it, after any call in flight returns.
+#[no_mangle]
+pub extern "C" fn vg_dante_set_rate_callback(cb: Option<RateFn>) {
+    guard((), || *lock(&RATE) = cb);
 }
 
 /// Current name of a channel of the running device into `buf` (`len`

@@ -1,0 +1,102 @@
+# Our bench device (crates/dante-net/examples/device.rs --trace --ports 24450) on the owner's PC, 2026-12-15, three runs:
+# the control-port requests and the rate events only (ARC and other hosts' mDNS lines removed).
+
+## Run 1, --rate-menu. 1.26 s: Dante software on this PC (port 8700) reads the device, 0x0081 and 0x0083 included.
+## 29.99 s on: our own test packets in Dante Controller's captured layout (96000 twice, 48000, encoding 16, 12345; queries and 88200; 48000).
+device vd-rate (2 x 2) on 192.168.1.65, id e0d55ee2391b0001
+ARC port 4440, cmc port 24450, control port 24451 (other Dante software holds the standard ports)
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 5c 4e 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x00c1, 32 bytes, MakeModel, answered on 8702
+           ff ff 00 20 5c 4f 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 c1 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 5c 50 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0013, 40 bytes, Interface, answered on 8702
+           ff ff 00 28 5c 51 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 13 00 00 00 64 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0021, 92 bytes, Clock, not answered
+           ff ff 00 5c 5c 52 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 21 00 00 00 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x00c1, 32 bytes, MakeModel, answered on 8702
+           ff ff 00 20 5c 53 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 c1 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 5c 54 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0081, 40 bytes, SampleRate, answered on 8702
+           ff ff 00 28 5c 55 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 81 00 00 00 64 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0013, 40 bytes, Interface, answered on 8702
+           ff ff 00 28 5c 56 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 13 00 00 00 64 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0083, 40 bytes, Encoding, answered on 8702
+           ff ff 00 28 5c 57 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 83 00 00 00 64 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x00c1, 32 bytes, MakeModel, answered on 8702
+           ff ff 00 20 5c 58 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 c1 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0021, 92 bytes, Clock, not answered
+           ff ff 00 5c 5c 59 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 21 00 00 00 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0081, 40 bytes, SampleRate, answered on 8702
+           ff ff 00 28 5c 5a 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 81 00 00 00 64 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0083, 40 bytes, Encoding, answered on 8702
+           ff ff 00 28 5c 5b 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 83 00 00 00 64 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0013, 40 bytes, Interface, answered on 8702
+           ff ff 00 28 5c 5c 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 13 00 00 00 64 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0021, 92 bytes, Clock, not answered
+           ff ff 00 5c 5c 5d 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 21 00 00 00 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0081, 40 bytes, SampleRate, answered on 8702
+           ff ff 00 28 5c 5e 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 81 00 00 00 64 00 00 00 00 00 00 00 00
+   1.26 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0083, 40 bytes, Encoding, answered on 8702
+           ff ff 00 28 5c 5f 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 83 00 00 00 64 00 00 00 00 00 00 00 00
+  29.99 s  control from 192.168.1.65:61229: revision 0x0734 operation 0x0081, 40 bytes, SampleRate(96000), answered on 8702
+           ff ff 00 28 00 01 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 81 00 00 00 64 00 00 00 01 00 01 77 00
+  29.99 s  sample rate 96000 Hz asked for (running at 48000 Hz)
+  30.49 s  control from 192.168.1.65:61229: revision 0x0734 operation 0x0081, 40 bytes, SampleRate(96000), answered on 8702
+           ff ff 00 28 00 02 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 81 00 00 00 64 00 00 00 01 00 01 77 00
+  30.99 s  control from 192.168.1.65:61229: revision 0x0734 operation 0x0081, 40 bytes, SampleRate(48000), answered on 8702
+           ff ff 00 28 00 03 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 81 00 00 00 64 00 00 00 01 00 00 bb 80
+  30.99 s  sample rate 48000 Hz asked for (running at 48000 Hz)
+  31.53 s  control from 192.168.1.65:61229: revision 0x0734 operation 0x0083, 40 bytes, Encoding(16), answered on 8702
+           ff ff 00 28 00 04 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 83 00 00 00 64 00 00 00 01 00 00 00 10
+  32.03 s  control from 192.168.1.65:61229: revision 0x0734 operation 0x0081, 40 bytes, SampleRate(12345), answered on 8702
+           ff ff 00 28 00 05 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 81 00 00 00 64 00 00 00 01 00 00 30 39
+  44.57 s  control from 192.168.1.65:52747: revision 0x0734 operation 0x0081, 40 bytes, SampleRate, answered on 8702
+           ff ff 00 28 00 09 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 81 00 00 00 64 00 00 00 00 00 00 00 00
+  45.33 s  control from 192.168.1.65:52747: revision 0x0734 operation 0x0083, 40 bytes, Encoding, answered on 8702
+           ff ff 00 28 00 09 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 83 00 00 00 64 00 00 00 00 00 00 00 00
+  46.08 s  control from 192.168.1.65:52747: revision 0x0734 operation 0x0081, 40 bytes, SampleRate(88200), answered on 8702
+           ff ff 00 28 00 09 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 81 00 00 00 64 00 00 00 01 00 01 58 88
+  46.08 s  sample rate 88200 Hz asked for (running at 48000 Hz)
+  46.33 s  control from 192.168.1.65:52747: revision 0x0734 operation 0x0081, 40 bytes, SampleRate, answered on 8702
+           ff ff 00 28 00 09 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 81 00 00 00 64 00 00 00 00 00 00 00 00
+ 190.45 s  control from 192.168.1.65:63546: revision 0x0734 operation 0x0081, 40 bytes, SampleRate(48000), answered on 8702
+           ff ff 00 28 00 0a 1b 28 ac e2 d3 16 38 24 00 00 41 75 64 69 6e 61 74 65 07 34 00 81 00 00 00 64 00 00 00 01 00 00 bb 80
+ 190.45 s  sample rate 48000 Hz asked for (running at 48000 Hz)
+
+## Run 2, --rate-menu. 60.84 s: Dante Controller's Device Config, Sample Rate 96k, confirmed with Yes.
+device vd-rate (2 x 2) on 192.168.1.65, id e0d55ee2391b0001
+ARC port 4440, cmc port 24450, control port 24451 (other Dante software holds the standard ports)
+  32.99 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 64 dc 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  32.99 s  control from 192.168.1.65:8700: revision 0x073a operation 0x00c1, 32 bytes, MakeModel, answered on 8702
+           ff ff 00 20 64 de 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 c1 00 00 00 00
+  32.99 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0013, 40 bytes, Interface, answered on 8702
+           ff ff 00 28 64 df 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 13 00 00 00 64 00 00 00 00 00 00 00 00
+  32.99 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0021, 92 bytes, Clock, not answered
+           ff ff 00 5c 64 e0 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 21 00 00 00 64 00 00 84 91 04 02 00 00 00 00 00 00 1b 00 00 00 05 00 00 00 f8 7f 00 00 00 00 84 91 04 02 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  32.99 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0081, 40 bytes, SampleRate, answered on 8702
+           ff ff 00 28 64 e1 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 81 00 00 00 64 00 00 00 00 00 00 00 00
+  32.99 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0083, 40 bytes, Encoding, answered on 8702
+           ff ff 00 28 64 e2 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 83 00 00 00 64 00 00 00 00 04 02 00 00
+  60.84 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0081, 40 bytes, SampleRate(96000), answered on 8702
+           ff ff 00 28 64 ee 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 81 00 00 00 64 00 00 00 01 00 01 77 00
+  60.84 s  sample rate 96000 Hz asked for (running at 48000 Hz)
+
+## Run 3, without --rate-menu (fixed). 49.16 s: Device View refreshed; Device Config showed 48k greyed.
+device vd-rate (2 x 2) on 192.168.1.65, id e0d55ee2391b0001
+ARC port 4440, cmc port 24450, control port 24451 (other Dante software holds the standard ports)
+  49.16 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 64 fe 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+  49.16 s  control from 192.168.1.65:8700: revision 0x073a operation 0x00c1, 32 bytes, MakeModel, answered on 8702
+           ff ff 00 20 64 ff 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 c1 00 00 00 00
+  49.16 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0013, 40 bytes, Interface, answered on 8702
+           ff ff 00 28 65 00 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 13 00 00 00 64 00 00 00 00 00 00 00 00
+  49.16 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0021, 92 bytes, Clock, not answered
+           ff ff 00 5c 65 01 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 21 00 00 00 64 00 00 9f a1 54 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 9f a1 54 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  49.16 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0081, 40 bytes, SampleRate, answered on 8702
+           ff ff 00 28 65 02 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 81 00 00 00 64 00 00 00 00 00 00 00 00
+  49.16 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0083, 40 bytes, Encoding, answered on 8702
+           ff ff 00 28 65 03 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 83 00 00 00 64 00 00 00 00 00 00 00 00

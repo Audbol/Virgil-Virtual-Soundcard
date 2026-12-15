@@ -87,6 +87,13 @@ void vg_dante_set_clock_master(const uint8_t* id);
 // Called from a Dante thread when a channel is renamed from the network
 // (Dante Controller): is_tx, 0-based index, new name. NULL removes it.
 void vg_dante_set_rename_callback(void (*cb)(int is_tx, uint32_t index, const char* name));
+// Called from a Dante thread when Dante Controller asks for another sample
+// rate (Device Config): 44100, 48000, 88200 or 96000. The device keeps its
+// rate; Virgil restarts it at the new one (vg_dante_stop, then vg_dante_start
+// from another thread: not from inside the callback). Set it before
+// vg_dante_start: only then does Device Config offer the rates, otherwise it
+// shows the current rate, fixed. NULL removes it.
+void vg_dante_set_rate_callback(void (*cb)(uint32_t sample_rate));
 // Current name of a channel of the running device into buf (len bytes).
 // Returns 0 if the device has not published its names yet.
 int vg_dante_channel_name(int is_tx, uint32_t index, char* buf, uint32_t len);

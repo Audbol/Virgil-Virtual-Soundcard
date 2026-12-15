@@ -134,6 +134,49 @@ The kit's results (3 runs, with recordings) are in the gitignored
 Next in M9: step 4 (frames per packet by rate), step 5 (answer 0x0081
 so Dante Controller can set vd-virgil's rate), step 6.
 
+### Step 5: Dante Controller's sample-rate menu (2026-12-15)
+
+What Dante Controller reads and sends came from the shop recording
+(`captures/owner-shop/elite1-2026-12-15-set-rate.pcapng`) and netaudio's
+builders and parsers (`docs/protocol-facts.md` section 7, "Setting the
+sample rate"). The device now:
+
+- sets the sample-rate and encoding bits (0x08, 0x10) in its Dante model
+  answer, so Dante software asks 0x0081 and 0x0083;
+- answers both with 0x0080 and 0x0082 in the AVIOs' layout, byte for byte
+  from the record version on: the four rates and update mode 2 when the
+  rate can be set (AVIO-DAI2's answer), else the current rate alone and
+  mode 0 (the AVIO USB-C's); the encoding is its bits alone, fixed;
+- takes a 0x0081 set (u32 1 at 32, the rate at 36) as a request: the next
+  0x0080 shows it as the configured rate, and the device raises
+  `Event::SampleRate(rate)` once per change (the same rate again, or a rate
+  it does not offer, raises nothing; going back to the current rate
+  cancels). The device keeps running at its rate.
+- C interface: `vg_dante_set_rate_callback(void (*)(uint32_t))`. Set
+  before `vg_dante_start`, it makes Device Config offer the four rates and
+  is called with the one chosen; without it the menu shows the current
+  rate, fixed. Virgil's side (restart at the new rate) is M13.
+
+On the owner's PC with our bench device (`device --rate-menu`, trace in
+`captures/owner-pc/owner-pc-2026-12-15-rate-menu.txt`):
+
+| Check | Result |
+|---|---|
+| Dante software reads 0x0081 and 0x0083 at once | yes, revision 0x073A from its port 8700 |
+| Device Config, Sample Rate | enabled, 48k, menu 44.1k / 48k / 88.2k / 96k |
+| Device Config, Encoding | PCM 24, greyed, "does not support encoding configuration" |
+| Sets in Dante Controller's layout (our packets) | 96000 raises the event once; 48000 cancels; 12345 and encoding 16 change nothing; each answered on 224.0.0.231:8702 |
+| Choosing 96k in Device Config, then Yes | the set arrived (from the Dante service, port 8700, revision 0x073A, the shop's layout) and raised the event once; the menu kept showing 48k, the rate still running |
+| Without `--rate-menu` (no callback) | Sample Rate 48k greyed, "This device does not support sample rate configuration" |
+
+Unit tests compare our answers with the captured AVIO bytes; the conmon
+fuzz target now also checks that a setting is never a query and only
+changes to an offered rate: 22,110,465 runs in 10 minutes on Windows, no
+failure.
+
+Step 5 is done on our side; Virgil restarting at the rate it is given is
+M13.
+
 ## M8: Raspberry Pi 4 and Windows/macOS (done, 2026-12-15)
 
 ### Where M8 stood

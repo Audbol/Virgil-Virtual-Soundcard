@@ -2326,10 +2326,36 @@ AVIO-DAO2, firmware 4.2.4.1, 48 kHz to 96 kHz):
   u16 2 and u16 0 at 44, then the list from 48: 44100, 48000, 88200,
   96000. These are the four choices Device Config's Sample Rate menu
   offered for both AVIOs [hw] (shop check 9, `docs/progress.md`).
+  netaudio reads the same fields: list offset (from the body at 24) at
+  body + 0x08, count at + 0x0A, current at + 0x0C, **requested** at
+  + 0x10, **update mode** (u16) at + 0x14, where 0 means fixed and 1 or 2
+  changeable, and the list no earlier than + 0x18 [na]
+  `responses/conmon.rs` (`parse_configurable_u32_status`,
+  `audio_update_mode_writable`).
 * **0x0082, the encoding**, the same shape: u32 0 at 28, u16 24 and u16 3
   at 32, current 24 at 36 and configured 24 at 40 (bits), u16 2 and u16 0
   at 44, then the list from 48: 24, 16, 32. Device Config's Encoding menu
   showed PCM 24.
+* A rate that cannot be changed: the AVIO USB-C answered 0x0080 in 52
+  bytes with u16 1 at 34, current and configured 48000, **u16 0 at 44** (fixed) and the one-rate list 48000;
+  its 0x0082 had the one-entry list 24 with u16 1 at 44. Each device
+  published its 0x0080 within 1 ms of the query and its 0x0082 within
+  100 ms [cap] `captures/owner-shop/elite1-2026-12-09-run2.pcapng`. The
+  0x0735 queries later in that capture (from an ephemeral port, not 9710)
+  got no 0x0080 or 0x0082 from any device.
+* netaudio builds the set as operation 0x0081, u32 100, u32 1, u32 rate,
+  and the probe as 0x0081, u32 100, u32 0, u32 0 (0x0083 the same for the
+  encoding) [na] `commands/settings.rs` (`build_audio_config_write`,
+  `build_audio_config_probe`).
+* **What makes Dante Controller ask.** The Dante model answer (0x0060)
+  carries primary capabilities, u32 at packet offset 52 (body + 0x1C):
+  bit 0x0000_0008 sample rate configuration, 0x0000_0010 encoding,
+  0x0000_0200 pull-up, 0x0000_0001 identify [na] `responses/mod.rs`
+  (`DANTE_MODEL_SAMPLE_RATE_CAPABILITY_MASK` and its neighbours),
+  `responses/device.rs` (`parse_dante_model`). The AVIOs sent 0x0D5050DB
+  there (both bits), released Virgil 0x00001000 (neither), and Dante
+  software asked 0x0081 and 0x0083 of the AVIOs and AVIO USB-C only, not
+  of released Virgil [cap] `captures/owner-shop/elite1-2026-12-09-run2.pcapng`.
 * The queries Dante software sent the AVIOs earlier (0x0081 and 0x0083,
   answered 0x0080 and 0x0082, see above) are the same 40 bytes with zeros
   at 32 and 36: u32 100 at 28 with revision 0x0734, zero with 0x0735 [cap]
@@ -2338,6 +2364,23 @@ AVIO-DAO2, firmware 4.2.4.1, 48 kHz to 96 kHz):
 * Dante Controller showed a rate it cannot change, greyed, for a Tesira
   (48k, "does not support sample rate configuration"), and an empty box
   for vd-virgil, which does not answer 0x0081 [hw] (shop check 9).
+* With both bits in our Dante model answer (word 0x00001018), Dante
+  software on the owner's PC asked our bench device 0x0081 and 0x0083
+  (revision 0x073A, from its port 8700) as soon as it read it. With our
+  AVIO-shaped answers Device Config showed the Sample Rate menu enabled
+  with 44.1k, 48k, 88.2k and 96k (update mode 2), and the Encoding as
+  PCM 24, greyed, "This device does not support encoding configuration"
+  (update mode 0) [hw] `captures/owner-pc/owner-pc-2026-12-15-rate-menu.txt`.
+* Choosing 96k there brought up "Are you sure you want to change the
+  sample rate for vd-rate from 48k to 96k?"; only after Yes did the set
+  reach our device, from the Dante service on this PC (port 8700,
+  revision 0x073A, process 0, that PC's MAC and two zero bytes as the id),
+  in the shop's layout: u32 100 at 28, u32 1 at 32, 96000 at 36. The menu
+  went on showing the **current** rate (48k), not the configured one
+  (96k) our 0x0080 then gave. Without the rate settable (update mode 0,
+  one rate) Device Config showed "48k" greyed, "This device does not
+  support sample rate configuration", as for the Tesira [hw] (same file,
+  runs 2 and 3).
 
 ## 8. Performance facts measured in Virgil
 

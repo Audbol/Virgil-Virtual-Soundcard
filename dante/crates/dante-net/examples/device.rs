@@ -2,7 +2,7 @@
 //! heartbeats, change notices and mDNS. No audio yet. A bench tool, not part
 //! of the library.
 //!
-//!   device [--trace] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]
+//!   device [--trace] [--rate-menu] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]
 //!
 //! NAME defaults to `vd-<last octet of IFACE_IP>`, TX and RX to 4, SECS to
 //! 0 (run until killed). Prints every change a controller makes, and at the
@@ -14,6 +14,9 @@
 //! `--ports` puts the cmc port at FIRST and the control port at FIRST + 1,
 //! for a computer where another program holds both the standard ports and
 //! the alternates 24440 to 24443; controllers find them by mDNS and 0x1001.
+//! `--rate-menu` offers every sample rate in Device Config's menu and prints
+//! the rate chosen there; the device stays at 48 kHz. Without it the menu
+//! shows 48 kHz, fixed.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -57,7 +60,10 @@ fn describe_trace(t: &Trace) -> String {
             let what = match query {
                 Some(q @ (Query::Clock | Query::Statistics)) => format!("{q:?}, not answered"),
                 Some(q) => format!("{q:?}, answered on 8702"),
-                None => "not a status query".into(),
+                None => match conmon::parse_setting(r) {
+                    Some(s) => format!("{s:?}, answered on 8702"),
+                    None => "not a status query".into(),
+                },
             };
             format!(
                 "control from {}: revision {:#06x} operation {:#06x}, {} bytes, {what}
@@ -159,6 +165,10 @@ fn describe(device: &Device, event: Event) -> String {
             }
             None => format!("multicast flow {flow} deleted"),
         },
+        Event::SampleRate(rate) => format!(
+            "sample rate {rate} Hz asked for (running at {} Hz)",
+            c.format.sample_rate
+        ),
     }
 }
 
@@ -166,6 +176,8 @@ fn run() -> Result<(), String> {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     let trace = args.iter().any(|a| a == "--trace");
     args.retain(|a| a != "--trace");
+    let rate_menu = args.iter().any(|a| a == "--rate-menu");
+    args.retain(|a| a != "--rate-menu");
     let mut id = None;
     if let Some(at) = args.iter().position(|a| a == "--id") {
         let hex = args.get(at + 1).ok_or("--id needs 16 hex digits")?.clone();
@@ -194,7 +206,7 @@ fn run() -> Result<(), String> {
     }
     let Some(interface) = args.first() else {
         return Err(
-            "usage: device [--trace] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]"
+            "usage: device [--trace] [--rate-menu] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]"
                 .into(),
         );
     };
@@ -216,6 +228,7 @@ fn run() -> Result<(), String> {
 
     let mut config = Config::new(interface, &name, tx, rx);
     config.trace = trace;
+    config.rate_settable = rate_menu;
     // Virgil's range (as the C ABI gives it), so Dante Controller offers its
     // latency menu.
     config.latency_limits = Some(LatencyLimits {
@@ -292,13 +305,14 @@ fn run() -> Result<(), String> {
     device.shutdown();
     println!(
         "arc {} in, {} out; cmc {} in, {} out; control {} in, {} status queries, \
-         {} answers; {} heartbeats, {} notices; {} mDNS conflicts, {} send errors",
+         {} settings, {} answers; {} heartbeats, {} notices; {} mDNS conflicts, {} send errors",
         stats.arc_in,
         stats.arc_out,
         stats.cmc_in,
         stats.cmc_out,
         stats.control_in,
         stats.status_queries,
+        stats.settings,
         stats.status_answers,
         stats.heartbeats,
         stats.notices,

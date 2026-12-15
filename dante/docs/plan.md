@@ -286,7 +286,11 @@ every rate; the bench's `sine` example is fixed at 48 kHz.
 5. Dante Controller's sample-rate menu on vd-virgil: what it reads and
    sends (recorded on the AVIOs: 0x0081 to port 8700, answered by 0x0080
    on 8702, `docs/protocol-facts.md` section 7), and a C-interface event
-   that tells Virgil to change its rate (Virgil's side of it in M13).
+   that tells Virgil to change its rate (Virgil's side of it in M13). Built
+   2026-12-15: answers in the AVIOs' layout, the set raises
+   `Event::SampleRate`, `vg_dante_set_rate_callback`; Device Config shows
+   the menu, and its 96k (after Yes) reached the bench device and raised
+   the event (home, 2026-12-15).
 6. A flow at a rate other than the device's: refused as Dante devices
    refuse it.
 

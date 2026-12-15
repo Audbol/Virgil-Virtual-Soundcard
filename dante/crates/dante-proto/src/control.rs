@@ -120,6 +120,10 @@ pub enum Event {
     /// Multicast transmit flow `n` was made, deleted or moved to another
     /// group ([`Control::multicast`]).
     Multicast(u16),
+    /// A controller asked for this sample rate, Hz
+    /// ([`crate::conmon::Monitor::on_setting`]). The device keeps running at
+    /// its rate until the caller restarts it at this one.
+    SampleRate(u32),
 }
 
 /// Frames per packet a device offers: (default, smallest, largest).

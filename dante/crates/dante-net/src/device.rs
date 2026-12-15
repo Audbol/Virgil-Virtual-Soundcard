@@ -193,6 +193,12 @@ pub struct Config {
     pub latency_limits: Option<LatencyLimits>,
     /// What the make-and-model answer says: names and our version.
     pub identity: conmon::Identity,
+    /// Offers every rate in [`conmon::SAMPLE_RATES`] in Device Config's
+    /// sample-rate menu: a rate chosen there comes out of
+    /// [`Device::pop_event`] as [`Event::SampleRate`] for the caller to
+    /// restart the device at. Otherwise the menu shows the current rate,
+    /// fixed.
+    pub rate_settable: bool,
     /// Transmit channel names to start with, from channel 1; an empty or
     /// missing one keeps the default (`01`, `02`, ...).
     pub tx_names: Vec<String>,
@@ -236,6 +242,7 @@ impl Config {
             rx_latency_ns: 4_000_000,
             latency_limits: None,
             identity: conmon::Identity::virgil_dante("virgil-dante"),
+            rate_settable: false,
             tx_names: Vec::new(),
             rx_names: Vec::new(),
         }
@@ -269,6 +276,8 @@ pub struct Stats {
     pub control_in: u64,
     /// Status queries among them that the device answers.
     pub status_queries: u64,
+    /// Settings among them (a sample rate or encoding from Device Config).
+    pub settings: u64,
     /// Answers to status queries sent.
     pub status_answers: u64,
     /// Heartbeats sent.
@@ -921,6 +930,7 @@ impl Device {
             .map_err(|e| invalid(format!("mDNS name: {e}")))?;
         let mut monitor = Monitor::with_identity(config.id, 0, config.identity.clone());
         monitor.set_link(config.link);
+        monitor.set_rate_settable(config.rate_settable);
         let mut device = Device {
             monitor,
             published: Vec::new(),
@@ -1623,7 +1633,8 @@ impl Device {
         &self.config
     }
 
-    /// The next change a controller made, for logging.
+    /// The next change a controller made or asked for: for logging, and
+    /// for [`Event::SampleRate`], which only the caller can carry out.
     pub fn pop_event(&mut self) -> Option<Event> {
         self.events.pop_front()
     }
@@ -2044,6 +2055,11 @@ impl Device {
                 let query = conmon::parse_query(&packet);
                 if query.is_some_and(|q| self.monitor.on_query(now, q)) {
                     self.stats.status_queries += 1;
+                } else if let Some(setting) = conmon::parse_setting(&packet) {
+                    self.stats.settings += 1;
+                    if let Some(rate) = self.monitor.on_setting(now, setting, &self.control) {
+                        self.events.push_back(Event::SampleRate(rate));
+                    }
                 }
                 self.trace("control", from, &packet, None);
             }

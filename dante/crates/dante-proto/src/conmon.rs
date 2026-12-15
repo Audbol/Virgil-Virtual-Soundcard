@@ -9,8 +9,9 @@ use alloc::collections::VecDeque;
 use alloc::string::String;
 use alloc::vec::Vec;
 
+use crate::arc::Format;
 use crate::control::{Control, Event};
-use crate::wire::{u16_at, Writer};
+use crate::wire::{u16_at, u32_at, Writer};
 use crate::Error;
 
 /// The cmc SRV port Virgil publishes (monitoring requests).
@@ -65,7 +66,33 @@ pub mod opcode {
     pub const CLOCK: u16 = 0x0020;
     /// Interface statistics: bytes per second and errors.
     pub const STATISTICS: u16 = 0x0040;
+    /// Sample rate: current, configured and the choices.
+    pub const SAMPLE_RATE: u16 = 0x0080;
+    /// Encoding (bits per sample): current, configured and the choices.
+    pub const ENCODING: u16 = 0x0082;
 }
+
+/// Bits of the Dante model answer's primary capabilities (packet offset
+/// 52) [na] (`docs/protocol-facts.md` section 7, "Setting the sample
+/// rate").
+pub mod capability {
+    /// The sample rate can be read and set (0x0081): Dante Controller asks
+    /// for it.
+    pub const SAMPLE_RATE: u32 = 0x0000_0008;
+    /// The encoding can be read and set (0x0083).
+    pub const ENCODING: u32 = 0x0000_0010;
+}
+
+/// The sample rates an AVIO offered, the ones Device Config's menu showed
+/// [cap] [hw]: what a device whose rate can be set offers.
+pub const SAMPLE_RATES: [u32; 4] = [44_100, 48_000, 88_200, 96_000];
+/// The record version the AVIOs wrote in their 0x0080 and 0x0082 [cap].
+const AUDIO_VERSION: u16 = 0x0738;
+/// The update mode of a value that can be set, as the AVIOs sent it; 0 is
+/// fixed [cap] [na].
+const SETTABLE: u16 = 2;
+/// Where the choices start in a 0x0080 or 0x0082 message.
+const CHOICES_AT: usize = 48;
 
 /// The record version netaudio's endpoint writes in its status answers
 /// [na]; ours uses it in the interface answer, which Virgil never sends.
@@ -104,14 +131,26 @@ pub enum Query {
     Clock,
     /// 0x0041, answered with 0x0040.
     Statistics,
+    /// 0x0081 with no value, answered with 0x0080.
+    SampleRate,
+    /// 0x0083 with no value, answered with 0x0082.
+    Encoding,
 }
 
-/// The status query in `packet`, of any revision: netaudio accepts 0x0731,
-/// 0x073A and 0x073E, Dante software on the owner's shop PC asked with
-/// 0x0734 and 0x0735, and released Virgil and the AVIOs there answered
-/// those with their usual records (`docs/protocol-facts.md` section 7).
-/// The body after the operation is not checked.
-pub fn parse_query(packet: &[u8]) -> Option<Query> {
+/// A value Dante Controller sets on the control port: 0x0081 or 0x0083
+/// with u32 1 at 32 and the value at 36 (`docs/protocol-facts.md` section
+/// 7, "Setting the sample rate").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Setting {
+    /// A sample rate, Hz.
+    SampleRate(u32),
+    /// An encoding, bits per sample.
+    Encoding(u32),
+}
+
+/// The operation of an 8702-framed message to the control port: the
+/// manufacturer id, the packet's own length and the tag.
+fn operation(packet: &[u8]) -> Option<u16> {
     if packet.len() < 28
         || u16_at(packet, 0)? != MANUFACTURER
         || usize::from(u16_at(packet, 2)?) != packet.len()
@@ -119,12 +158,44 @@ pub fn parse_query(packet: &[u8]) -> Option<Query> {
     {
         return None;
     }
-    match u16_at(packet, 26)? {
+    u16_at(packet, 26)
+}
+
+/// Whether a 0x0081 or 0x0083 message sets a value: u32 1 at 32.
+fn sets(packet: &[u8]) -> bool {
+    u32_at(packet, 32) == Some(1)
+}
+
+/// The status query in `packet`, of any revision: netaudio accepts 0x0731,
+/// 0x073A and 0x073E, Dante software on the owner's shop PC asked with
+/// 0x0734 and 0x0735, and released Virgil and the AVIOs there answered
+/// those with their usual records (`docs/protocol-facts.md` section 7).
+/// The body after the operation is not checked, except that a 0x0081 or
+/// 0x0083 that sets a value ([`parse_setting`]) is not a query.
+pub fn parse_query(packet: &[u8]) -> Option<Query> {
+    match operation(packet)? {
         0x0061 => Some(Query::DanteModel),
         0x00C1 => Some(Query::MakeModel),
         0x0013 => Some(Query::Interface),
         0x0021 => Some(Query::Clock),
         0x0041 => Some(Query::Statistics),
+        0x0081 if !sets(packet) => Some(Query::SampleRate),
+        0x0083 if !sets(packet) => Some(Query::Encoding),
+        _ => None,
+    }
+}
+
+/// The value a 0x0081 (sample rate) or 0x0083 (encoding) message sets, if
+/// it sets one: u32 1 at 32 and a value other than 0 at 36.
+pub fn parse_setting(packet: &[u8]) -> Option<Setting> {
+    let op = operation(packet)?;
+    if !sets(packet) {
+        return None;
+    }
+    let value = u32_at(packet, 36).filter(|&v| v != 0)?;
+    match op {
+        0x0081 => Some(Setting::SampleRate(value)),
+        0x0083 => Some(Setting::Encoding(value)),
         _ => None,
     }
 }
@@ -196,7 +267,8 @@ pub struct Identity {
 impl Identity {
     /// virgil-dante's identity for a product named `product`: the platform
     /// versions and capability words released Virgil 0.8.7 sends (a device
-    /// Dante Controller is known to show), with our own names and version.
+    /// Dante Controller is known to show), with our own names and version,
+    /// and the sample-rate and encoding capabilities added.
     pub fn virgil_dante(product: &str) -> Self {
         let id = *b"vdante\0\0";
         Identity {
@@ -204,7 +276,9 @@ impl Identity {
             platform_hardware: (version(4, 1, 3), 1),
             platform_model_id: id,
             platform_model: "virgil-dante".into(),
-            capabilities: 0x0000_1000,
+            // Released Virgil's word, and the rate and encoding Dante
+            // Controller reads and sets with 0x0081 and 0x0083.
+            capabilities: 0x0000_1000 | capability::SAMPLE_RATE | capability::ENCODING,
             rom_boot: 0x0100_0000,
             monitoring_capabilities: 0x0000_001F,
             manufacturer_id: id,
@@ -337,6 +411,8 @@ pub struct Monitor {
     link: Option<Link>,
     clock: Option<ClockStatus>,
     statistics: Option<Statistics>,
+    rate_settable: bool,
+    requested_rate: Option<u32>,
     sequence: u16,
     started: bool,
     next_heartbeat: Option<u64>,
@@ -360,6 +436,8 @@ impl Monitor {
             link: None,
             clock: None,
             statistics: None,
+            rate_settable: false,
+            requested_rate: None,
             sequence: 0,
             started: false,
             next_heartbeat: Some(0),
@@ -387,11 +465,24 @@ impl Monitor {
         self.statistics = Some(statistics);
     }
 
+    /// Whether the sample rate can be set: the 0x0080 answer then offers
+    /// every rate in [`SAMPLE_RATES`] and [`Monitor::on_setting`] takes
+    /// requests for them. Otherwise it offers the current rate alone, as a
+    /// fixed value.
+    pub fn set_rate_settable(&mut self, settable: bool) {
+        self.rate_settable = settable;
+    }
+
+    /// The rate Dante Controller asked for, if it is not the current one.
+    pub fn requested_rate(&self) -> Option<u32> {
+        self.requested_rate
+    }
+
     /// Takes a status query that came in at `now` and returns whether it
     /// will be answered: the Dante model and make-and-model at once, the
-    /// interface, clock and statistics [`STATUS_DELAY`] later (with the
-    /// link, clock or statistics set by then). Nothing is answered after
-    /// [`Monitor::stop`].
+    /// interface, clock, statistics, sample rate and encoding
+    /// [`STATUS_DELAY`] later (with the link, clock or statistics set by
+    /// then). Nothing is answered after [`Monitor::stop`].
     pub fn on_query(&mut self, now: u64, query: Query) -> bool {
         if self.next_heartbeat.is_none() {
             return false;
@@ -399,21 +490,54 @@ impl Monitor {
         let packet = match query {
             Query::DanteModel => self.dante_model(),
             Query::MakeModel => self.make_model(),
-            Query::Interface | Query::Clock | Query::Statistics => {
+            _ => {
                 let known = match query {
                     Query::Interface => self.link.is_some(),
                     Query::Clock => self.clock.is_some(),
-                    _ => self.statistics.is_some(),
+                    Query::Statistics => self.statistics.is_some(),
+                    _ => true,
                 };
-                if !known || self.pending.len() >= PENDING_LIMIT {
-                    return false;
-                }
-                self.pending.push_back((now + STATUS_DELAY, query));
-                return true;
+                return known && self.answer_later(now, query);
             }
         };
         self.out.push_back((Group::Status, packet));
         true
+    }
+
+    fn answer_later(&mut self, now: u64, query: Query) -> bool {
+        if self.pending.len() >= PENDING_LIMIT {
+            return false;
+        }
+        self.pending.push_back((now + STATUS_DELAY, query));
+        true
+    }
+
+    /// Takes a setting that came in at `now`, for a device running at
+    /// `control`'s format. Either way the 0x0080 or 0x0082 answer goes out
+    /// [`STATUS_DELAY`] later, with the value now configured, as an AVIO
+    /// publishes its own after a set. Returns the sample rate to change to
+    /// when the request is for a rate in [`SAMPLE_RATES`], the rate can be
+    /// set, and it is not the rate already configured; going back to the
+    /// current rate cancels an earlier request. The encoding cannot be set.
+    /// The device keeps running at its rate: changing it is the caller's.
+    pub fn on_setting(&mut self, now: u64, setting: Setting, control: &Control) -> Option<u32> {
+        // Stopped: no answers, no changes.
+        self.next_heartbeat?;
+        let (query, change) = match setting {
+            Setting::SampleRate(rate) => {
+                let current = control.format.sample_rate;
+                let configured = self.requested_rate.unwrap_or(current);
+                let change =
+                    self.rate_settable && SAMPLE_RATES.contains(&rate) && rate != configured;
+                if change {
+                    self.requested_rate = (rate != current).then_some(rate);
+                }
+                (Query::SampleRate, change.then_some(rate))
+            }
+            Setting::Encoding(_) => (Query::Encoding, None),
+        };
+        self.answer_later(now, query);
+        change
     }
 
     /// The sequence number of the last message.
@@ -451,6 +575,8 @@ impl Monitor {
                 (Query::Interface, Some(link), _, _) => self.interface(&link),
                 (Query::Clock, _, Some(clock), _) => self.clock(&clock),
                 (Query::Statistics, _, _, Some(s)) => self.statistics(&s),
+                (Query::SampleRate, ..) => self.sample_rate(control.format),
+                (Query::Encoding, ..) => self.encoding(control.format),
                 _ => continue,
             };
             self.out.push_back((Group::Status, packet));
@@ -489,7 +615,11 @@ impl Monitor {
                 self.out.push_back((Group::Notice, packet));
                 n
             }
-            Event::DeviceName | Event::TxName(_) | Event::Latency | Event::Multicast(_) => return,
+            Event::DeviceName
+            | Event::TxName(_)
+            | Event::Latency
+            | Event::Multicast(_)
+            | Event::SampleRate(_) => return,
         };
         let packet = self.notice(channel_bit(n));
         self.out.push_back((Group::Notice, packet));
@@ -669,6 +799,57 @@ impl Monitor {
         put(&mut buf, r + 48, &s.tx_errors.to_be_bytes());
         put(&mut buf, r + 52, &s.rx_errors.to_be_bytes());
         put(&mut buf, r + 58, &1u16.to_be_bytes()); // status
+        buf
+    }
+
+    /// Builds the next 0x0080 (sample rate) message for a device running
+    /// at `format`, in the AVIOs' layout [cap]: every rate in
+    /// [`SAMPLE_RATES`] and the one requested when the rate can be set,
+    /// else the current rate alone, fixed, as the AVIO USB-C sends its own
+    /// (`docs/protocol-facts.md` section 7, "Setting the sample rate").
+    pub fn sample_rate(&mut self, format: Format) -> Vec<u8> {
+        let current = format.sample_rate;
+        if self.rate_settable {
+            let configured = self.requested_rate.unwrap_or(current);
+            self.audio_value(
+                opcode::SAMPLE_RATE,
+                current,
+                configured,
+                SETTABLE,
+                &SAMPLE_RATES,
+            )
+        } else {
+            self.audio_value(opcode::SAMPLE_RATE, current, current, 0, &[current])
+        }
+    }
+
+    /// Builds the next 0x0082 (encoding) message for a device running at
+    /// `format`: its bits per sample alone, fixed.
+    pub fn encoding(&mut self, format: Format) -> Vec<u8> {
+        let bits = u32::from(format.bits);
+        self.audio_value(opcode::ENCODING, bits, bits, 0, &[bits])
+    }
+
+    /// A 0x0080 or 0x0082 message: u16 24 and the count of choices at 32,
+    /// the current value at 36, the configured value at 40, the update
+    /// mode at 44 and the choices from 48.
+    fn audio_value(
+        &mut self,
+        op: u16,
+        current: u32,
+        configured: u32,
+        mode: u16,
+        choices: &[u32],
+    ) -> Vec<u8> {
+        let mut buf = self.message_version(CHOICES_AT + 4 * choices.len(), AUDIO_VERSION, op);
+        put(&mut buf, 32, &((CHOICES_AT - 24) as u16).to_be_bytes());
+        put(&mut buf, 34, &(choices.len() as u16).to_be_bytes());
+        put(&mut buf, 36, &current.to_be_bytes());
+        put(&mut buf, 40, &configured.to_be_bytes());
+        put(&mut buf, 44, &mode.to_be_bytes());
+        for (i, choice) in choices.iter().enumerate() {
+            put(&mut buf, CHOICES_AT + 4 * i, &choice.to_be_bytes());
+        }
         buf
     }
 
