@@ -265,6 +265,83 @@ fn a_flow_given_up_while_asking_is_stopped_when_answered() {
     assert_eq!(tx.flows()[0].slots, [1, 2, 3]);
 }
 
+#[test]
+fn a_flow_that_brings_no_media_is_asked_for_again() {
+    let mut tx = transmitter(2, 8);
+    let mut rx = Receiver::new(config(2, &[5000]));
+    rx.set_route(1, Some(("01", "vd-b")));
+    rx.locate("01", "vd-b", at(B, 1));
+    let t = settle(&mut rx, 0);
+    let first = sent(&mut rx).remove(0).2;
+    let mut out = [0u8; 64];
+    let n = tx.answer(0, &first, &mut out).unwrap();
+    assert!(rx.on_reply(t, B, &out[..n]));
+    let old = rx.flows()[0].state;
+    rx.take_changed();
+
+    // Media coming: the count moves, nothing is asked.
+    rx.note_media(5000, 7, t);
+    rx.note_media(5000, 7, t + MEDIA_TIMEOUT - 1);
+    rx.note_media(5000, 900, t + MEDIA_TIMEOUT + 100);
+    rx.note_media(5000, 900, t + 2 * MEDIA_TIMEOUT + 99);
+    // Another port, or a total that moves, says nothing about this flow.
+    rx.note_media(5001, 0, t);
+    rx.note_media(5001, 0, t + 3 * MEDIA_TIMEOUT);
+    rx.poll(t + 2 * MEDIA_TIMEOUT + 99);
+    assert!(sent(&mut rx).is_empty());
+    assert!(!rx.take_changed());
+    assert_eq!(rx.status(1), subscription::DYNAMIC);
+
+    // MEDIA_TIMEOUT with none (the transmitter restarted and forgot the
+    // flow): asked for again, the same flow on the same port, and no stop
+    // of the old handle.
+    let now = t + 2 * MEDIA_TIMEOUT + 100;
+    rx.note_media(5000, 900, now);
+    let again = sent(&mut rx);
+    assert_eq!(again.len(), 1);
+    let request = AllocateRequest::parse(&again[0].2).unwrap();
+    assert_eq!(request.slots().collect::<Vec<_>>(), [1]);
+    assert_eq!(request.endpoints().next().unwrap().port, 5000);
+    assert_eq!(rx.status(1), subscription::IN_PROGRESS);
+    assert!(rx.take_changed());
+    // While asking, reports change nothing; the reply runs it again.
+    rx.note_media(5000, 900, now + MEDIA_TIMEOUT);
+    assert!(sent(&mut rx).is_empty());
+    // The restarted transmitter gave its first handle to another flow.
+    let mut restarted = transmitter(2, 8);
+    restarted.answer(0, &first, &mut out).unwrap();
+    let n = restarted.answer(0, &again[0].2, &mut out).unwrap();
+    assert!(rx.on_reply(now + 1, B, &out[..n]));
+    assert_eq!(rx.status(1), subscription::DYNAMIC);
+    assert_ne!(rx.flows()[0].state, old);
+    assert_eq!(rx.flows().len(), 1);
+
+    // The running flow's clock starts again at its reply: the total it
+    // had before is no reason to ask at once.
+    rx.note_media(5000, 900, now + MEDIA_TIMEOUT + 2);
+    assert!(sent(&mut rx).is_empty());
+    rx.note_media(5000, 901, now + MEDIA_TIMEOUT + 3);
+    rx.note_media(5000, 901, now + 2 * MEDIA_TIMEOUT + 2);
+    assert!(sent(&mut rx).is_empty());
+    rx.note_media(5000, 901, now + 2 * MEDIA_TIMEOUT + 3);
+    assert_eq!(sent(&mut rx).len(), 1);
+}
+
+#[test]
+fn multicast_flows_are_not_asked_for_again() {
+    let mut rx = Receiver::new(config(2, &[5000]));
+    rx.set_route(1, Some(("01", "vd-b")));
+    rx.locate("01", "vd-b", in_flow(1, 3, 1, 2, [239, 255, 0, 3]));
+    settle(&mut rx, 0);
+    assert!(sent(&mut rx).is_empty());
+    assert_eq!(rx.flows()[0].state, State::Joined);
+    let port = rx.flows()[0].port;
+    rx.note_media(port, 0, 1_000);
+    rx.note_media(port, 0, 1_000 + 10 * MEDIA_TIMEOUT);
+    assert!(sent(&mut rx).is_empty());
+    assert_eq!(rx.status(1), subscription::STATIC);
+}
+
 fn avio(frames_per_packet: Option<u16>) -> Option<Location> {
     Some(Location {
         address: B,

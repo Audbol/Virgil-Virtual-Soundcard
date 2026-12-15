@@ -144,13 +144,55 @@ Seen on the way:
   smaller channel count: back at 8 x 8 it had RX 1-8 subscribed to `vd-peer`
   again. They were cleared with the new `route clear` (0x3010 with no
   source), leaving the Pi as found, with no receive routes.
-- **Open:** our receiver (the `sine` peer) did not notice that its
-  transmitter restarted under the same name (released Virgil replaced by
-  vd-virgil, same name and address): its subscriptions stayed at 0x0009 and
-  no packets came until they were cleared and made again. A Dante receiver
-  should ask the restarted transmitter again. Not yet looked into.
+- Our receiver (the `sine` peer) did not notice that its transmitter
+  restarted under the same name (released Virgil replaced by vd-virgil,
+  same name and address): its subscriptions stayed at 0x0009 and no
+  packets came until they were cleared and made again. Fixed in the next
+  section.
 - Over SSH, Elite1's `sc stop Virgil` takes about 10 s (stop pending); the
   peer must wait for it, or it cannot bind ARC port 4440.
+
+### A receiver asks again when a flow's media stops (2026-12-14)
+
+The Pi run above showed it: a transmitter that restarts under the same
+name and address forgets the flows it had, and nothing told our receiver,
+which kept showing 0x0009 with no media. An AVIO receiver asks again: with
+no media coming, AVIO-DAO2 sent a new 0x0100 for the same channels about
+every 5 s (`docs/protocol-facts.md` section 7, Virgil check 3).
+
+Now ours does the same. The audio thread counts each receive socket's
+packets (one store per socket and tick), and the control thread hands the
+counts to `Receiver::note_media` four times a second. A running unicast flow
+whose count has not moved for 5 s (`MEDIA_TIMEOUT`) is asked for again on
+the same port; the audio thread keeps receiving there meanwhile. The old
+flow is not stopped: a restarted transmitter may have given its handle to
+another flow since, and one that did not restart ends it once our
+keepalives stop, which go only where media comes from. Multicast flows are
+not asked for.
+
+Tests: `a_flow_that_brings_no_media_is_asked_for_again`,
+`multicast_flows_are_not_asked_for_again`; the `flow_receive` fuzz target
+now reports media counts that move or stand still (478,450 runs in 3
+minutes on Windows, no failure). On the netns pair, vd-b
+receiving 8 channels from vd-a, vd-a killed (`kill -9`, no goodbyes) 10 s
+in and started again at once with the same name: before, vd-b got nothing
+for the remaining 35 s and sent no second request; after, media came again
+5 s after it stopped (from 10.5 s to 15.5 s), with one more request and
+reply.
+
+Audio path, before (HEAD) and after, in turns, WSL, library only, 64
+channels one way (`ONEWAY=1 tools/audio-bench.sh pair 64 40 --no-sine
+--no-check`), four runs each:
+
+| | before | after |
+|---|---|---|
+| receiver (vd-b) CPU | 4.3, 4.0, 4.0, 4.0 % | 4.0, 4.1, 4.0, 4.1 % |
+| sender (vd-a) CPU | 8.2, 7.9, 7.6, 7.6 % | 8.2, 7.8, 7.9, 8.0 % |
+| late packets at the receiver | 25, 0, 112, 0 | 0, 2240, 0, 0 |
+
+No change. The late packets came in single runs on both sides, with the
+receiver's thread waking more than 2 ms late at those moments (7 times in
+the 2240 run, between 14 and 26 s): WSL's scheduling, not the change.
 
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 

@@ -298,6 +298,9 @@ pub struct Shared {
     /// For each receive socket, where its media last came from (see
     /// [`pack`]), so the control thread can send keepalives there.
     pub sources: Box<[AtomicU64]>,
+    /// For each receive socket, how many packets of its flow it has had,
+    /// so the control thread can tell a flow whose media stopped.
+    pub received: Box<[AtomicU64]>,
     /// [`Config::send_delay_ns`], changeable while running.
     send_delay_ns: AtomicI64,
     /// [`Config::rx_ring_offset`], changeable while running.
@@ -343,6 +346,7 @@ impl Audio {
         let shared = Arc::new(Shared {
             stats: Stats::default(),
             sources: rx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
+            received: rx_sockets.iter().map(|_| AtomicU64::new(0)).collect(),
             send_delay_ns: AtomicI64::new(config.send_delay_ns),
             rx_ring_offset: AtomicU64::new(config.rx_ring_offset),
             muted: AtomicBool::new(false),
@@ -741,6 +745,7 @@ impl State {
             let Some(socket) = self.rx_sockets.get(flow.socket) else {
                 continue;
             };
+            let mut heard = 0u64;
             loop {
                 let n = self.inbox.receive(socket);
                 for i in 0..n {
@@ -765,6 +770,7 @@ impl State {
                         self.local.recv_errors += 1;
                         continue;
                     }
+                    heard += 1;
                     let packed = pack(from);
                     if let Some(source) = self.shared.sources.get(flow.socket) {
                         if source.load(Ordering::Relaxed) != packed {
@@ -827,6 +833,12 @@ impl State {
                 }
                 if n < 64 {
                     break;
+                }
+            }
+            // One store per socket and tick; only this thread writes it.
+            if let Some(count) = self.shared.received.get(flow.socket) {
+                if heard != 0 {
+                    count.store(count.load(Ordering::Relaxed) + heard, Ordering::Relaxed);
                 }
             }
         }

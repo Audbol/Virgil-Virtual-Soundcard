@@ -1305,6 +1305,7 @@ impl Device {
     fn flows(&mut self, now: u64) {
         self.transmitter.expire(now);
         self.sync_multicast();
+        self.note_media(now);
         self.receiver.poll(now);
         while let Some((address, port, request)) = self.receiver.pop_transmit() {
             let to = SocketAddr::from((address, port));
@@ -1360,6 +1361,22 @@ impl Device {
             match socket.join_multicast_v4(&group, &interface) {
                 Ok(()) => *joined = Some(group),
                 Err(_) => self.stats.join_errors += 1,
+            }
+        }
+    }
+
+    /// Tells the receiver how many packets each unicast receive socket has
+    /// had, at the keepalives' pace, so it asks again for a flow whose media
+    /// stopped (its transmitter restarted, say).
+    fn note_media(&mut self, now: u64) {
+        if now < self.next_keepalive {
+            return;
+        }
+        let received = &self.audio.shared().received;
+        for (i, &port) in self.rx_ports.iter().enumerate() {
+            if let Some(count) = received.get(i) {
+                self.receiver
+                    .note_media(port, count.load(Ordering::Relaxed), now);
             }
         }
     }

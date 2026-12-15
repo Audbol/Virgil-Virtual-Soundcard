@@ -224,6 +224,9 @@ Nothing had been built or measured on the Pi.
    with `tools/measure-pi-ab.sh`: the Dante side costs 48 % of released
    Virgil's (23.6 against 48.7 % of a core), the whole process 60 % (37.5
    against 62.7 %); Virgil's own engine thread is the same in both.
+7. Found in step 6: our receiver did not ask a transmitter that restarted
+   under the same name for its flows again. Done: a unicast flow that brings
+   no media for 5 s is asked for again, as an AVIO does (progress.md).
 
 ## Things only the user can do
 

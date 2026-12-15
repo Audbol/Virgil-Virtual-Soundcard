@@ -11,6 +11,12 @@
 //! for again. Layouts and status codes: `docs/protocol-facts.md` sections 3
 //! and 4. Sans-IO: times are milliseconds from any fixed point.
 //!
+//! A running unicast flow that brings no media for [`MEDIA_TIMEOUT`] is
+//! asked for again, as an AVIO receiver does: its transmitter stopped
+//! sending, or restarted under the same name and forgot the flow, which
+//! mDNS need not show (the caller reports media with
+//! [`Receiver::note_media`]).
+//!
 //! A channel in one of its device's multicast flows (chan TXT
 //! `b.<flow>=<slot>`, the flow's bund TXT) is received from that flow
 //! instead, with no request: the caller joins the flow's group. An AVIO
@@ -172,6 +178,11 @@ pub const RETRY: u64 = 15_000;
 pub const SETTLE: u64 = 250;
 /// Requests given up while unanswered whose late success still needs a stop.
 const ABANDONED: usize = 32;
+/// How long a running unicast flow may bring no media before it is asked
+/// for again, ms: AVIO-DAO2 sent a new 0x0100 for the same channels about
+/// every 5 s while no media came (`docs/protocol-facts.md` section 7,
+/// Virgil check 3).
+pub const MEDIA_TIMEOUT: u64 = 5_000;
 
 /// How this device receives.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -313,6 +324,10 @@ pub struct Receiver {
     next_port: usize,
     out: VecDeque<([u8; 4], u16, Vec<u8>)>,
     changed: bool,
+    /// What [`Receiver::note_media`] last saw for each running unicast
+    /// flow: its port, its packet count, and since when that count has not
+    /// moved. A flow starts again with no entry when it starts running.
+    heard: Vec<(u16, u64, u64)>,
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -338,6 +353,7 @@ impl Receiver {
             next_port: 0,
             out: VecDeque::new(),
             changed: false,
+            heard: Vec::new(),
         }
     }
 
@@ -460,6 +476,33 @@ impl Receiver {
                 State::Waiting(at) if now >= at => self.ask(i, now, 1),
                 _ => {}
             }
+        }
+    }
+
+    /// Notes that our media `port` has brought `count` packets so far (a
+    /// running total, read at any pace). A running unicast flow on it whose
+    /// count has not moved for [`MEDIA_TIMEOUT`] is asked for again at
+    /// once: a new 0x0100 for the same channels, as an AVIO does. The old
+    /// flow is not stopped: a transmitter that restarted may have given its
+    /// handle to another flow since, and one that did not ends it when our
+    /// keepalives stop (they go only where media comes from).
+    pub fn note_media(&mut self, port: u16, count: u64, now: u64) {
+        let Some(i) = self.flows.iter().position(|f| {
+            f.port == port && f.group.is_none() && matches!(f.state, State::Running(..))
+        }) else {
+            return;
+        };
+        let k = self.heard.iter().position(|h| h.0 == port);
+        match k {
+            Some(k) if self.heard[k].1 == count => {
+                if now.saturating_sub(self.heard[k].2) >= MEDIA_TIMEOUT {
+                    self.heard.swap_remove(k);
+                    self.ask(i, now, 1);
+                    self.changed = true;
+                }
+            }
+            Some(k) => self.heard[k] = (port, count, now),
+            None => self.heard.push((port, count, now)),
         }
     }
 
@@ -608,6 +651,12 @@ impl Receiver {
         }
         self.flows = kept;
         self.changed = true;
+        let flows = &self.flows;
+        self.heard.retain(|h| {
+            flows
+                .iter()
+                .any(|f| f.port == h.0 && matches!(f.state, State::Running(..)))
+        });
 
         // Statuses: routed and found, or not.
         for (i, route) in self.routes.iter().enumerate() {
@@ -757,6 +806,8 @@ impl Receiver {
         match reply.handle {
             Some((id, generation)) => {
                 self.flows[i].state = State::Running(id, generation);
+                let port = self.flows[i].port;
+                self.heard.retain(|h| h.0 != port);
                 self.set_status(i, subscription::DYNAMIC);
             }
             None => {

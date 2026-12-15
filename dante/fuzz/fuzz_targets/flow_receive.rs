@@ -1,6 +1,7 @@
 //! The receiver's flow table: routes set and located from the first bytes,
-//! then any datagrams taken as replies from either transmitter. Nothing
-//! panics, every request it sends parses, and statuses stay known codes.
+//! then any datagrams taken as replies from either transmitter, and media
+//! counts that move or stand still. Nothing panics, every request it sends
+//! parses, and statuses stay known codes.
 #![no_main]
 use dante_proto::flow::AllocateRequest;
 use dante_proto::media::Encoding;
@@ -66,6 +67,10 @@ fuzz_target!(|data: &[u8]| {
     }
     let mut now = 0;
     for datagram in rest.split(|&b| b == 0xA5).take(8) {
+        let moved = datagram.first().copied().unwrap_or(0);
+        for (k, port) in [5000, 5001, 5002, 4321].into_iter().enumerate() {
+            rx.note_media(port, u64::from((moved >> k) & 1), now);
+        }
         rx.poll(now);
         while let Some((_, _, request)) = rx.pop_transmit() {
             if request.len() > 16 {
