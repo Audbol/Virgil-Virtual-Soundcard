@@ -985,6 +985,11 @@ impl Device {
         self.audio.running() && self.threads.iter().all(|t| !t.is_finished())
     }
 
+    /// Whether media goes through RIO ([`AudioSettings::registered_io`]).
+    pub fn registered_io(&self) -> bool {
+        self.rio_heard.is_some()
+    }
+
     /// The audio thread's counters and sources, to read from other threads.
     pub fn audio_shared(&self) -> Arc<audio::Shared> {
         self.audio.shared_handle()

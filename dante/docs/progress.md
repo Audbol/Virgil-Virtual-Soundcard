@@ -310,8 +310,36 @@ runs in turns: the build before this change, this one, and this one with
   packets a second (and as many gaps), with wake-ups up to 2 ms late: this
   PC's scheduling.
 
-Not run yet: a device with RIO on the shop's network (a RIO socket's
-multicast send and the keepalives with an AVIO).
+### Shop check 8r: vd-virgil on RIO (Elite1, 2026-12-14 20:31, run remotely)
+
+Kit 8r (the Virgil check, `-ReceiveOnly -Unattended`, built from dbc7fcd
+with a log line that says when media goes through RIO) over SSH; RX 1
+routed with the `route` example run on Elite1 (`CH1@AVIOAI2-61b6ac`).
+AVIOAO2 CH1 was still routed to vd-virgil TX 1 and cabled into AVIOAI2's
+input CH1.
+
+- Virgil's log: `media through registered I/O (RIO)`.
+- RX 1 heard vd-virgil's own TX 1 back through AVIOAO2, the cable and
+  AVIOAI2 (unicast both ways): -42.7 dBFS, steady, 0 gaps, 11.58 ms round
+  trip, in every report from 42 to 47 minutes after the start; as in 7r
+  and 7w with ordinary sockets.
+- Keepalives both ways, over the 10 s recording: vd-virgil's receive
+  socket sent AVIOAI2 `13 37` every 250 ms (40) while taking its 3,000
+  packets a second (30,068 in 10.0 s, none missing); AVIOAO2 sent its
+  empty keepalives to our transmit socket (34) and got our 1,500 packets a
+  second (15,035). Both flows held for 47 minutes, which neither AVIO does
+  without keepalives.
+- Virgil's diagnostics over 47 minutes: 5 gaps of one or two packets
+  (0.3 to 0.7 ms), 8 packets older than the 4 ms receive latency (up to
+  4.7 ms), the sending thread's worst wake-up 3.25 ms late. Earlier checks
+  on ordinary sockets had the same on Elite1 (2 gaps in 15 minutes in
+  Virgil check 2, 1 in 12 in 7r, packets up to 4.6 and 5.0 ms old). RIO
+  would lose a packet only with its 40 posted receive buffers full: 13 ms
+  of this flow with no tick.
+
+A RIO socket's multicast send (the address with each packet) has not met a
+device yet: it needs a multicast flow made in Dante Controller. The results
+are in the gitignored `results/elite1-2026-12-14-check-8r`.
 
 ## M7: Multicast, 128+ channels (started 2026-12-14)
 

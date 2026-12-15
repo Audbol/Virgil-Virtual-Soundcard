@@ -419,6 +419,9 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
         INFO,
         "virgil-dante: audio stays muted until Virgil's clock has locked to the PTP leader",
     );
+    if device.registered_io() {
+        log.say(INFO, "virgil-dante: media through registered I/O (RIO)");
+    }
     if let Some(kept) = &mut kept {
         restore_routes(&mut device, &routes, &kept.path(), log);
         let multicast = std::mem::take(&mut kept.multicast);

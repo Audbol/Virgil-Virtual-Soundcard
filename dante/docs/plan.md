@@ -219,7 +219,9 @@ Nothing had been built or measured on the Pi.
    Windows' cost is its stack's work per packet. It does not change
    latency (a few µs less). In the audio path since 2026-12-14, on by
    default: 16 % less CPU with `load` at 64 and 128 channels (progress.md,
-   "RIO in the audio path"); not yet run against the shop's devices.
+   "RIO in the audio path"); shop check 8r: unicast both ways with the
+   AVIOs for 47 minutes, keepalives both ways. A multicast send through RIO
+   is still to meet a device.
 4. macOS: real-time scheduling for the audio thread, an absolute sleep and a
    state folder. Done, compile-only: there is no Mac to run it on.
 5. A Pi build of vd-virgil. Done: the library built for the Pi on Windows,
