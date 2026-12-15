@@ -275,13 +275,18 @@ every rate; the bench's `sine` example is fixed at 48 kHz.
    (the owner sets its rate and drives its PC; vd-virgil both ways with it)
    and an AVIO at the shop (Dante Controller sets 96 and 44.1 kHz): media
    timestamps, frames per packet, TXT records, flow requests, and what a
-   receiver at another rate does with a flow.
+   receiver at another rate does with a flow. Done 2026-12-15 (home check
+   9, shop check 9): both ways, unicast and multicast, at 96 kHz with both;
+   44.1 kHz with the AVIOs. Still to read from the shop recordings: the
+   AVIO's sub-second count at 44.1 kHz and its TXT records.
 4. Frames per packet and latency at each rate as those devices have them.
-   DVS at 96 kHz asks for 60 frames and sends 48; our multicast flows
-   still send 16 frames at 96 kHz (6,000 packets a second).
+   DVS at 96 kHz asks for 60 frames and sends 48; the AVIOs ask for 32 at
+   96 and 44.1 kHz and multicast 16 at 44.1 kHz; our multicast flows
+   send 16 frames at every rate (6,000 packets a second at 96 kHz).
 5. Dante Controller's sample-rate menu on vd-virgil: what it reads and
-   sends (recorded on an AVIO or DVS first), and a C-interface event that
-   tells Virgil to change its rate (Virgil's side of it in M13).
+   sends (recorded on the AVIOs: 0x0081 to port 8700, answered by 0x0080
+   on 8702, `docs/protocol-facts.md` section 7), and a C-interface event
+   that tells Virgil to change its rate (Virgil's side of it in M13).
 6. A flow at a rate other than the device's: refused as Dante devices
    refuse it.
 

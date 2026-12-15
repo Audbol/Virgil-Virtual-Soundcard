@@ -1079,6 +1079,14 @@ and n slots:
   one interface, 4 slots (TX 1, TX 2, 0, 0) and **60 frames per packet**
   (0.625 ms) in the parameter block; it repeats every 5 s while refused
   (0x03F0, when we allowed at most 48) or unanswered [cap] `results/home-2026-12-15-check-9/` (gitignored: it holds a household PC's packets).
+* The AVIOs (firmware 4.2.4.1) asked vd-virgil for **32 frames per packet**
+  at both 96 and 44.1 kHz (2 channels, 201-byte payloads: 3,000 and 1,378
+  packets a second); vd-virgil's own unicast flow from AVIO-DAI2 at
+  96 kHz carried 32 too (its request's choice). AVIO-DAI2's own
+  multicast flow at 44.1 kHz carried **16 frames** (105-byte payloads,
+  2,756 a second) [cap] `results/elite1-2026-12-15-check-9/` (gitignored:
+  the shop PC's other traffic is in it; `media-*.pcapng` of runs 135622
+  and 143044).
 
 ### Allocate reply
 
@@ -2292,6 +2300,44 @@ sends a 35-byte message, opcode 0x0102 (netaudio lists it as unmapped [na]
   device with more than 8 receive channels changing channel 9 or above.
 * A transmit rename, a device rename attempt and a latency change sent no
   notice.
+
+### Setting the sample rate (0x0081) and the rate and encoding answers
+
+Dante Controller 4.x on the shop PC set each AVIO's rate from its Device
+Config tab with three packets, all in [cap]
+`captures/owner-shop/elite1-2026-12-15-set-rate.pcapng` (AVIO-DAI2 and
+AVIO-DAO2, firmware 4.2.4.1, 48 kHz to 96 kHz):
+
+* First the control-address request 0x1001 to the device's 8800, the
+  20-byte header alone, from an ephemeral port; the AVIO answered with its
+  control address and port 8700 as above.
+* Then, to that control address (port 8700) from UDP 9710, one 40-byte
+  packet in the 8702 framing: `0xFFFF`, length 40, sequence, process
+  0x1B28, the sender's 8-byte id (the PC's Dante NIC MAC and two zero
+  bytes), `Audinate`, revision 0x0734, operation **0x0081**, then u32 100
+  at 28, u32 1 at 32 and **the new rate (u32) at 36** (96000). It got no
+  direct answer.
+* The device answered by publishing, about 2 s later, to 224.0.0.231:8702:
+  0x0100 (48 bytes), 0x0106 (40), **0x0080** (64), **0x0082** (60), then
+  0x0102 and 0x0105 (43 each), revision 0x0738.
+* **0x0080, the rate** (offsets in the packet): u32 0 at 28, u16 24 at 32
+  (the list's offset from the revision at 24), u16 4 at 34 (rates in the
+  list), u32 current rate at 36 and u32 configured rate at 40 (both 96000),
+  u16 2 and u16 0 at 44, then the list from 48: 44100, 48000, 88200,
+  96000. These are the four choices Device Config's Sample Rate menu
+  offered for both AVIOs [hw] (shop check 9, `docs/progress.md`).
+* **0x0082, the encoding**, the same shape: u32 0 at 28, u16 24 and u16 3
+  at 32, current 24 at 36 and configured 24 at 40 (bits), u16 2 and u16 0
+  at 44, then the list from 48: 24, 16, 32. Device Config's Encoding menu
+  showed PCM 24.
+* The queries Dante software sent the AVIOs earlier (0x0081 and 0x0083,
+  answered 0x0080 and 0x0082, see above) are the same 40 bytes with zeros
+  at 32 and 36: u32 100 at 28 with revision 0x0734, zero with 0x0735 [cap]
+  `captures/owner-shop/elite1-2026-12-09-run2.pcapng`. So u32 1 at 32
+  makes it a set.
+* Dante Controller showed a rate it cannot change, greyed, for a Tesira
+  (48k, "does not support sample rate configuration"), and an empty box
+  for vd-virgil, which does not answer 0x0081 [hw] (shop check 9).
 
 ## 8. Performance facts measured in Virgil
 

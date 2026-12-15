@@ -80,7 +80,59 @@ The recordings and the kit's results are in the gitignored
 `results/home-2026-12-15-check-9/`; the facts are in
 `docs/protocol-facts.md` sections 4 and 5.
 
-Next: an AVIO at the shop at 96 and 44.1 kHz (the rest of step 3).
+### Shop check 9: the AVIOs at 96 and 44.1 kHz (2026-12-15)
+
+The kit on Elite1 (`-Rate 96000`, then `-Rate 44100`, unattended), Claude
+driving Dante Controller there over Remote Desktop and route.exe over SSH.
+The AVIOs (AVIO-DAI2 and AVIO-DAO2, firmware 4.2.4.1) were set to each
+rate in Device Config and back to 48 kHz at the end. The loop is
+vd-virgil TX 1 → AVIOAO2 CH1 → cable → AVIOAI2 CH1 → vd-virgil RX 1;
+AVIOAI2 led the clock.
+
+| Rate | vd-virgil → AVIOAO2 | AVIOAI2 → vd-virgil | Heard back |
+|---|---|---|---|
+| 96 kHz | unicast, then multicast | unicast, then multicast | 251 Hz, 11.18 ms, steady, 0 gaps |
+| 44.1 kHz | unicast, then multicast | multicast, then unicast | 251 Hz, 11.63 ms, steady, 0 gaps |
+
+- Every route said Subscribed (0x0009 unicast, 0x000A multicast), and
+  the clock held within about 100 µs at both rates.
+- Deleting AVIOAI2's multicast flow under vd-virgil moved vd-virgil back
+  to unicast by itself, without a gap the kit could see. Dante Controller
+  did not warn that vd-virgil was receiving from that flow, as it did for
+  AVIOAO2 on vd-virgil's (our receive side does not tell it).
+- The packet sizes the AVIOs chose and the three packets that set their
+  rate are in `docs/protocol-facts.md` (sections 4 and 7); the second is
+  what step 5 needs.
+
+Two things that are not ours, found on the way:
+
+1. **AVIO-DAI2 at 96 kHz restarts when a multicast flow is created on it
+   while one of its channels has a unicast subscriber.** Five times: with
+   vd-virgil as that subscriber (three), with AVIOAO2 as it (twice), with
+   and without vd-virgil's own multicast going. With no subscriber, the
+   flow was created three times without trouble. Each restart took the
+   clock leader away for 2 to 20 s. So: make AVIO multicast flows before
+   routing.
+2. **Virgil's clock servo did not recover when the leader changed rate
+   under it.** Started at 44.1 kHz while the AVIOs were still at 96 kHz,
+   then the AVIOs set to 44.1 kHz: Virgil stepped its clock by 12 ms and
+   then by about −7 ms every 20 s (370 ppm) for 6 minutes, muted most of
+   the time. AVIOAO2 and AVIOUSBC followed the same leader within 6 ppm.
+   Restarted with the AVIOs already at 44.1 kHz, it locked in 6 s (drift
+   21.5 ppm in a 90 s debug run) and held. The same change at 96 kHz
+   (48 → 96 under a running vd-virgil) gave one 12 ms step and a lock.
+   That servo is Virgil's own (`src/common/ptp.cpp`), not this library's.
+
+Also seen: vd-virgil's multicast at 96 kHz is 16 frames a packet, 6,000
+packets a second; it reached every AVIO as flooded multicast (8 Mbps in
+on AVIOAI2) and did them no harm in 2 minutes. AVIOAI2's own multicast
+uses 16 frames at 44.1 kHz, so 16 is not out of line; step 4 decides.
+
+The kit's results (3 runs, with recordings) are in the gitignored
+`results/elite1-2026-12-15-check-9/`.
+
+Next in M9: step 4 (frames per packet by rate), step 5 (answer 0x0081
+so Dante Controller can set vd-virgil's rate), step 6.
 
 ## M8: Raspberry Pi 4 and Windows/macOS (done, 2026-12-15)
 
