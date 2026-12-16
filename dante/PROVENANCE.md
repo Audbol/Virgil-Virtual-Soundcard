@@ -184,3 +184,4 @@ One line per file: path, author, sources used.
 | crates/dante-proto/src/conmon.rs: 0x0104 and 0x0105 flow notices (`bitmap_notice`, `on_tx_flows`, `on_rx_flows`); crates/dante-proto/src/control.rs: `set_received_flows` returns the changed numbers; crates/dante-proto/src/transmit.rs: `Change::id`; crates/dante-net/src/device.rs sends them; their tests | M10 step 7 session | the AVIOs' and DVS's notices in docs/protocol-facts.md ("Flow notices") |
 | crates/dante-net/examples/wakeups.rs `--tick` | M11 step 1 session | none (the library's tick setting) |
 | crates/dante-net/src/audio.rs: waking when the next packet is due, `ns_of`, the send-lag stats; their print in the `sine` and `load` examples | M11 step 2 session | none (our own design; Virgil's engine timing read from its own `src/daemon/engine.cpp`) |
+| `--latency` in the `sine` and `load` examples, `load`'s ages | M11 step 3 session | none (bench options) |

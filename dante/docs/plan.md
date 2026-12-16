@@ -448,7 +448,12 @@ Steps (started 2026-12-16):
    ms on Windows, about one point of CPU a device.
 3. **The floor on the bench**: the lowest latency two `sine` devices hold
    with no late packet for 10 minutes, on the netns bench and on this PC,
-   before and after step 2.
+   before and after step 2. Done 2026-12-16 (`docs/progress.md`): on the
+   netns bench 3.25 ms before, 3 ms after (2.5 ms held once); on this
+   PC the audio threads met 15 to 17 ms stalls of the PC in two of four
+   runs, so nothing up to 4.5 ms held 10 minutes. What is left is mostly
+   the receiving thread's wait for its next wake-up (up to a packet
+   period): waking when a packet arrives would take it away.
 4. **The receivers**: Dante Virtual Soundcard at home; at the shop the
    AVIO loop at 2 ms for 30 minutes from Windows and Linux, and from the
    Pi at 3 ms.

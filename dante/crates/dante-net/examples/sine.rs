@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] [--record FILE] IFACE_IP NAME TX RX SECS
+//!   sine [--rate HZ] [--tick US] [--delay US] [--latency US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] [--record FILE] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -35,6 +35,8 @@
 //! device does; negative sends ahead). `--sweep SECS` steps it through -3, -1, 0,
 //! +1, +2 and +3 ms, SECS seconds each, round and round: to see how a
 //! receiver reports the timing (its heartbeat's flow latency).
+//! `--latency US` sets the device's latency both ways (default 4 ms): a
+//! packet older than it on arrival counts as late.
 //! `--slots N` asks transmitters for N channels per flow (default 8, as
 //! released Virgil asks). `--rate HZ` runs the device at 44100, 48000
 //! (the default), 88200 or 96000 Hz; the sines are in samples, so their
@@ -257,6 +259,7 @@ fn main() {
     };
     let tick_us = value("--tick").unwrap_or(1000);
     let delay_us = value("--delay");
+    let latency_us = value("--latency");
     let sweep = value("--sweep").filter(|&s| s > 0);
     let speed = value("--speed").unwrap_or(0);
     let slots = value("--slots");
@@ -270,7 +273,7 @@ fn main() {
     };
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] [--record FILE] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--rate HZ] [--tick US] [--delay US] [--latency US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] [--record FILE] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -286,6 +289,11 @@ fn main() {
     }
     if let Some(us) = delay_us {
         config.audio.send_delay_ns = us * 1000;
+    }
+    if let Some(us) = latency_us {
+        let ns = u32::try_from(us * 1000).expect("--latency: 1 to 4294967 us");
+        config.tx_latency_ns = ns;
+        config.rx_latency_ns = ns;
     }
     // The generator writes ahead of the earliest send.
     let send_delay_ns = if sweep.is_some() {

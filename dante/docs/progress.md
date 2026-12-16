@@ -108,6 +108,57 @@ millisecond: the thread asks to wake when the packet is due and wakes up
 to 0.5 ms later. About one point of CPU a device more on both, for the
 extra wake-ups.
 
+### Step 3: the floor on the bench
+
+A packet counts as late when it is older than the receive latency when
+the receiving thread takes it: the age of its first frame then. So the
+lowest latency a pair holds is its worst age, and a run at that latency
+confirms it. New: `sine --latency US` (the device's latency both ways)
+and `load --latency US`, which also prints the worst age and each
+second's worst. Before is the build with the send-lag statistics only,
+after is step 2; each run 10 minutes, 8 ch both ways, checked.
+
+Linux, the netns bench (`audio-bench.sh pair 8 600`), ages of both
+devices:
+
+| Run | Latency | Late | Worst age | Each second's worst: median, 99 % |
+|---|---|---|---|---|
+| before | 4 ms | 0 | 3.06 ms | 2.46, 2.69 ms |
+| before | **3.25 ms** | **0** | 3.21 ms | 2.48, 2.71 ms |
+| after | 4 ms | 0 | 2.88 ms | 1.54, 2.02 ms |
+| after | **3 ms** | **0** | 2.27 ms | 1.54, 2.04 ms |
+| after | 2.5 ms | 0 | 2.04 ms | 1.56, 1.73 ms |
+
+So the floor on Linux went from 3.25 to 3 ms, and 2.5 ms held once
+(the first after run had two seconds over 2.5 ms). No gaps or wrong
+samples in any run.
+
+Windows, this PC, `load 64 600` (the audio threads alone, 64 ch each way
+over loopback with RIO; the PC in use):
+
+| Run | Latency | Late | Worst age | Each second's worst: median, 99 % | Worst wake-up |
+|---|---|---|---|---|---|
+| before | 4 ms | some (under 1 a second) | 16.46 ms | 3.52, 4.12 ms | 14.79 ms |
+| after | 4 ms | some (under 1 a second) | 4.46 ms | 2.96, 3.85 ms | 1.94 ms |
+| after | 4.5 ms | some (under 1 a second) | 18.42 ms | 2.96, 3.73 ms | 17.08 ms |
+
+Two of the four runs met a stall of the PC (a wake-up 15 to 17 ms late),
+which no latency under it survives; between stalls the ages fell as on
+Linux, but no latency up to 4.5 ms held for 10 minutes here.
+
+What is left in a packet's age after step 2, at 32 frames and 48 kHz:
+the packet itself (0.67 ms, its first frame waits for its last), the
+network (tens of µs on the bench), and the receiving thread's wait. That
+wait is now the largest part: the receiver takes packets only when it
+wakes, and on the bench both devices wake at the same instants (their
+own packets are due then), so a packet that arrives just after the
+receiver looked waits a whole packet period (0.67 ms), plus the wake-up
+lag; on Windows the timer's grain on both ends adds up to 0.5 ms each.
+A sender not in step with the receiver (an AVIO) would see half that wait
+on average, the same at worst. Two library changes would cut it: waking
+when a packet arrives (all of the wait) and 16 frames per packet (half
+the packet and half the wait).
+
 ## M10: Gaps with Dante Controller and devices (started 2026-12-15)
 
 ### Step 1: the survey (2026-12-15)

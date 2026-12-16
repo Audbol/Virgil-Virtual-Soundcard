@@ -6,7 +6,7 @@
 //! flow, each flow on its own socket each way, 32 frames a packet, 48 kHz
 //! 24-bit, a 1 ms tick and real-time scheduling.
 //!
-//!     cargo run --release -p dante-net --example load -- [CH] [SECS] [--no-realtime] [--no-send] [--no-rio]
+//!     cargo run --release -p dante-net --example load -- [CH] [SECS] [--latency US] [--no-realtime] [--no-send] [--no-rio]
 //!
 //! CH defaults to 64 and SECS to 30. It prints the CPU time of the whole
 //! process (both threads, user and kernel; one device's share is half) as a
@@ -19,6 +19,9 @@
 //! Windows the sockets are RIO's where the system has it, as a device's
 //! are; `--no-rio` makes them ordinary. The send lag is how long after
 //! its last frame's send time each packet went, the mean and the worst.
+//! The age is how old a packet's first frame was when the receiving
+//! thread took it: the worst, and each second's worst; a packet older
+//! than the latency (`--latency`, default 4 ms) counts as late.
 
 #[path = "common/cpu.rs"]
 mod cpu;
@@ -37,13 +40,23 @@ const SLOTS: usize = 8;
 const FRAMES_PER_PACKET: u16 = 32;
 /// The device's ring size.
 const RING_FRAMES: usize = 16_384;
-/// Latency both ways, ns.
+/// Latency both ways unless `--latency` says otherwise, ns.
 const LATENCY_NS: i64 = 4_000_000;
 /// Seconds the flows run before the measurement starts.
 const SETTLE_SECS: u64 = 2;
 
 fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let latency_ns = match args.iter().position(|a| a == "--latency") {
+        Some(i) if i + 1 < args.len() => {
+            args.remove(i);
+            args.remove(i)
+                .parse::<i64>()
+                .expect("--latency: microseconds")
+                * 1000
+        }
+        _ => LATENCY_NS,
+    };
     let realtime = !args.iter().any(|a| a == "--no-realtime");
     let send = !args.iter().any(|a| a == "--no-send");
     let rio = !args.iter().any(|a| a == "--no-rio") && rio_available();
@@ -55,17 +68,28 @@ fn main() {
     let clock = Arc::new(MediaClock::new());
     let (mut a, a_rx) = side(channels, flows, &clock, realtime, rio);
     let (mut b, b_rx) = side(channels, flows, &clock, realtime, rio);
-    a.set_plan(plan(channels, &b_rx, send));
-    b.set_plan(plan(channels, &a_rx, send));
+    a.set_plan(plan(channels, &b_rx, send, latency_ns));
+    b.set_plan(plan(channels, &a_rx, send, latency_ns));
     std::thread::sleep(Duration::from_secs(SETTLE_SECS));
 
     let before = [&a, &b].map(|s| counts(&s.shared().stats));
     for side in [&a, &b] {
         side.shared().stats.take_max_wakeup_lag();
         side.shared().stats.take_max_send_lag();
+        side.shared().stats.take_max_age();
     }
     let (cpu0, wall0) = (cpu::now(), Instant::now());
-    std::thread::sleep(Duration::from_secs(secs));
+    // Each second's oldest packet, either way.
+    let mut ages: Vec<u64> = (0..secs)
+        .map(|_| {
+            std::thread::sleep(Duration::from_secs(1));
+            [&a, &b]
+                .map(|s| s.shared().stats.take_max_age())
+                .into_iter()
+                .max()
+                .unwrap_or(0)
+        })
+        .collect();
     let (cpu1, wall1) = (cpu::now(), Instant::now());
     let after = [&a, &b].map(|s| counts(&s.shared().stats));
     let worst = [&a, &b]
@@ -127,6 +151,20 @@ fn main() {
         "send lag {:.3} ms a packet, worst {:.2} ms (from its last frame's send time to its going)",
         per_second(7) as f64 / per_second(0).max(1) as f64 / 48.0,
         worst_send as f64 / 48.0
+    );
+    ages.sort_unstable();
+    let at = |q: f64| ages[((ages.len() - 1) as f64 * q).round() as usize] as f64 / 48.0;
+    let over = |ms: f64| ages.iter().filter(|&&a| a as f64 / 48.0 > ms).count();
+    println!(
+        "age      worst {:.2} ms; each second's worst: median {:.2}, 99 % {:.2} ms; seconds over 1, 1.5, 2 ms: {}, {}, {} of {} (latency {} us)",
+        at(1.0),
+        at(0.5),
+        at(0.99),
+        over(1.0),
+        over(1.5),
+        over(2.0),
+        ages.len(),
+        latency_ns / 1000
     );
 }
 
@@ -193,7 +231,7 @@ fn socket(rio: bool) -> UdpSocket {
 
 /// Every channel to the other side, flow k from socket k to its socket k;
 /// without `send`, only the receive flows.
-fn plan(channels: usize, to: &[SocketAddrV4], send: bool) -> Plan {
+fn plan(channels: usize, to: &[SocketAddrV4], send: bool, latency_ns: i64) -> Plan {
     let of_flow = |k: usize| -> Vec<u16> {
         (k * SLOTS + 1..=((k + 1) * SLOTS).min(channels))
             .map(|c| c as u16)
@@ -220,8 +258,8 @@ fn plan(channels: usize, to: &[SocketAddrV4], send: bool) -> Plan {
                 frames_per_packet: FRAMES_PER_PACKET,
             })
             .collect(),
-        tx_latency_ns: LATENCY_NS,
-        rx_latency_ns: LATENCY_NS,
+        tx_latency_ns: latency_ns,
+        rx_latency_ns: latency_ns,
     }
 }
 
