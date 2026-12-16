@@ -159,6 +159,53 @@ on average, the same at worst. Two library changes would cut it: waking
 when a packet arrives (all of the wait) and 16 frames per packet (half
 the packet and half the wait).
 
+### Step 2, second part: waking when a datagram arrives
+
+The owner's call (2026-12-16): latency as low as it can go, CPU second.
+The audio thread now also wakes when a receive flow's socket has a
+datagram: on Linux it sleeps in `ppoll` on those sockets until its next
+deadline; on Windows with RIO the receives complete into a completion
+queue of their own, which signals an event once armed (`RIONotify`), and
+the thread waits on that event and its timer (`WaitForMultipleObjects`).
+Sends keep a polled queue of their own, so they wake nothing. Such a
+wake-up receives and sends what is due and sleeps on to the same
+deadline; one that found nothing to read stops listening until the next
+timed wake-up, so a socket that is not drained cannot make the thread
+spin. On Windows the timer may then hold a signal from a sleep the event
+ended first: the sleeps check the clock and sleep again if woken early.
+New in `Stats`: `arrivals`, the wake-ups for a datagram. Elsewhere (macOS,
+Windows without RIO) the thread sleeps as before.
+
+Linux, the netns bench, `pair 8 150`, before and after in turns, three
+rounds each (ages of both devices; a stall is a second in which a device
+woke more than 2 ms late):
+
+| Round | Before: age median, 99 %, late | After: age median, 99 %, late | Stalls before / after | CPU a device before / after |
+|---|---|---|---|---|
+| 1 | 1.56, 4.96 ms, 14 | **0.98**, 2.92 ms, 16 | 10 / 4 | 6.2 / 8.0 % |
+| 2 | 1.56, 2.27 ms, 0 | **1.00**, 10.31 ms, 46 | 2 / 7 | 6.5 / 8.1 % |
+| 3 | 1.56, 2.48 ms, 21 | **1.00**, 3.88 ms, 1 | 2 / 4 | 6.1 / 8.0 % |
+
+(Median and 99 % are of each second's worst age.) After, 27 of the 28
+seconds with an age over 2 ms had a device waking over 1 ms late, the
+other 2.92 ms; before, a second over 2 ms needed no stall (the receiving
+thread's wait). The tails are the PC's stalls, about as many either way
+(14 and 15 stall seconds): the PC was busier than in step 3 (6.0 % for
+the same build then 5.2 %). No wrong samples.
+
+Windows, this PC, `load 64 120`, in turns, two rounds each:
+
+| | Before | After |
+|---|---|---|
+| Each second's worst age: median | 2.96, 2.96 ms | **2.10, 2.12 ms** |
+| 99 % | 4.29, 3.79 ms | **2.73, 2.88 ms** |
+| Worst | 24.04 (a 22 ms stall), 3.83 ms | **3.00, 2.98 ms** |
+| Wake-ups for a datagram, both threads | 0 | 3,686, 3,599 a second |
+| CPU a device | 16.1, 16.1 % | 17.3, 17.2 % |
+
+What is left on Windows is mostly the sender's timer grain: a packet
+goes up to 0.5 ms after it is due.
+
 ## M10: Gaps with Dante Controller and devices (started 2026-12-15)
 
 ### Step 1: the survey (2026-12-15)

@@ -1,5 +1,6 @@
 //! The audio thread: one thread on the media clock, waking when the next
-//! transmit packet is due and at the latest a tick after its last wake-up.
+//! transmit packet is due, when a datagram arrives (Linux, and Windows
+//! with RIO), and at the latest a tick after its last wake-up.
 //! Each wake-up it sends every transmit flow's due packets, one batch per
 //! flow, and drains every receive flow's socket, moving samples between
 //! the network and two rings shared with the caller. Each flow has a
@@ -275,6 +276,9 @@ pub struct Stats {
     pub running_wakeups: AtomicU64,
     /// Wake-ups.
     pub wakeups: AtomicU64,
+    /// Wake-ups for a datagram that arrived before the next one due, not
+    /// counted in `wakeups`.
+    pub arrivals: AtomicU64,
 }
 
 impl Stats {
@@ -770,6 +774,12 @@ struct State {
     /// When the next packet of any transmit flow is due, media time: the
     /// thread wakes then if that comes before its tick.
     next_send: Option<i64>,
+    /// Whether to wake when a datagram arrives: not again before the next
+    /// timed wake-up once such a wake-up found nothing to read, so the
+    /// thread never spins on a socket it does not drain.
+    listen: bool,
+    /// Whether the last [`State::receive`] read a datagram.
+    read_any: bool,
     local: Local,
     /// Last, so that the sockets close first ([`crate::rio`]).
     #[cfg(windows)]
@@ -802,6 +812,7 @@ struct Local {
     lag_over: [u64; 4],
     running: u64,
     wakeups: u64,
+    arrivals: u64,
 }
 
 /// The deadline of the next tick and how long to sleep for it, given the
@@ -872,6 +883,8 @@ impl State {
             cleared: 0,
             muted: false,
             next_send: None,
+            listen: true,
+            read_any: false,
             local: Local::default(),
             #[cfg(windows)]
             rio: None,
@@ -900,19 +913,32 @@ impl State {
                 Some(at) if at < deadline => at,
                 _ => deadline,
             };
-            sys::sleep_until_mono(mono + target.saturating_sub(media).clamp(0, sleep));
+            let arrived = self.wait(mono + target.saturating_sub(media).clamp(0, sleep));
             let now = self.config.clock.now();
+            // Woken by a datagram before the time it slept for.
+            let early = arrived && now < target;
             self.muted = self.shared.muted.load(Ordering::Relaxed);
-            self.note_wakeup(now - target);
+            if early {
+                self.local.arrivals += 1;
+            } else {
+                self.note_wakeup(now - target);
+                self.listen = true;
+            }
             self.take_plan();
             self.receive(now);
+            if early && !self.read_any {
+                self.listen = false;
+            }
             self.send(now);
             #[cfg(windows)]
             self.keepalives();
             self.publish();
             // At the latest a tick after this wake-up, so packets due more
-            // often than ticks add no wake-ups of their own.
-            deadline = target + tick;
+            // often than ticks add no wake-ups of their own. A datagram's
+            // wake-up leaves the time slept for as it was.
+            if !early {
+                deadline = target + tick;
+            }
             if now - deadline > NS || deadline - now > NS {
                 // The clock jumped: start again from now.
                 deadline = now / tick * tick + tick;
@@ -921,6 +947,44 @@ impl State {
                 deadline = now / tick * tick + tick;
             }
         }
+    }
+
+    /// Sleeps until `deadline` on the monotonic clock, or less if a
+    /// receive flow's socket has a datagram (Linux, and Windows with RIO):
+    /// whether one had.
+    fn wait(&mut self, deadline: i64) -> bool {
+        #[cfg(windows)]
+        if self.listen && !self.plan.rx.is_empty() {
+            if let Some(event) = self.rio.as_mut().and_then(|r| r.queues.arm()) {
+                return sys::sleep_until_signalled(deadline, event);
+            }
+        }
+        #[cfg(target_os = "linux")]
+        if self.listen && !self.plan.rx.is_empty() {
+            use std::os::fd::AsRawFd;
+            let none = libc::pollfd {
+                fd: -1,
+                events: 0,
+                revents: 0,
+            };
+            let mut fds = [none; MAX_FLOWS];
+            let mut n = 0;
+            for flow in self.plan.rx.iter().take(MAX_FLOWS) {
+                if let Some(socket) = self.rx_sockets.get(flow.socket) {
+                    fds[n] = libc::pollfd {
+                        fd: socket.as_raw_fd(),
+                        events: libc::POLLIN,
+                        revents: 0,
+                    };
+                    n += 1;
+                }
+            }
+            if n > 0 {
+                return sys::sleep_until_readable(deadline, &mut fds[..n]);
+            }
+        }
+        sys::sleep_until_mono(deadline);
+        false
     }
 
     fn note_wakeup(&mut self, lag_ns: i64) {
@@ -1024,6 +1088,7 @@ impl State {
     }
 
     fn receive(&mut self, now: i64) {
+        self.read_any = false;
         let rate = self.config.sample_rate;
         let now_frame = frame_of(now, rate);
         let latency = frame_of(self.plan.rx_latency_ns, rate);
@@ -1075,6 +1140,7 @@ impl State {
             if let Some(rio) = self.rio.as_mut().filter(|r| flow.socket < r.rx) {
                 while let Some((datagram, from)) = rio.queues.next(flow.socket) {
                     on(datagram, from);
+                    self.read_any = true;
                 }
                 done = true;
             }
@@ -1084,6 +1150,7 @@ impl State {
                 };
                 loop {
                     let n = self.inbox.receive(socket);
+                    self.read_any |= n > 0;
                     for i in 0..n {
                         let (datagram, from) = self.inbox.get(i);
                         on(datagram, from);
@@ -1300,6 +1367,7 @@ impl State {
         add(&s.send_errors, &mut l.send_errors);
         add(&s.running_wakeups, &mut l.running);
         add(&s.wakeups, &mut l.wakeups);
+        add(&s.arrivals, &mut l.arrivals);
         add(&s.send_lag_samples, &mut l.send_lag);
         for i in 0..4 {
             add(&s.lag_over[i], &mut l.lag_over[i]);

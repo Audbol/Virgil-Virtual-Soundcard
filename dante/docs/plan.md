@@ -445,7 +445,11 @@ Steps (started 2026-12-16):
    at low latency, as the AVIOs send 16 frames at 48 kHz), each with
    before and after numbers from the bench. Each packet sent when due
    done 2026-12-16: mean send lag 0.37 to 0.03 ms on Linux, 0.49 to 0.33
-   ms on Windows, about one point of CPU a device.
+   ms on Windows, about one point of CPU a device. Waking when a datagram
+   arrives done 2026-12-16 (Linux `ppoll`, Windows RIO's notification):
+   each second's worst age 1.56 to 1.00 ms on the netns bench, 2.96 to
+   2.1 ms on Windows; about 2 points of CPU a device on Linux, 1 on
+   Windows.
 3. **The floor on the bench**: the lowest latency two `sine` devices hold
    with no late packet for 10 minutes, on the netns bench and on this PC,
    before and after step 2. Done 2026-12-16 (`docs/progress.md`): on the

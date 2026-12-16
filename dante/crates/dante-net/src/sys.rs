@@ -67,6 +67,37 @@ fn clock_ns(clock: libc::clockid_t) -> i64 {
     ts.tv_sec * 1_000_000_000 + ts.tv_nsec
 }
 
+/// Sleeps until [`mono_ns`] reaches `deadline`, or less if one of `fds`
+/// has something to read: whether one had.
+#[cfg(target_os = "linux")]
+pub fn sleep_until_readable(deadline: i64, fds: &mut [libc::pollfd]) -> bool {
+    let left = deadline - mono_ns();
+    if left <= 0 {
+        return false;
+    }
+    let ts = libc::timespec {
+        tv_sec: (left / 1_000_000_000) as _,
+        tv_nsec: (left % 1_000_000_000) as _,
+    };
+    // SAFETY: `fds` and `ts` are valid through the call; no signal mask.
+    let n = unsafe {
+        libc::ppoll(
+            fds.as_mut_ptr(),
+            fds.len() as libc::nfds_t,
+            &ts,
+            std::ptr::null(),
+        )
+    };
+    n > 0
+}
+
+/// Sleeps until [`mono_ns`] reaches `deadline`, or less if `event` is
+/// signalled: whether it was.
+#[cfg(windows)]
+pub fn sleep_until_signalled(deadline: i64, event: *mut std::ffi::c_void) -> bool {
+    win::sleep_or_event(deadline, event)
+}
+
 /// Sleeps until [`mono_ns`] reaches `deadline`.
 pub fn sleep_until_mono(deadline: i64) {
     #[cfg(target_os = "linux")]
@@ -88,8 +119,13 @@ pub fn sleep_until_mono(deadline: i64) {
     }
     #[cfg(windows)]
     {
-        let left = deadline - mono_ns();
-        if left > 0 {
+        // Again if woken early: the timer may hold a signal from a wake-up
+        // an event ended first (`sleep_until_signalled`).
+        loop {
+            let left = deadline - mono_ns();
+            if left <= 20_000 {
+                break;
+            }
             win::sleep_ns(left);
         }
     }
@@ -223,6 +259,8 @@ mod win {
             resume: i32,
         ) -> i32;
         fn WaitForSingleObject(handle: Handle, ms: u32) -> u32;
+        fn WaitForMultipleObjects(count: u32, handles: *const Handle, all: i32, ms: u32) -> u32;
+        fn CancelWaitableTimer(timer: Handle) -> i32;
         fn CloseHandle(handle: Handle) -> i32;
     }
 
@@ -323,6 +361,47 @@ mod win {
                 )
             },
         ));
+    }
+
+    /// Sleeps until [`super::mono_ns`] reaches `deadline` on the thread's
+    /// high-resolution timer, or less if `event` is signalled: whether it
+    /// was. Without the timer, waits on the event alone, to the millisecond.
+    pub fn sleep_or_event(deadline: i64, event: Handle) -> bool {
+        let timer = TIMER
+            .try_with(|t| t.0.get())
+            .unwrap_or(core::ptr::null_mut());
+        loop {
+            let left = deadline - super::mono_ns();
+            if left <= 20_000 {
+                return false;
+            }
+            let due = -(left / 100).max(1);
+            // SAFETY: our own timer, no completion routine; the caller's
+            // event handle.
+            let woke = unsafe {
+                if timer.is_null()
+                    || SetWaitableTimer(timer, &due, 0, core::ptr::null(), core::ptr::null(), 0)
+                        == 0
+                {
+                    let ms = u32::try_from((left + 999_999) / 1_000_000).unwrap_or(INFINITE - 1);
+                    return WaitForSingleObject(event, ms) == 0;
+                }
+                let handles = [event, timer];
+                WaitForMultipleObjects(2, handles.as_ptr(), 0, INFINITE)
+            };
+            match woke {
+                0 => {
+                    // SAFETY: our own timer. One that fired meanwhile keeps
+                    // its signal: the sleeps here and in `sleep_until_mono`
+                    // sleep again when woken early.
+                    unsafe { CancelWaitableTimer(timer) };
+                    return true;
+                }
+                // The timer: done, or an old signal of it (the loop says).
+                1 => {}
+                _ => return false,
+            }
+        }
     }
 
     /// Sleeps `ns` (more than 0) on the thread's high-resolution timer,

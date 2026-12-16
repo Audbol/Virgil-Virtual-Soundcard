@@ -152,6 +152,11 @@ fn main() {
         per_second(7) as f64 / per_second(0).max(1) as f64 / 48.0,
         worst_send as f64 / 48.0
     );
+    println!(
+        "wake-ups {}/s timed, {}/s for a datagram (both together)",
+        per_second(8),
+        per_second(9)
+    );
     ages.sort_unstable();
     let at = |q: f64| ages[((ages.len() - 1) as f64 * q).round() as usize] as f64 / 48.0;
     let over = |ms: f64| ages.iter().filter(|&&a| a as f64 / 48.0 > ms).count();
@@ -265,7 +270,7 @@ fn plan(channels: usize, to: &[SocketAddrV4], send: bool, latency_ns: i64) -> Pl
 
 /// The counters printed: sent, received, late, gaps, receive errors, send
 /// errors, late wake-ups.
-fn counts(s: &Stats) -> [u64; 8] {
+fn counts(s: &Stats) -> [u64; 10] {
     [
         &s.tx_packets,
         &s.rx_packets,
@@ -275,6 +280,8 @@ fn counts(s: &Stats) -> [u64; 8] {
         &s.send_errors,
         &s.late_wakeups,
         &s.send_lag_samples,
+        &s.wakeups,
+        &s.arrivals,
     ]
     .map(Stats::get)
 }

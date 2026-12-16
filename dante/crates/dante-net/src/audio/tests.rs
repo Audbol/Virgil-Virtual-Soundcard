@@ -191,6 +191,8 @@ fn registered_io_carries_samples_and_keepalives() {
     assert_eq!(Stats::get(&rx.recv_errors), 0);
     assert_eq!(Stats::get(&tx.send_errors), 0);
     assert_eq!(Stats::get(&rx.send_errors), 0);
+    // It woke for datagrams between its ticks, not only on them.
+    assert!(Stats::get(&rx.arrivals) > 100);
     for f in now - 7_200..now - 2_400 {
         assert_eq!(rx_ring.get(f, 0), tx_ring.get(f, 0), "frame {f}");
         assert_eq!(rx_ring.get(f, 1), tx_ring.get(f, 1));
@@ -505,4 +507,18 @@ fn ns_of_is_where_frame_of_begins() {
         }
     }
     assert_eq!(ns_of(u64::MAX, 48_000), i64::MAX);
+}
+
+/// The receiving thread wakes when a datagram arrives, between its ticks,
+/// where the system can tell it (Linux; Windows through RIO, above).
+#[cfg(target_os = "linux")]
+#[test]
+fn the_receiver_wakes_for_datagrams() {
+    let (_, _, mut sender, mut receiver) = run(60_000_000, 0);
+    std::thread::sleep(Duration::from_millis(300));
+    sender.stop();
+    receiver.stop();
+    let rx = &receiver.shared().stats;
+    assert!(Stats::get(&rx.rx_packets) > 500);
+    assert!(Stats::get(&rx.arrivals) > 100);
 }

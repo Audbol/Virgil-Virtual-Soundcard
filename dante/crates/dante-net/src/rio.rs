@@ -1,5 +1,6 @@
 //! Windows' Registered I/O (RIO) for the audio thread's sockets: one
-//! registered buffer and one completion queue, read without a system call,
+//! registered buffer, two completion queues read without a system call
+//! (receives, which can signal an event when one completes, and sends),
 //! and a request queue per socket. Each socket's sends are committed with
 //! one call a tick; used receive buffers are posted again in batches and
 //! committed once a sixth of them are waiting. Measured with the `rio`
@@ -50,6 +51,10 @@ const RIO_MSG_DEFER: u32 = 0x02;
 const RIO_MSG_COMMIT_ONLY: u32 = 0x08;
 const RIO_INVALID_BUFFERID: usize = 0xFFFF_FFFF;
 const RIO_CORRUPT_CQ: u32 = 0xFFFF_FFFF;
+/// `RIO_NOTIFICATION_COMPLETION_TYPE`, `MSWSock.h`.
+const RIO_EVENT_COMPLETION: i32 = 1;
+/// `winerror.h`: `RIONotify` while the queue's notification is still armed.
+const WSAEALREADY: i32 = 10037;
 
 /// Room for a SOCKADDR_INET (28 bytes, `ws2ipdef.h`).
 const ADDRESS: usize = 32;
@@ -75,6 +80,17 @@ struct Buf {
     id: BufferId,
     offset: u32,
     length: u32,
+}
+
+/// `RIO_NOTIFICATION_COMPLETION` for an event (`MSWSock.h`): its type,
+/// then the union's event member (the handle, then `NotifyReset`), padded
+/// to the union's size, its IOCP member's three pointers.
+#[repr(C)]
+struct EventNotification {
+    kind: i32,
+    event: *mut c_void,
+    notify_reset: i32,
+    _iocp_overlapped: *mut c_void,
 }
 
 /// `RIORESULT`.
@@ -108,6 +124,7 @@ type CreateRqFn =
     unsafe extern "system" fn(RawSocket, u32, u32, u32, u32, Cq, Cq, *mut c_void) -> Rq;
 type DequeueFn = unsafe extern "system" fn(Cq, *mut Completion, u32) -> u32;
 type DeregisterFn = unsafe extern "system" fn(BufferId);
+type NotifyFn = unsafe extern "system" fn(Cq) -> i32;
 type RegisterFn = unsafe extern "system" fn(*mut u8, u32) -> BufferId;
 type UnusedFn = unsafe extern "system" fn();
 
@@ -126,7 +143,7 @@ struct Table {
     create_request_queue: Option<CreateRqFn>,
     dequeue_completion: Option<DequeueFn>,
     deregister_buffer: Option<DeregisterFn>,
-    notify: Option<UnusedFn>,
+    notify: Option<NotifyFn>,
     register_buffer: Option<RegisterFn>,
     resize_completion_queue: Option<UnusedFn>,
     resize_request_queue: Option<UnusedFn>,
@@ -144,6 +161,7 @@ struct Calls {
     create_request_queue: CreateRqFn,
     dequeue_completion: DequeueFn,
     deregister_buffer: DeregisterFn,
+    notify: NotifyFn,
     register_buffer: RegisterFn,
 }
 
@@ -168,6 +186,17 @@ extern "system" {
         overlapped: *mut c_void,
         routine: *mut c_void,
     ) -> i32;
+}
+
+#[link(name = "kernel32")]
+extern "system" {
+    fn CreateEventW(
+        attributes: *const c_void,
+        manual_reset: i32,
+        initial_state: i32,
+        name: *const u16,
+    ) -> *mut c_void;
+    fn CloseHandle(handle: *mut c_void) -> i32;
 }
 
 /// A new UDP socket RIO can use, not bound.
@@ -230,6 +259,7 @@ fn calls() -> Option<Calls> {
             create_request_queue: table.create_request_queue?,
             dequeue_completion: table.dequeue_completion?,
             deregister_buffer: table.deregister_buffer?,
+            notify: table.notify?,
             register_buffer: table.register_buffer?,
         })
     })
@@ -279,7 +309,13 @@ struct Queue {
 /// [`Queues::new`].
 pub struct Queues {
     calls: Calls,
+    /// Sends' completions.
     cq: Cq,
+    /// Receives' completions, signalling `event` once armed
+    /// ([`Queues::arm`]).
+    rcq: Cq,
+    /// Null if the system gave none: then `rcq` is only polled.
+    event: *mut c_void,
     id: BufferId,
     buffer: Box<[u8]>,
     /// Buffers of DATAGRAM bytes, each with ADDRESS bytes for its address
@@ -309,21 +345,48 @@ impl Queues {
             return Err(failed("RIORegisterBuffer"));
         }
         // Room for everything every request queue may have in flight.
-        let entries: usize = sockets
-            .iter()
-            .map(|(_, d)| d.receive.max(1) + d.send.max(1))
-            .sum();
+        let receives: usize = sockets.iter().map(|(_, d)| d.receive.max(1)).sum();
+        let sends: usize = sockets.iter().map(|(_, d)| d.send.max(1)).sum();
+        // Manual reset, reset by each `RIONotify` (NotifyReset).
+        // SAFETY: no attributes, no name; a null result is handled.
+        let event = unsafe { CreateEventW(null(), 1, 0, null()) };
+        let mut notification = EventNotification {
+            kind: RIO_EVENT_COMPLETION,
+            event,
+            notify_reset: 1,
+            _iocp_overlapped: null_mut(),
+        };
+        let notify: *mut c_void = if event.is_null() {
+            null_mut()
+        } else {
+            (&mut notification as *mut EventNotification).cast()
+        };
+        // SAFETY: the notification lives through the call, which copies it.
+        let rcq = unsafe { (calls.create_completion_queue)(receives as u32, notify) };
         // SAFETY: polled: no notification.
-        let cq = unsafe { (calls.create_completion_queue)(entries as u32, null_mut()) };
-        if cq.is_null() {
+        let cq = unsafe { (calls.create_completion_queue)(sends as u32, null_mut()) };
+        if rcq.is_null() || cq.is_null() {
             let e = failed("RIOCreateCompletionQueue");
-            // SAFETY: registered above, used by nothing.
-            unsafe { (calls.deregister_buffer)(id) };
+            // SAFETY: made above, used by nothing.
+            unsafe {
+                for q in [rcq, cq] {
+                    if !q.is_null() {
+                        (calls.close_completion_queue)(q);
+                    }
+                }
+                if !event.is_null() {
+                    CloseHandle(event);
+                }
+                (calls.deregister_buffer)(id);
+            }
             return Err(e);
         }
+        let entries = receives.max(sends);
         let mut queues = Queues {
             calls,
             cq,
+            rcq,
+            event,
             id,
             buffer,
             buffers,
@@ -340,7 +403,7 @@ impl Queues {
                     1,
                     depth.send.max(1) as u32,
                     1,
-                    cq,
+                    rcq,
                     cq,
                     null_mut(),
                 )
@@ -378,7 +441,7 @@ impl Queues {
         Ok(queues)
     }
 
-    /// Gives up the buffer and completion queue for good: receives are
+    /// Gives up the buffer and completion queues for good: receives are
     /// posted on sockets the caller still holds.
     fn leak(self) {
         let queues = core::mem::ManuallyDrop::new(self);
@@ -455,11 +518,33 @@ impl Queues {
     /// that failed.
     pub fn collect(&mut self) -> (u64, u64) {
         let (mut send_errors, mut receive_errors) = (0, 0);
+        for cq in [self.rcq, self.cq] {
+            let (s, r) = self.collect_from(cq);
+            send_errors += s;
+            receive_errors += r;
+        }
+        (send_errors, receive_errors)
+    }
+
+    /// Arms the receives' event for the next completion: the event to wait
+    /// on, if the system gave one. A datagram that completed after the last
+    /// [`Queues::collect`] may wait for the next timed wake-up.
+    pub fn arm(&mut self) -> Option<*mut c_void> {
+        if self.event.is_null() {
+            return None;
+        }
+        // SAFETY: our completion queue, made with the event.
+        let r = unsafe { (self.calls.notify)(self.rcq) };
+        (r == 0 || r == WSAEALREADY).then_some(self.event)
+    }
+
+    fn collect_from(&mut self, cq: Cq) -> (u64, u64) {
+        let (mut send_errors, mut receive_errors) = (0, 0);
         loop {
             // SAFETY: room for `results.len()` results.
             let n = unsafe {
                 (self.calls.dequeue_completion)(
-                    self.cq,
+                    cq,
                     self.results.as_mut_ptr(),
                     self.results.len() as u32,
                 )
@@ -637,7 +722,11 @@ impl Drop for Queues {
         // nothing completes into the queue or writes into the buffer.
         unsafe {
             (self.calls.close_completion_queue)(self.cq);
+            (self.calls.close_completion_queue)(self.rcq);
             (self.calls.deregister_buffer)(self.id);
+            if !self.event.is_null() {
+                CloseHandle(self.event);
+            }
         }
     }
 }
