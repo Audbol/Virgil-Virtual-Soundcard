@@ -369,7 +369,14 @@ found these gaps:
    and its clock answer before it locks; an AVIO at 88.2 kHz (its media
    timestamps); an AVIO's answers to Identify (0x0062) and to a Preferred
    Leader tick. (Whether it publishes its clock answer unasked: yes, check
-   9's recording shows it, M10 step 7.)
+   9's recording shows it, M10 step 7.) Mostly done 2026-12-15 over SSH
+   (`docs/progress.md`): Identify, Preferred Leader, the rename and its
+   clear, the Pi's packets (8.5 to 8.9 ms early, confirmed), an AVIO's
+   clock answer before it locks (from check 9's recording; ours now
+   matches). Left: the Tesira refused every flow, an AVIO's too (its
+   owner's setup to check first); 88.2 kHz needs AVIO-DAI2, the clock
+   leader, changed (the owner's call); the sign of an AVIO's frequency
+   offset.
 7. **The gaps found in 2 to 6**, each built with tests, or written off with
    the reason in `docs/protocol-facts.md`. Done 2026-12-15
    (`docs/progress.md`): Identify (the 0x0062 answer, capability bit 0x1,

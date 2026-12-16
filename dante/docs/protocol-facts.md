@@ -607,8 +607,22 @@ PC, protocol 0x2729, to our 4 x 4 bench device) [cap] traces in
 * **Clearing the name** (an empty name, Enter) sent the default name, "01",
   in the same form (0x3001 31 bytes, 0x2013 39 bytes), not the form without
   a name. Dante Controller then showed "01". Our device took the rx one as a
-  reset and kept the tx one as the friendly name "01". **NEEDS CAPTURE**:
-  what an AVIO's 0x2010 lists after the same.
+  reset and kept the tx one as the friendly name "01" (equal to its
+  default name, so its pages are as before the rename).
+* **The AVIO USB-C** (shop check 11, M10 step 6; tx 1 of its 2, sent the
+  same form with c = 2 and protocol 0x2729 from Elite1) [cap]
+  `captures/owner-shop/elite1-2026-12-15-check-11-probe.txt`: default tx
+  names "Left" and "Right"; each rename answered with 12 bytes, result
+  0x0001 and two zero bytes (as released Virgil). Renamed to "vdTest", its
+  0x2010 listed count 1, the record (1, 1, pointer) and the name, and its
+  **0x2000 showed "vdTest" in place of "Left"**. Renamed to "Left" (Dante
+  Controller's clear), it was as before: 0x2010 count 0, 0x2000 "Left";
+  so a rename to the default name is a reset. The reset form (no name)
+  was answered 0x0001 (released Virgil: 0xFFFF). Ours answers both
+  forms 0x0001 and ends with the default name in both cases; its 0x2000
+  keeps the default name after a rename, where the AVIO's shows the new
+  one: left so, as Dante Controller showed our renamed channels in
+  Routing and Device View (M10 step 3).
 * With c = 2 to a 2-channel AVIO and 8 to DVS's 32 channels (0x3010,
   below), c looks like the device's channel count, at most 8.
 
@@ -1234,6 +1248,22 @@ Flow-control result codes [na] `source.rs`:
 | 0x0321 | invalid destination |
 | 0x03F0 | resource unavailable (no free flow, wrong rate or bits, too many slots, frames per packet out of range) |
 | 0x8301 | success with a warning: a slot named an unknown channel (that slot becomes empty) |
+| 0x0314 | not in netaudio; the Tesira FORTÉ DAN answered every request with it, below |
+
+**The Tesira FORTÉ DAN refused every flow** (shop check 11, M10 step 6)
+[cap] `captures/owner-shop/elite1-2026-12-15-check-11-probe.txt`: routed
+into vd-virgil, it answered vd-virgil's 0x0100 (48000, 24 bits, its tx 1
+and 2, 32 frames per packet) with a header-only reply, result **0x0314**,
+every 15 s; the same request at 32 bits, or with protocol id 0x1200 at 24
+or 32 bits, got 0x0314 too. Routed from vd-virgil, its receive channels
+showed 0x0013 (RX_FAIL) and it sent no 0x0100. With the AVIO USB-C instead
+of vd-virgil the same: 0x0015 on the AVIO's receive channel, 0x0013 on the
+Tesira's. Its chan TXT differs from the AVIOs' in `dbcp1=0x1200` (theirs
+0x1102), `en=32` and `pcm=4 e` (theirs `en=24`, `pcm=3 e`), `enc=24`,
+`fpp=32`, `latency_ns=2000000`. As an AVIO failed the same way, the
+cause is the Tesira's own state (likely its configuration), not our
+requests; **NEEDS CAPTURE**: the Tesira routed with an AVIO once its owner
+has it passing audio.
 
 **A flow at another sample rate** is refused at both ends:
 
@@ -1345,7 +1375,7 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 |---|---|---|
 | 0 | 1 | discriminator = 2 |
 | 1 | 4 | seconds (PTP time) |
-| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`); released Virgil's at 96 kHz too [vcap], and Dante Virtual Soundcard's at 96 kHz [cap] (below); AVIO-DAI2's at 44.1 kHz ran 3 to 44099 in steps of 16 over 27,621 multicast packets, its chan TXT saying `rate=44100`, `fpp=16,16`, `latency_ns=1000000`, `enc=24` [cap] `results/elite1-2026-12-15-check-9/results-virgil-ELITE1-20261215-141713/` (gitignored). **NEEDS CAPTURE** of a Dante device at 88.2 kHz |
+| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`); released Virgil's at 96 kHz too [vcap], and Dante Virtual Soundcard's at 96 kHz [cap] (below); AVIO-DAI2's at 44.1 kHz ran 3 to 44099 in steps of 16 over 27,621 multicast packets, its chan TXT saying `rate=44100`, `fpp=16,16`, `latency_ns=1000000`, `enc=24` [cap] `results/elite1-2026-12-15-check-9/results-virgil-ELITE1-20261215-141713/` (gitignored). **NEEDS CAPTURE** of a Dante device at 88.2 kHz (the AVIO USB-C offers only 48000; AVIO-DAI2 offers 88200 but leads the shop's clock: changing it is the owner's call) |
 | 9 | ... | interleaved PCM, big-endian, 16/24/32-bit, frames × channels |
 
 * Released Virgil 0.8.7 at 96 kHz (`sample_rate = 96000`), on the bench
@@ -2003,6 +2033,19 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
     `vd-m17.log`, gitignored). So this is where it reads the role. Its
     header's "Primary Leader Clocks" then named our test device, which
     shared this PC's MAC with the leader DVS followed.
+* **An AVIO's answers as it locks and leads** (M10 step 6) [cap] the same
+  check 9 recording as below, AVIO-DAI2's unasked answers (body offsets):
+  listening, clock state 1 and servo 6 at 8 and 10, port state 4 at 48 and
+  116, 0x08 at 81; locking, 3 and 2, port state 9, 0x08 at 81; locked, 3
+  and 3, port state 9, 0 at 81; taking the lead, 2 and 6 with port state 5
+  (PRE_MASTER), then 6 (MASTER), 0 at 81; the stratum 157 once it led as
+  Preferred Leader, else 159. Each at 119.89, 128.79, 137.74, 137.95 and
+  140.30 s, and again in the same order later. So 0x08 at 81 marks a clock
+  not yet locked (DVS wrote 0x04 there while its servo said 1, and 0 once
+  locked: above). **Our device answers the same states** (M10 step 6):
+  listening 1 and 6, locking 3 and 2, both with 0x08 at 81; locked 3 and
+  3; leading 2 and 6 (before: 2 and 6 listening, 2 and 2 locking, as
+  netaudio's endpoint, and nothing at 81).
 * **AVIOs publish their clock answer unasked** [cap]
   `results/elite1-2026-12-15-check-9/results-virgil-ELITE1-20261215-135622/control-after-receive.pcapng`
   (gitignored): AVIO-DAO2 (its uuid at 20, 192.168.8.206) and the AVIO
@@ -2261,7 +2304,18 @@ So a 4 × 4 heartbeat is 360 bytes and a 64 × 64 one is 480.
   one red bar past 2 ms [hw] the owner's screenshot, 2026-12-09 (notes,
   run 8). Read with the rule above, its packets come about 8.4 ms before
   their media time, steadily (inferred; Elite1 cannot see that unicast
-  flow, so **NEEDS CAPTURE** to confirm).
+  flow).
+* **Confirmed** (shop check 11, M10 step 6): with vd-virgil on Elite1
+  receiving Virgil-CSL-PI4's TX 1 and 2 and AVIO-DAI2's CH1 and CH2, the
+  arrival time (pktmon's) minus the media time differed by flow, the
+  clocks' offset being common to all: the Pi's packets came 8.9 ms
+  earlier against their media time than AVIO-DAI2's (medians over 10 s,
+  15,032 and 30,064 packets; minimums 8.9 ms apart too), and vd-virgil's
+  own to AVIO-DAO2 left 1.8 ms earlier than AVIO-DAI2's arrived [cap]
+  `captures/owner-shop/elite1-2026-12-15-check-11-probe.txt`. An AVIO
+  cannot send a packet before its last frame is sampled (16 frames, 0.33
+  ms after its media time), so the Pi's packets come about 8.5 to 8.9 ms
+  before their media time.
 * Virgil 0.8.8's daemon on virgil-dante (Virgil check 1, Elite1, 2026-12-09
   evening): its channels advertised `latency_ns=6000000` (Virgil's
   transmit latency on Windows, 6 ms; 98 announcements) [cap]. AVIO-DAO2's
@@ -2628,8 +2682,17 @@ example, 4 x 4 at 96 kHz, reporting this PC's PTP leader as its own clock)
   To External is not taken (we have no external clock), so its box clears
   again.
 * Our device answered both as a clock query (0x0020, preferred 0 at body
-  14); the boxes cleared again and nothing more came. **NEEDS CAPTURE**:
-  what an AVIO answers to the set.
+  14); the boxes cleared again and nothing more came.
+* **An AVIO's answer to the set** (shop check 11, M10 step 6): AVIO-DAI2,
+  leading and already Preferred Leader, sent Dante Controller's tick (mask
+  0x0002, 1 at 36, the leftovers zeroed) from Elite1, answered with its
+  clock answer (0x0020, 220 bytes, record version 0x0738, preferred 1 at
+  body 14) on 224.0.0.231:8702 28 and 33 ms later (two runs) and nothing
+  unicast [cap]
+  `captures/owner-shop/elite1-2026-12-15-check-11-probe.txt`. As ours does
+  (after `STATUS_DELAY`, 100 ms). Its answer to a plain clock query came
+  the same way, 17 to 94 ms after it for the three AVIOs over two runs
+  (the file holds the second).
 * **Unticking** (M10 step 4, our device then answering preferred 1 at body
   14, so the box stayed ticked): the same 0x0021 with mask 0x0002 and **0
   at 36**; 37 held 0x02 where the tick had 0x01 then 0x02 (leftovers)
@@ -2646,11 +2709,17 @@ example, 4 x 4 at 96 kHz, reporting this PC's PTP leader as its own clock)
   46.44 s to 51.45 s). netaudio sends the same body and takes an 8702
   publication with operation 0x0062 as the device's confirmation [na]
   `commands/settings.rs` (`build_identify`), `dapi.rs`
-  (`IDENTIFY_RESPONSE_OPCODE`, `parse_identify_confirmation`). **NEEDS
-  CAPTURE**: the 0x0062 an AVIO publishes.
-* **Our answer to Identify** (M10 step 7, our choice until an AVIO's is
-  seen): an 8702 status message of 32 bytes, our record version,
-  operation 0x0062 and zeros from 28, published at once; netaudio reads
+  (`IDENTIFY_RESPONSE_OPCODE`, `parse_identify_confirmation`).
+* **An AVIO's answer to Identify** (shop check 11): AVIO-DAO2, sent the
+  same 0x0063 from Elite1, published 6 ms later (both runs) on
+  224.0.0.231:8702 a
+  32-byte 0x0062: the header with its own id, record version 0x0738,
+  operation 0x0062 and four zero bytes (`ffff0020 43fe0000 001dc1fffe2fc3a0
+  "Audinate" 0738 0062 00000000`), nothing unicast [cap]
+  `captures/owner-shop/elite1-2026-12-15-check-11-probe.txt`.
+* **Our answer to Identify** (M10 step 7; the AVIO's form, above, under
+  our record version): an 8702 status message of 32 bytes, our record
+  version, operation 0x0062 and zeros from 28, published at once; netaudio reads
   only the operation, the device id and the sequence of it [na] (same
   file, `parse_settings_publication`). Dante Controller took it: with it,
   one click sent one 0x0063 and no repeat (`vd-m15.log`, 28.63 s), where

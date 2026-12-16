@@ -907,13 +907,14 @@ impl Monitor {
     pub fn clock(&mut self, clock: &ClockStatus) -> Vec<u8> {
         let mut buf = self.message(CLOCK_LEN, opcode::CLOCK);
         let r = 24;
-        // Clock state (2 undisciplined, 3 disciplined), servo state (2
-        // synchronizing, 3 synchronized, 6 none) and stratum.
+        // Clock state, servo state and stratum, as AVIO-DAI2 answered while
+        // it listened, locked, was locked and led [cap]
+        // (`docs/protocol-facts.md` section 7, "An AVIO's answers as it
+        // locks and leads").
         let (clock_state, servo, stratum) = match clock.state {
-            ClockState::Listening => (2u16, 6u16, NO_STRATUM),
-            ClockState::Locking => (2, 2, NO_STRATUM),
+            ClockState::Listening => (1u16, 6u16, NO_STRATUM),
+            ClockState::Locking => (3, 2, NO_STRATUM),
             ClockState::Locked => (3, 3, FOLLOWER_STRATUM),
-            // As the AVIO leading at the shop answered [cap].
             ClockState::Leading => (2, 6, LEADER_STRATUM),
         };
         put(&mut buf, r + 8, &clock_state.to_be_bytes());
@@ -933,6 +934,10 @@ impl Monitor {
         };
         put(&mut buf, r + 48, &port_state.to_be_bytes());
         put(&mut buf, r + 116, &port_state.to_be_bytes());
+        // Not locked yet, as the AVIO marks it.
+        if matches!(clock.state, ClockState::Listening | ClockState::Locking) {
+            buf[r + 81] = 0x08;
+        }
         put(&mut buf, r + 128, &eui64(clock.uuid));
         put(&mut buf, r + 136, &eui64(clock.master));
         put(&mut buf, r + 144, &eui64(clock.grandmaster));

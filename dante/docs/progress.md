@@ -126,6 +126,32 @@ winning before stratum, the routes line, the C interface keeping it; the
 fuzz targets cover the setting and the line. Not audio path: no bench
 numbers.
 
+### Step 6: shop check 11, over SSH (2026-12-15)
+
+All from Elite1 over SSH, no Remote Desktop and no Dante Controller: two
+probe scripts sending Dante Controller's own messages, our `route` tool,
+and the kit (`-Unattended -ReceiveOnly`, 48 kHz, this build). The record is
+`captures/owner-shop/elite1-2026-12-15-check-11-probe.txt`; the facts are
+in `docs/protocol-facts.md` sections 3, 4 and 7.
+
+| Asked | Seen | Ours |
+|---|---|---|
+| Identify (0x0063) to AVIO-DAO2 | a 32-byte 0x0062 on 8702 after 6 ms | the same form, at once |
+| Preferred Leader tick to AVIO-DAI2 | its clock answer on 8702 after 28 to 33 ms | the same, after 100 ms |
+| A tx rename on the AVIO USB-C, then Dante Controller's clear (the default name) | 0x2010 lists the name, then nothing: a reset; its 0x2000 shows the new name | ends at the default name too; 0x2000 keeps the default (left so) |
+| The Pi's released Virgil into vd-virgil | its packets 8.9 ms earlier than AVIO-DAI2's against their media time | (confirms the 8.4 ms read from Dante Controller) |
+| The Tesira both ways | refused our flow request (0x0314) and failed to receive ours (0x0013); the same with the AVIO USB-C | nothing to change on our side |
+| An AVIO's clock answer while it locks (check 9's recording) | 1/6, then 3/2, with 0x08 at 81; locked 3/3 | now the same (was 2/6 and 2/2) |
+
+vd-virgil received AVIO-DAI2 and the Pi with no gaps for the 3 minutes;
+its TX 1 came back on RX 1 through the AVIO loop at 11.6 ms. All routes
+the check made on the Tesira and the AVIO USB-C were cleared again.
+Left: 88.2 kHz needs AVIO-DAI2's rate changed, and it leads the shop's
+clock (the AVIO USB-C offers 48 kHz only); the attempt was stopped by
+this session's permission check, so it waits for the owner. The Tesira
+needs its owner to look at its setup. The sign of an AVIO's frequency
+offset needs a leader change at the shop.
+
 ### Step 7, first part: Identify, clock port records, unasked clock answers (2026-12-15, home)
 
 * **Identify.** Capability bit 0x1 is now in our word (0x00001019), so
