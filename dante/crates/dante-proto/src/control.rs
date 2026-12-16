@@ -40,8 +40,15 @@ pub const REFUSED: u16 = 0xFFFF;
 pub const UNRESOLVED: u16 = 0x0001;
 /// Subscription status of a receive channel getting audio (netaudio's
 /// `DYNAMIC`); its record then shows one interface available and in use
-/// [vcap].
+/// [vcap], as it does receiving multicast (`STATIC`, as an AVIO shows it,
+/// `docs/protocol-facts.md` section 3).
 pub const RECEIVING: u16 = crate::receive::subscription::DYNAMIC;
+/// Whether a receive channel with subscription status `status` is getting
+/// audio, unicast or multicast.
+fn receiving(status: u16) -> bool {
+    matches!(status, RECEIVING | crate::receive::subscription::STATIC)
+}
+
 /// Flow slots a 0x2200 / 0x3200 answer reserves, as Virgil's.
 const FLOW_SLOTS: u8 = 16;
 /// Receive records per page. Virgil fills at most 7 [vcap]; netaudio's
@@ -686,9 +693,10 @@ impl Control {
                                 .as_ref()
                                 .map(|(c, d)| (c.as_str(), d.as_str())),
                             name: &slot.name,
-                            // One interface, in use, while receiving [vcap].
-                            available_interfaces: u8::from(slot.status == RECEIVING),
-                            asserted_interfaces: u8::from(slot.status == RECEIVING),
+                            // One interface, in use, while receiving [vcap],
+                            // unicast or multicast [cap].
+                            available_interfaces: u8::from(receiving(slot.status)),
+                            asserted_interfaces: u8::from(receiving(slot.status)),
                             subscription_status: slot.status,
                         })
                     },

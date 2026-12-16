@@ -679,6 +679,11 @@ rx record, 20 bytes [na] `core/parser.rs` (`RX_RECORD_*`), `endpoint_control/mod
 | 14 | subscription status |
 | 16 | 4 bytes, written as zero by netaudio |
 
+AVIO-DAO2 (firmware 4.2.4.1) shows 0x0101 at 12 for a channel receiving
+unicast (0x0009) and for one receiving multicast (0x000A) alike [cap]
+`results/elite1-2026-12-15-check-9/` (gitignored; 0x3000 answers in
+`control-after-receive.pcapng` of runs 135622 and 141713).
+
 tx friendly-name record, 6 bytes [na] `core/parser.rs` (`TX_FRIENDLY_RECORD_*`):
 
 | Offset | Field |
