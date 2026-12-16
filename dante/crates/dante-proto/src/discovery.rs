@@ -184,6 +184,20 @@ impl Fpp {
     }
 }
 
+/// As a chan TXT writes it: `default`, then `,min`, then `-max`.
+impl core::fmt::Display for Fpp {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(f, "{}", self.default)?;
+        if let Some(min) = self.min {
+            write!(f, ",{min}")?;
+        }
+        if let Some(max) = self.max {
+            write!(f, "-{max}")?;
+        }
+        Ok(())
+    }
+}
+
 fn number<T: core::str::FromStr>(text: &str) -> Option<T> {
     text.trim().parse().ok()
 }
@@ -334,7 +348,7 @@ pub struct Device<'a> {
     /// `pcm`, such as `3 e`.
     pub pcm: &'a str,
     /// `fpp`, such as `32,2`.
-    pub fpp: &'a str,
+    pub fpp: Fpp,
     pub latency_ns: u32,
     pub channels: &'a [TxChannel<'a>],
     /// Multicast flows: a `_netaudio-bund` instance each, and `b.<flow>` in
@@ -379,7 +393,11 @@ impl<'a> Device<'a> {
             rate: 48_000,
             encoding: 24,
             pcm: "3 e",
-            fpp: "32,2",
+            fpp: Fpp {
+                default: 32,
+                min: Some(2),
+                max: None,
+            },
             latency_ns: 4_000_000,
             channels,
             bundles: &[],
@@ -441,7 +459,7 @@ impl<'a> Device<'a> {
             .pair("enc", decimal(u64::from(self.encoding), c))?
             .pair("en", decimal(u64::from(self.encoding), c))?
             .pair("latency_ns", decimal(u64::from(self.latency_ns), d))?
-            .pair("fpp", self.fpp)?
+            .pair("fpp", &format!("{}", self.fpp))?
             .pair("nchan", decimal(u64::from(nchan), a))?;
         if default_name {
             txt.flag("default")?;

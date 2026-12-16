@@ -4,9 +4,9 @@
 //! B, send each other CH channels each way on 127.0.0.1, shaped as a
 //! device's unicast flows (`device::AudioSettings` defaults): 8 channels a
 //! flow, each flow on its own socket each way, 32 frames a packet, 48 kHz
-//! 24-bit, a 1 ms tick and real-time scheduling.
+//! 24-bit (`--fpp N` frames instead), a 1 ms tick and real-time scheduling.
 //!
-//!     cargo run --release -p dante-net --example load -- [CH] [SECS] [--latency US] [--no-realtime] [--no-send] [--no-rio]
+//!     cargo run --release -p dante-net --example load -- [CH] [SECS] [--latency US] [--fpp N] [--no-realtime] [--no-send] [--no-rio]
 //!
 //! CH defaults to 64 and SECS to 30. It prints the CPU time of the whole
 //! process (both threads, user and kernel; one device's share is half) as a
@@ -36,7 +36,7 @@ use dante_net::dante_proto::media::Encoding;
 
 /// Channels a flow, as the device asks of transmitters.
 const SLOTS: usize = 8;
-/// Frames a packet, as the device asks of transmitters.
+/// Frames a packet unless `--fpp` says otherwise.
 const FRAMES_PER_PACKET: u16 = 32;
 /// The device's ring size.
 const RING_FRAMES: usize = 16_384;
@@ -57,6 +57,13 @@ fn main() {
         }
         _ => LATENCY_NS,
     };
+    let fpp = match args.iter().position(|a| a == "--fpp") {
+        Some(i) if i + 1 < args.len() => {
+            args.remove(i);
+            args.remove(i).parse::<u16>().expect("--fpp: frames")
+        }
+        _ => FRAMES_PER_PACKET,
+    };
     let realtime = !args.iter().any(|a| a == "--no-realtime");
     let send = !args.iter().any(|a| a == "--no-send");
     let rio = !args.iter().any(|a| a == "--no-rio") && rio_available();
@@ -68,8 +75,8 @@ fn main() {
     let clock = Arc::new(MediaClock::new());
     let (mut a, a_rx) = side(channels, flows, &clock, realtime, rio);
     let (mut b, b_rx) = side(channels, flows, &clock, realtime, rio);
-    a.set_plan(plan(channels, &b_rx, send, latency_ns));
-    b.set_plan(plan(channels, &a_rx, send, latency_ns));
+    a.set_plan(plan(channels, &b_rx, send, latency_ns, fpp));
+    b.set_plan(plan(channels, &a_rx, send, latency_ns, fpp));
     std::thread::sleep(Duration::from_secs(SETTLE_SECS));
 
     let before = [&a, &b].map(|s| counts(&s.shared().stats));
@@ -236,7 +243,7 @@ fn socket(rio: bool) -> UdpSocket {
 
 /// Every channel to the other side, flow k from socket k to its socket k;
 /// without `send`, only the receive flows.
-fn plan(channels: usize, to: &[SocketAddrV4], send: bool, latency_ns: i64) -> Plan {
+fn plan(channels: usize, to: &[SocketAddrV4], send: bool, latency_ns: i64, fpp: u16) -> Plan {
     let of_flow = |k: usize| -> Vec<u16> {
         (k * SLOTS + 1..=((k + 1) * SLOTS).min(channels))
             .map(|c| c as u16)
@@ -252,7 +259,7 @@ fn plan(channels: usize, to: &[SocketAddrV4], send: bool, latency_ns: i64) -> Pl
                 socket: k,
                 destination,
                 slots: of_flow(k),
-                frames_per_packet: FRAMES_PER_PACKET,
+                frames_per_packet: fpp,
             })
             .collect(),
         rx: (0..to.len())
@@ -260,7 +267,7 @@ fn plan(channels: usize, to: &[SocketAddrV4], send: bool, latency_ns: i64) -> Pl
                 socket: k,
                 source: Ipv4Addr::LOCALHOST,
                 channels: of_flow(k),
-                frames_per_packet: FRAMES_PER_PACKET,
+                frames_per_packet: fpp,
             })
             .collect(),
         tx_latency_ns: latency_ns,

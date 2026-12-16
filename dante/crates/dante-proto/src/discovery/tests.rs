@@ -459,3 +459,10 @@ fn multicast_flows_of_an_avio() {
     assert_eq!(info.group, Some([10, 0, 0, 1]));
     assert_eq!(info.fpp, Some(16));
 }
+
+#[test]
+fn fpp_is_written_as_read() {
+    for text in ["16", "16,2", "32,2", "32,16-64"] {
+        assert_eq!(Fpp::parse(text).unwrap().to_string(), text);
+    }
+}

@@ -72,7 +72,10 @@ pub struct AudioSettings {
     pub send_delay_ns: i64,
     /// Frames in each ring (rounded up to a power of two).
     pub ring_frames: usize,
-    /// Frames per packet asked of transmitters (released Virgil asks 32).
+    /// Frames per packet at 44.1 and 48 kHz, twice that at 88.2 and 96
+    /// kHz: what the chan TXT advertises and what is asked of transmitters
+    /// that advertise none. 16, as the AVIO (released Virgil: 32 at every
+    /// rate; `docs/protocol-facts.md` section 4).
     pub frames_per_packet: u16,
     /// Channels per flow asked of transmitters (released Virgil asks 8).
     pub flow_slots: u16,
@@ -121,7 +124,7 @@ impl Default for AudioSettings {
             tick_ns: 1_000_000,
             send_delay_ns: 0,
             ring_frames: 16_384,
-            frames_per_packet: 32,
+            frames_per_packet: 16,
             flow_slots: 8,
             max_tx_flows: 64,
             clock: Arc::new(MediaClock::new()),
@@ -663,11 +666,26 @@ fn record<'a>(
     device.cmc_port = config.cmc_port;
     // The dbc SRV port, where subscribers send flow requests.
     device.dbc_port = config.flow_port;
-    // The chan and bund TXT `rate`.
+    // The chan and bund TXT `rate` and the chan TXT `fpp`.
     device.rate = config.audio.sample_rate;
+    device.fpp = discovery::Fpp {
+        default: frames_per_packet(&config.audio),
+        min: Some(2),
+        max: None,
+    };
     device.latency_ns = control.latency_ns();
     device.bundles = bundles;
     device
+}
+
+/// [`AudioSettings::frames_per_packet`] at the settings' rate.
+fn frames_per_packet(settings: &AudioSettings) -> u16 {
+    let fpp = settings.frames_per_packet.max(1);
+    if settings.sample_rate > 48_000 {
+        fpp.saturating_mul(2)
+    } else {
+        fpp
+    }
 }
 
 /// The multicast flows `flows` as discovery publishes them.
@@ -926,7 +944,7 @@ impl Device {
             address: config.interface.octets(),
             sample_rate: settings.sample_rate,
             encoding: Encoding::Pcm24,
-            frames_per_packet: settings.frames_per_packet,
+            frames_per_packet: frames_per_packet(settings),
             slots: settings.flow_slots,
             ports: rx_ports.clone(),
             multicast_port: MULTICAST_PORT,
@@ -2250,6 +2268,13 @@ mod tests {
         );
         let txt = record.chan_txt(1, true).unwrap();
         assert!(txt.windows(10).any(|w| w == b"rate=96000"));
+        // About a third of a millisecond a packet, as the AVIO.
+        assert!(txt.windows(8).any(|w| w == b"fpp=32,2"));
+        config.audio.sample_rate = 48_000;
+        let txt = super::record(&config, &control, &[], &[])
+            .chan_txt(1, true)
+            .unwrap();
+        assert!(txt.windows(8).any(|w| w == b"fpp=16,2"));
     }
 
     #[test]

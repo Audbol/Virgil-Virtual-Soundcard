@@ -206,6 +206,42 @@ Windows, this PC, `load 64 120`, in turns, two rounds each:
 What is left on Windows is mostly the sender's timer grain: a packet
 goes up to 0.5 ms after it is due.
 
+### Step 2, third part: 16 frames a packet
+
+Our chan TXT advertised `fpp=32,2` at every rate, as released Virgil, and
+receivers ask a transmitter for the frames per packet it advertises (the
+AVIOs asked us for 32). It now advertises `16,2` at 44.1 and 48 kHz and
+`32,2` at 88.2 and 96 kHz, the AVIO's packet lengths (about a third of a
+millisecond, `docs/protocol-facts.md` section 4), and our receiver asks
+the same of transmitters that advertise none. `AudioSettings::
+frames_per_packet` (now 16) is the number at 44.1 and 48 kHz, twice that
+above. Our multicast flows already sent 16. `discovery::Device::fpp` is
+now an `Fpp`, written as it is read. `load --fpp N` sets the packet.
+
+Linux, the netns bench, `pair 8 150` (one 8-channel flow each way), in
+turns, three rounds each:
+
+| Round | 32 frames: age median, 99 %, late | 16 frames: age median, 99 %, late | Stalls 32 / 16 | CPU a device 32 / 16 |
+|---|---|---|---|---|
+| 1 | 0.94, 2.98 ms, 3 | **0.62**, 6.67 ms, 221 (a 50 ms stall) | 6 / 8 | 7.4 / 12.2 % |
+| 2 | 0.96, 2.10 ms, 38 | **0.60**, 1.33 ms, 61 | 4 / 2 | 7.5 / 12.3 % |
+| 3 | 0.94, 1.33 ms, 0 | **0.62**, 2.62 ms, 2 | 0 / 3 | 7.3 / 12.3 % |
+
+Packets 1,467 a second a flow, then 2,935. Windows, this PC, `load 64 120`
+(8 flows each way), in turns, two rounds each:
+
+| | 32 frames | 16 frames |
+|---|---|---|
+| Each second's worst age: median | 2.12, 2.10 ms | **1.94, 1.94 ms** |
+| 99 % | 14.98 (a 22 ms stall), 2.88 ms | 2.69, 2.71 ms |
+| CPU a device | 17.1, 17.2 % | 25.4, 25.7 % |
+
+A third of a millisecond off every packet on Linux, a sixth on Windows,
+where the timer's grain (about 0.5 ms) sends two packets a wake-up; the
+CPU of the audio path about half again, the owner's call being latency
+first. Whether the AVIOs and Dante Controller's receivers ask for 16 when
+we advertise it is for the shop (step 4).
+
 ## M10: Gaps with Dante Controller and devices (started 2026-12-15)
 
 ### Step 1: the survey (2026-12-15)

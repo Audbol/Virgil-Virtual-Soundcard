@@ -1171,6 +1171,14 @@ and n slots:
   rate: 16 frames at 44.1 and 48 kHz, 32 at 96 kHz. Dante Virtual
   Soundcard at 96 kHz published `fpp=48,48` and `latency_ns=6000000` [cap]
   `results/home-2026-12-15-check-9/` (gitignored, as above).
+* **Ours, since M11 (2026-12-16):** `fpp=16,2` at 44.1 and 48 kHz and
+  `fpp=32,2` at 88.2 and 96 kHz (Virgil's form, `<default>,<min>`, with
+  the AVIO's default), so receivers that ask for what a transmitter
+  advertises get packets of about a third of a millisecond, as from the
+  AVIO; our receiver asks the same of transmitters that advertise none.
+  Before, `32,2` at every rate, as released Virgil; the AVIOs then asked
+  for 32 (above). Whether they ask for 16 when we advertise it is still to
+  see at the shop (M11 step 4).
 
 ### Allocate reply
 
