@@ -259,6 +259,18 @@ rounds each:
 | before | 5.0 %, 5.0 % | 9.4 %, 8.9 % |
 | after | 4.9 %, 4.9 % | 9.1 %, 9.2 % |
 
+The same DVS run again with the fix (ed1d198), the owner approving one
+more administrator prompt (service stopped 14:03:25 to 14:05:55), the
+owner's audio playing (the same noise, -19.5 dBFS):
+
+| | Seen |
+|---|---|
+| Our receiver, 108 s | 215,328 packets, 1 late (read 4.02 ms after its stamp, written), 0 gaps, 0 missing |
+| The ring against the packets | all 10,335,239 frames the same bit for bit |
+| DVS's packets on arrival | median 0.96 ms after their media time, 99 % within 1.87 ms, the latest 2.99 ms |
+
+Afterwards the service ran and DVS sent it its delay requests again.
+
 ### Step 7, first part: Identify, clock port records, unasked clock answers (2026-12-15, home)
 
 * **Identify.** Capability bit 0x1 is now in our word (0x00001019), so
