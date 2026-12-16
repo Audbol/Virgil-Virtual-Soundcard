@@ -2,7 +2,7 @@
 //! heartbeats, change notices and mDNS. No audio yet. A bench tool, not part
 //! of the library.
 //!
-//!   device [--trace] [--rate-menu] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]
+//!   device [--trace] [--rate-menu] [--rate HZ] [--leader HEX12] [--caps HEX8] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]
 //!
 //! NAME defaults to `vd-<last octet of IFACE_IP>`, TX and RX to 4, SECS to
 //! 0 (run until killed). Prints every change a controller makes, and at the
@@ -14,9 +14,16 @@
 //! `--ports` puts the cmc port at FIRST and the control port at FIRST + 1,
 //! for a computer where another program holds both the standard ports and
 //! the alternates 24440 to 24443; controllers find them by mDNS and 0x1001.
-//! `--rate-menu` offers every sample rate in Device Config's menu and prints
-//! the rate chosen there; the device stays at 48 kHz. Without it the menu
-//! shows 48 kHz, fixed.
+//! `--rate` runs the device at another sample rate (44100, 48000, 88200 or
+//! 96000; 48000 when not given). `--rate-menu` offers every sample rate in
+//! Device Config's menu and prints the rate chosen there; the device stays
+//! at its rate. Without it the menu shows the device's rate, fixed.
+//! `--leader` does not run PTP and reports the clock as locked to the PTP
+//! leader with that uuid (12 hex digits), as Virgil does when it runs PTP
+//! itself (`Device::set_clock_leader`): for a computer where another
+//! program holds PTP's ports 319 and 320.
+//! `--caps` replaces the primary capability word of the Dante model answer
+//! (8 hex digits), to see what Dante Controller offers for other bits.
 
 use std::net::Ipv4Addr;
 use std::time::{Duration, Instant};
@@ -58,7 +65,9 @@ fn describe_trace(t: &Trace) -> String {
         "control" => {
             let query = conmon::parse_query(r);
             let what = match query {
-                Some(q @ (Query::Clock | Query::Statistics)) => format!("{q:?}, not answered"),
+                Some(q @ (Query::Interface | Query::Clock | Query::Statistics)) => {
+                    format!("{q:?}, answered on 8702 once known")
+                }
                 Some(q) => format!("{q:?}, answered on 8702"),
                 None => match conmon::parse_setting(r) {
                     Some(s) => format!("{s:?}, answered on 8702"),
@@ -178,6 +187,32 @@ fn run() -> Result<(), String> {
     args.retain(|a| a != "--trace");
     let rate_menu = args.iter().any(|a| a == "--rate-menu");
     args.retain(|a| a != "--rate-menu");
+    let mut leader = None;
+    if let Some(at) = args.iter().position(|a| a == "--leader") {
+        let hex = args
+            .get(at + 1)
+            .ok_or("--leader needs 12 hex digits")?
+            .clone();
+        let uuid = (hex.len() == 12)
+            .then(|| u64::from_str_radix(&hex, 16).ok())
+            .flatten()
+            .ok_or(format!("bad uuid {hex}: give 12 hex digits"))?;
+        let mut bytes = [0; 6];
+        bytes.copy_from_slice(&uuid.to_be_bytes()[2..]);
+        leader = Some(bytes);
+        args.drain(at..at + 2);
+    }
+    let mut caps = None;
+    if let Some(at) = args.iter().position(|a| a == "--caps") {
+        let hex = args.get(at + 1).ok_or("--caps needs 8 hex digits")?.clone();
+        caps = Some(
+            (hex.len() == 8)
+                .then(|| u32::from_str_radix(&hex, 16).ok())
+                .flatten()
+                .ok_or(format!("bad capabilities {hex}: give 8 hex digits"))?,
+        );
+        args.drain(at..at + 2);
+    }
     let mut id = None;
     if let Some(at) = args.iter().position(|a| a == "--id") {
         let hex = args.get(at + 1).ok_or("--id needs 16 hex digits")?.clone();
@@ -190,6 +225,17 @@ fn run() -> Result<(), String> {
         speed = Some(
             text.parse::<u32>()
                 .map_err(|_| format!("bad speed {text}"))?,
+        );
+        args.drain(at..at + 2);
+    }
+    let mut rate = None;
+    if let Some(at) = args.iter().position(|a| a == "--rate") {
+        let text = args.get(at + 1).ok_or("--rate needs Hz")?.clone();
+        rate = Some(
+            text.parse::<u32>()
+                .ok()
+                .filter(|r| [44_100, 48_000, 88_200, 96_000].contains(r))
+                .ok_or(format!("bad rate {text}"))?,
         );
         args.drain(at..at + 2);
     }
@@ -206,7 +252,7 @@ fn run() -> Result<(), String> {
     }
     let Some(interface) = args.first() else {
         return Err(
-            "usage: device [--trace] [--rate-menu] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]"
+            "usage: device [--trace] [--rate-menu] [--rate HZ] [--leader HEX12] [--caps HEX8] [--id HEX16] [--speed MBPS] [--ports FIRST] IFACE_IP [NAME] [TX] [RX] [SECS]"
                 .into(),
         );
     };
@@ -229,6 +275,13 @@ fn run() -> Result<(), String> {
     let mut config = Config::new(interface, &name, tx, rx);
     config.trace = trace;
     config.rate_settable = rate_menu;
+    config.ptp = leader.is_none();
+    if let Some(caps) = caps {
+        config.identity.capabilities = caps;
+    }
+    if let Some(rate) = rate {
+        config.audio.sample_rate = rate;
+    }
     // Virgil's range (as the C ABI gives it), so Dante Controller offers its
     // latency menu.
     config.latency_limits = Some(LatencyLimits {
@@ -256,6 +309,12 @@ fn run() -> Result<(), String> {
     }
     config.link.speed_mbps = speed.or_else(|| speed_of(&adapter)).unwrap_or(0);
     let mut device = Device::start(config).map_err(|e| e.to_string())?;
+    if let Some(e) = device.ptp_error() {
+        eprintln!("device: no PTP: {e}");
+    }
+    if leader.is_some() {
+        device.set_clock_leader(leader, true);
+    }
     let id: String = device
         .control
         .id()

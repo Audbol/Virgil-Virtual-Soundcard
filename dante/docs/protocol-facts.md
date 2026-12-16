@@ -593,6 +593,25 @@ Released Virgil 0.8.7 [vcap]:
 * Answers the reset form (no name) with result 0xFFFF, for both, and keeps the
   name.
 
+Dante Controller's own renames (M10 step 3, Device View on the owner's home
+PC, protocol 0x2729, to our 4 x 4 bench device) [cap] traces in
+`results/home-2026-12-15-m10-step-3/` (gitignored), `vd-m11.log`:
+
+* Its layout is a table of c records from 12 and the names after it, as in
+  its 0x3010 (below), not netaudio's: 0x04 at 10 (c = 4, our device's 4
+  channels), 0x01 at 11 (one record).
+* 0x3001 "RxOne", 34 bytes: rx channel 1 at 12, name pointer 0x001C at 14,
+  12 zero bytes, the name at 28 = 12 + 4 x 4 (4-byte records).
+* 0x2013 "TxOne", 42 bytes: 0 at 12, tx channel 1 at 14, name pointer
+  0x0024 at 16, zeros, the name at 36 = 12 + 6 x 4 (6-byte records).
+* **Clearing the name** (an empty name, Enter) sent the default name, "01",
+  in the same form (0x3001 31 bytes, 0x2013 39 bytes), not the form without
+  a name. Dante Controller then showed "01". Our device took the rx one as a
+  reset and kept the tx one as the friendly name "01". **NEEDS CAPTURE**:
+  what an AVIO's 0x2010 lists after the same.
+* With c = 2 to a 2-channel AVIO and 8 to DVS's 32 channels (0x3010,
+  below), c looks like the device's channel count, at most 8.
+
 ### 0x3300 receiver port ranges
 
 The request is a range request. Released Virgil 0.8.7 answers 18 bytes:
@@ -2544,6 +2563,56 @@ AVIO-DAO2, firmware 4.2.4.1, 48 kHz to 96 kHz):
   one rate) Device Config showed "48k" greyed, "This device does not
   support sample rate configuration", as for the Tesira [hw] (same file,
   runs 2 and 3).
+
+### Clock settings, identify and capability words (M10 step 3)
+
+Dante Controller on the owner's home PC with our bench device (the `device`
+example, 4 x 4 at 96 kHz, reporting this PC's PTP leader as its own clock)
+[cap] the requests our device traced, `results/home-2026-12-15-m10-step-3/`
+(gitignored), and [hw] its screens, 2026-12-15:
+
+* **Preferred Leader** (Clock Status, ticking the box) sends a 0x0021 of the
+  query's length (92 bytes, revision 0x073A, from port 8700) with a body:
+  u32 100 at 28, **u16 0x0002 at 32, u8 1 at 36**. The other bytes from 34
+  on differed between two ticks and look like leftover memory (once an
+  8-byte little-endian stack address at 40), so read only the fields named
+  here (`vd-m11.log`, 23.83 s and 29.10 s).
+* **Enable Sync To External** sends the same with **u16 0x0001 at 32 and
+  u16 1 at 34** (83.29 s). So 32 is a mask of what to set: 0x0001 sync to
+  external (value at 34), 0x0002 preferred leader (value at 36).
+* Our device answered both as a clock query (0x0020, preferred 0 at body
+  14); the boxes cleared again and nothing more came. **NEEDS CAPTURE**:
+  unticking (needs a device that then reports preferred 1) and what an
+  AVIO answers to the set.
+* Each tick sent the set while our clock answer named a leader (here
+  ourselves: 2 and 6, master and grandmaster our uuid). While it named
+  none (2 and 6, stratum 255, zero master; our PTP follower heard no
+  Sync), three ticks sent nothing (`vd-m10-48k.log`).
+* **Identify** (Device View's eye icon) was greyed with our capability word
+  0x00001018 and enabled with 0x00001019 (identify bit 0x0000_0001, section
+  7 above). A click sent a cmc 0x1001 (protocol 0x1200, 20 bytes) and then
+  an 0x0063 to the control port: the 24-byte header and `0x073A, 0x0063,
+  u32 100` (32 bytes), again after 2 s and 3 s while unanswered (`vd-m12.log`,
+  46.44 s to 51.45 s). netaudio sends the same body and takes an 8702
+  publication with operation 0x0062 as the device's confirmation [na]
+  `commands/settings.rs` (`build_identify`), `dapi.rs`
+  (`IDENTIFY_RESPONSE_OPCODE`, `parse_identify_confirmation`). **NEEDS
+  CAPTURE**: the 0x0062 an AVIO publishes.
+* **The AVIO's word 0x0D5050DB** in our Dante model answer added an "AES67
+  Config" tab, Network Config's address choices ("Obtain an IP Address
+  Automatically" ticked) and Reboot, and enabled the lock icon; Dante
+  Controller then asked 0x0077, 0x1006 and 0x1008, three times each
+  (unanswered), and showed Enable Sync To External as N/A, where it showed a
+  box with 0x00001018 and 0x00001019. **Device rename** (Device Config)
+  stayed greyed with all three words, as for DVS; what enables it is not
+  known.
+* **Sync Status** (Status tab) read "Disabled" while our clock answer said
+  2 and 6 at 8 and 10, as leader or with no leader; kit 9's 3 and 3 gave
+  "Locked", and DVS, following, showed "Locked" and 1 ppm. Our Primary v1
+  and v2 Multicast stayed N/A (no records past 44, see above).
+* Link speed 0 in our interface answer showed the Status tab's link icon
+  as "?" and Device Info's Primary Link Speed as "Unavailable"; 1000 showed
+  "1G" and "1Gbps".
 
 ## 8. Performance facts measured in Virgil
 

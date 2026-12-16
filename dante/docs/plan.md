@@ -344,7 +344,11 @@ found these gaps:
    View, Clock Status, Network Status and Events, noting each place ours
    is blank, N/A, greyed or different; what it sends when it renames a
    channel or the device, identifies the device, and ticks Preferred
-   Leader on ours.
+   Leader on ours. Done 2026-12-15 (`docs/progress.md`): Preferred Leader
+   and Enable Sync To External come as an 0x0021 with a mask; Identify as
+   0x0063 (greyed without capability bit 0x1); renames in Dante
+   Controller's table form, a cleared name as the default name; device
+   rename stays greyed, cause unknown.
 4. **Preferred Leader.** Take Dante Controller's setting as an AVIO does,
    show it in our clock answer, pass it to Virgil (a callback, as for the
    rate) and use it in our own leader's choice; keep it across restarts.
@@ -360,9 +364,14 @@ found these gaps:
    packets come, section 7's open question); an AVIO transmit channel
    renamed and back (0x2010 with names); an AVIO's frequency-offset sign
    and its clock answer before it locks; an AVIO at 88.2 kHz (its media
-   timestamps).
+   timestamps); an AVIO's answers to Identify (0x0062) and to a Preferred
+   Leader tick, and whether it publishes its clock answer unasked when its
+   clock changes (Dante Controller asks ours once, at discovery).
 7. **The gaps found in 2 to 6**, each built with tests, or written off with
-   the reason in `docs/protocol-facts.md`.
+   the reason in `docs/protocol-facts.md`. So far: the clock port records,
+   the 0x0104 and 0x0105 notices, Identify (answer, a callback to Virgil,
+   the capability bit), a clock answer when the clock changes (if the
+   AVIOs send one).
 8. **RedNet and Tio**: whenever one is available; until then written off
    in `docs/protocol-facts.md`.
 

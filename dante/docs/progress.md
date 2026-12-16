@@ -59,6 +59,51 @@ frequency-offset sign and its answer before lock; how early released
 Virgil on the Pi sends; a receive channel above 8 in the 0x0102 bitmap;
 88.2 kHz from a Dante device; names in an AVIO's 0x2010.
 
+### Step 3: Dante Controller's views, ours next to DVS (2026-12-15, home)
+
+Dante Controller on this PC, driven by computer use; our `device` example
+(4 x 4, 96 kHz, receiving DVS's channels 1 and 2, status 0x0009) next to
+the household PC's DVS (looked at only, nothing changed). Traces and captures in
+`results/home-2026-12-15-m10-step-3/` (gitignored); what they show is in
+`docs/protocol-facts.md` (section 3, renames; section 7, "Clock
+settings, identify and capability words").
+
+| View | DVS | Ours |
+|---|---|---|
+| Clock Status | Sync green, Primary v1 Multicast "Follower", Preferred Leader "Follower Only", Enable Sync To External N/A | Sync green, every Multicast column N/A, Preferred Leader and Enable Sync To External as boxes that clear again after a tick |
+| Device Info | model, product and Dante versions, Device Lock box, 1Gbps | model and Dante version, no product version, Device Lock N/A, 1Gbps once `--speed 1000` (else "Unavailable") |
+| Network Status | 1Gbps, latency 6 msec | 1Gbps, latency 4 msec |
+| Status tab | Sync Status Locked, Frequency Offset 1 ppm, Tx and Rx utilization in Kbps | Sync Status Disabled (our answer says 2 and 6), 0 ppm, 0 Kbps |
+| Device Config | rename greyed, 96k and pull-up NONE settable, PCM 24 settable, Unicast Delay Requests Disabled settable, latency greyed | rename greyed, 96k fixed ("does not support sample rate configuration") without `--rate-menu`, encoding and Unicast Delay Requests not supported, latency menu (4.0 msec custom) |
+| Network Config | redundancy and static addresses "not supported" | the same, plus Reboot greyed |
+| Identify (eye icon) | not checked | greyed; enabled by capability bit 0x0000_0001 |
+
+What Dante Controller sends that we do not yet take:
+
+* **Preferred Leader** and **Enable Sync To External**: an 0x0021 with a
+  mask at 32 and the values at 34 and 36. Our device answers it as a clock
+  query, so the box clears again. Step 4 takes it.
+* **Identify**: 0x0063, repeated three times when not answered; netaudio
+  expects an 0x0062 publication back. Step 7: answer it, pass it to Virgil,
+  set the capability bit.
+* **Renames**: our device takes Dante Controller's table form for both. A
+  cleared name comes as the default name; our tx side keeps it as a
+  friendly name, where an AVIO may clear it (shop check 11).
+* **Device rename** stays greyed for us with the AVIO's whole capability
+  word too, as for DVS: its enabler is still unknown.
+
+Bench notes: on this PC, virgild holds UDP 319 and 320, and our PTP
+follower, bound beside it without an error, heard no Sync in 20 s (its
+answer: 2 and 6, stratum 255, no master). For this check the example got
+`--leader` (report the PC's leader, as Virgil does through
+`set_clock_leader`), `--rate` (run at 44.1 to 96 kHz) and `--caps` (try
+another capability word), and now prints a PTP error if it has one. Its
+trace no longer calls clock queries "not answered": the monitor answers
+them once it has a clock. Dante Controller asks a device for its clock
+once, at discovery, and our device sends no clock notice when its state
+changes. So a device that locks later shows its first answer until it is
+found again.
+
 ## M9: Sample rates (done, 2026-12-15)
 
 ### Where M9 stood
