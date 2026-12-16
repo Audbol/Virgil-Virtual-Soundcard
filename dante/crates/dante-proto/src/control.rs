@@ -338,8 +338,16 @@ impl Control {
 
     /// Sets the flows this device receives, which 0x3200 lists numbered
     /// from 1 in this order (released Virgil numbers its one flow 1).
-    pub fn set_received_flows(&mut self, flows: Vec<ReceivedFlow>) {
+    /// Returns the numbers whose flow was added, changed or removed, for
+    /// the 0x0105 notice ([`crate::conmon::Monitor::on_rx_flows`]).
+    pub fn set_received_flows(&mut self, flows: Vec<ReceivedFlow>) -> Vec<u16> {
+        let longest = self.received.len().max(flows.len());
+        let changed = (0..longest)
+            .filter(|&i| self.received.get(i) != flows.get(i))
+            .map_while(|i| u16::try_from(i + 1).ok())
+            .collect();
         self.received = flows;
+        changed
     }
 
     /// The flows [`Control::set_received_flows`] gave.

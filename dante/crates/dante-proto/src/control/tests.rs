@@ -681,18 +681,17 @@ fn receive_flows_listed_by_number() {
     let mut c = device(1, 8);
     let answer = ask(&mut c, &range(opcode::RX_FLOWS, 1, 0)).unwrap();
     assert_eq!((answer.len(), answer[10], answer[11]), (44, 16, 0));
-    c.set_received_flows(vec![
-        ReceivedFlow {
-            address: [10, 77, 0, 2],
-            port: 4321,
-            rx: vec![1, 2],
-        },
-        ReceivedFlow {
-            address: [10, 77, 0, 2],
-            port: 14000,
-            rx: vec![0, 5],
-        },
-    ]);
+    let one = ReceivedFlow {
+        address: [10, 77, 0, 2],
+        port: 4321,
+        rx: vec![1, 2],
+    };
+    let two = ReceivedFlow {
+        address: [10, 77, 0, 2],
+        port: 14000,
+        rx: vec![0, 5],
+    };
+    assert_eq!(c.set_received_flows(vec![one.clone(), two.clone()]), [1, 2]);
     let numbers = |answer: &[u8]| -> Vec<u16> {
         (0..usize::from(answer[11]))
             .map(|i| {
@@ -710,4 +709,14 @@ fn receive_flows_listed_by_number() {
     let answer = ask(&mut c, &range(opcode::RX_FLOWS, 3, 0)).unwrap();
     assert_eq!((answer.len(), answer[11]), (44, 0));
     assert_eq!(c.received_flows().len(), 2);
+    // The numbers whose flow changed, for the 0x0105 notice.
+    assert!(c
+        .set_received_flows(vec![one.clone(), two.clone()])
+        .is_empty());
+    let mut moved = two.clone();
+    moved.rx = vec![0, 6];
+    assert_eq!(c.set_received_flows(vec![one.clone(), moved]), [2]);
+    // The first ends: the second is listed as 1 now.
+    assert_eq!(c.set_received_flows(vec![two.clone()]), [1, 2]);
+    assert_eq!(c.set_received_flows(Vec::new()), [1]);
 }

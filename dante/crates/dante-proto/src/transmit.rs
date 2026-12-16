@@ -108,6 +108,15 @@ pub enum Change {
     Removed(u16),
 }
 
+impl Change {
+    /// The flow's id.
+    pub fn id(self) -> u16 {
+        match self {
+            Change::Added(id) | Change::Remapped(id) | Change::Removed(id) => id,
+        }
+    }
+}
+
 /// The flows this device transmits.
 #[derive(Clone, Debug)]
 pub struct Transmitter {

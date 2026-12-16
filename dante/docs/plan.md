@@ -398,7 +398,8 @@ found these gaps:
    `vg_dante_set_identify_callback`), the clock port records (Dante
    Controller now shows our Primary v1 Multicast as Leader or Follower),
    the clock answer published when the clock changes, as the AVIOs do.
-   Left: the 0x0104 and 0x0105 notices, and what 5 and 6 find.
+   The 0x0104 and 0x0105 flow notices done 2026-12-16 (Dante Controller
+   now re-reads our flow lists on each). Left: what 5 and 6 find.
 8. **RedNet and Tio**: whenever one is available; until then written off
    in `docs/protocol-facts.md`.
 

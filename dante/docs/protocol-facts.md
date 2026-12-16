@@ -2627,9 +2627,28 @@ sends a 35-byte message, opcode 0x0102 (netaudio lists it as unmapped [na]
     0x0105 (0x01 each) 14 ms after its 0x0100 to us was answered, and
     0x0105 again 70 ms after its 0x0102 (remap) was [cap] (run2, 98.80 s
     and 100.46 s).
+  * Byte for byte as 0x0102 (M10 step 7): u32 0 at 28, the bitmap's length
+    in bytes at 32 (0x0001 in every one seen), the bitmap from 34; record
+    version 0x0738 from the AVIOs, 0x073C from DVS; several flows in one
+    notice set several bits (DVS's 0x0105 with 0x03) [cap] run2 (75.19 s,
+    98.81 s) and `results/home-2026-12-15-check-10/kit-results/` (both
+    files).
+  * Dante Controller (on this PC, 2026-12-15) asked DVS again within 1 ms
+    of each: after a 0x0104, ARC 0x2600 (its transmit flows); after a
+    0x0105, 0x3600 (its receive flows); after a 0x0102, 0x3400 (its
+    receive channels) [cap] `control-after-receive.pcapng` (131.50 s,
+    133.80 s, 298.10 s, 297.996 s). It asks our device with 0x2200 and
+    0x3200 instead (protocol id below 0x2600, above).
   * AVIO-DAI2 also sent 0x010C (0x03) and 0x010D (0x02), not decoded [cap]
     `results/elite1-2026-12-15-check-10/` (gitignored).
-  * Released Virgil and our device send neither 0x0104 nor 0x0105.
+  * Released Virgil sends neither 0x0104 nor 0x0105. Ours sends both
+    since M10 step 7: 0x0104 with the ids of the transmit flows made,
+    remapped or ended (unicast or multicast), 0x0105 with the numbers
+    0x3200 lists that changed, as soon as the flow changes. On this PC
+    Dante Controller then asked our device for 0x2200 or 0x3200 at once,
+    which it had not done after the same changes without them [cap]
+    `results/home-2026-12-16-flow-notices/` (gitignored: our device's
+    traces beside DVS's name).
 * **Other messages to 8702 and 8703 from the AVIOs, the Tesira and DVS**,
   not decoded (M10 step 2) [cap] the files above: 0x0070 (68 bytes; the
   AVIOs' holds `Audinate` and their model, `DAI2`) and 0x0078 (40 bytes),

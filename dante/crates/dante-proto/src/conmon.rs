@@ -58,8 +58,14 @@ pub mod opcode {
     pub const DANTE_MODEL: u16 = 0x0060;
     /// Make and model: manufacturer, product, firmware version.
     pub const MAKE_MODEL: u16 = 0x00C0;
-    /// Change notice.
+    /// Change notice: a bitmap of receive channels.
     pub const NOTICE: u16 = 0x0102;
+    /// Transmit flow notice: a bitmap of transmit flow ids made, changed or
+    /// ended (`docs/protocol-facts.md`, "Flow notices").
+    pub const TX_FLOW_NOTICE: u16 = 0x0104;
+    /// Receive flow notice: a bitmap of the receive flow numbers 0x3200
+    /// lists that changed.
+    pub const RX_FLOW_NOTICE: u16 = 0x0105;
     /// Interface status: link speed, MAC and addresses.
     pub const INTERFACE: u16 = 0x0011;
     /// Clock status: PTP state, frequency offset, uuids.
@@ -303,8 +309,8 @@ const DANTE_MODEL_LEN: usize = 24 + 0xD0;
 const MAKE_MODEL_LEN: usize = 24 + 0x158;
 const NAME_FIELD: usize = 128;
 
-/// The bitmap's length in a notice for receive channel `n`: enough bytes to
-/// reach channel `n`'s, one for 0 [vcap] [cap] (DVS,
+/// The bitmap's length in a notice for receive channel (or flow) `n`:
+/// enough bytes to reach channel `n`'s, one for 0 [vcap] [cap] (DVS,
 /// `docs/protocol-facts.md`, "Change notices").
 pub fn notice_bytes(n: u16) -> usize {
     usize::from(n.max(1) - 1) / 8 + 1
@@ -748,7 +754,8 @@ impl Monitor {
 
     /// Queues the notices for a change a [`Control`] reported: the
     /// channel's bit, after a 0 for a new route, as Virgil sends them. None
-    /// for transmit renames, device renames, latency or multicast flows.
+    /// for transmit renames, device renames or latency; a multicast flow's
+    /// 0x0104 comes from the flow's change ([`Monitor::on_tx_flows`]).
     pub fn on_event(&mut self, event: Event) {
         let n = match event {
             Event::RxName(n) | Event::RxNameReset(n) | Event::Unrouted(n) | Event::RxStatus(n) => n,
@@ -767,6 +774,26 @@ impl Monitor {
         };
         let packet = self.notice(n);
         self.out.push_back((Group::Notice, packet));
+    }
+
+    /// Queues a 0x0104 for the transmit flows `ids` that were made,
+    /// changed or ended, as the AVIOs and DVS send it (one notice, a bit
+    /// each); nothing when none is given.
+    pub fn on_tx_flows(&mut self, ids: &[u16]) {
+        self.flow_notice(opcode::TX_FLOW_NOTICE, ids);
+    }
+
+    /// Queues a 0x0105 for the receive flows (numbered as 0x3200 lists
+    /// them) that changed; nothing when none is given.
+    pub fn on_rx_flows(&mut self, flows: &[u16]) {
+        self.flow_notice(opcode::RX_FLOW_NOTICE, flows);
+    }
+
+    fn flow_notice(&mut self, opcode: u16, ids: &[u16]) {
+        if ids.iter().any(|&n| n != 0) {
+            let packet = self.bitmap_notice(opcode, ids);
+            self.out.push_back((Group::Notice, packet));
+        }
     }
 
     /// The next packet to send.
@@ -857,12 +884,21 @@ impl Monitor {
     /// empty bitmap for 0: bit (n − 1) mod 8 of byte (n − 1) / 8, the
     /// bitmap's length in bytes at 32 [vcap] [cap] (DVS).
     pub fn notice(&mut self, n: u16) -> Vec<u8> {
-        let bytes = notice_bytes(n);
-        let mut buf = self.message(NOTICE_LEN - 1 + bytes, opcode::NOTICE);
+        self.bitmap_notice(opcode::NOTICE, &[n])
+    }
+
+    /// Builds the next notice of `opcode` (0x0102, 0x0104 or 0x0105, laid
+    /// out alike [cap]) with the bit of each of `ids`: bit (n − 1) mod 8 of
+    /// byte (n − 1) / 8, the bitmap as long as the highest needs (one zero
+    /// byte for none), its length in bytes at 32.
+    pub fn bitmap_notice(&mut self, opcode: u16, ids: &[u16]) -> Vec<u8> {
+        let bytes = notice_bytes(ids.iter().copied().max().unwrap_or(0));
+        let mut buf = self.message(NOTICE_LEN - 1 + bytes, opcode);
         // At most 8192 bytes, so it fits.
         put(&mut buf, 32, &(bytes as u16).to_be_bytes());
-        if let Some(i) = usize::from(n).checked_sub(1) {
-            buf[34 + i / 8] = 1 << (i % 8);
+        for i in ids.iter().filter_map(|&n| usize::from(n).checked_sub(1)) {
+            // i / 8 < bytes: the bitmap reaches the highest id's byte.
+            buf[34 + i / 8] |= 1 << (i % 8);
         }
         buf
     }

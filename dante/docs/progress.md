@@ -271,6 +271,35 @@ owner's audio playing (the same noise, -19.5 dBFS):
 
 Afterwards the service ran and DVS sent it its delay requests again.
 
+### Step 7, second part: flow notices (2026-12-16, home)
+
+The AVIOs and DVS send 0x0104 when one of their transmit flows is made,
+remapped or ended, and 0x0105 when one of their receive flows changes,
+laid out as 0x0102 with a bitmap of flow ids; Dante Controller asks them
+for their flow lists within 1 ms of each (`docs/protocol-facts.md`, "Flow
+notices"). Ours now sends both: 0x0104 from the transmitter's changes
+(unicast and multicast flows), 0x0105 from the receive flows 0x3200
+lists, numbered as it lists them (`Control::set_received_flows` returns
+the numbers that changed). Tests: the AVIO's and DVS's bytes from 26 on,
+several flows in one notice, nothing for no change, and the numbers that
+change as flows come, move and end.
+
+On this PC, our `device` example with `--trace` beside Dante Controller,
+the same steps with the build before and after (DVS's 01 routed to RX 1
+and cleared with `route`, a multicast flow of TX 1 made and deleted with
+`tools/arc-client.py`); `results/home-2026-12-16-flow-notices/`
+(gitignored):
+
+| Change | Before | After |
+|---|---|---|
+| DVS's flow to RX 1 runs | Dante Controller asked 0x3000 only | 0x0105 (flow 1); Dante Controller asked 0x3000 and 0x3200 (the flow listed) |
+| Multicast flow 64 made | nothing from Dante Controller | 0x0104 (bit 64, an 8-byte bitmap); Dante Controller asked 0x2200 (the flow listed) |
+| Flow 64 deleted | nothing | 0x0104; 0x2200, empty |
+| Route cleared | 0x3000 only | 0x0105; 0x3000 and 0x3200, empty |
+
+Before, Dante Controller read 0x2200 and 0x3200 only when it found the
+device.
+
 ### Step 7, first part: Identify, clock port records, unasked clock answers (2026-12-15, home)
 
 * **Identify.** Capability bit 0x1 is now in our word (0x00001019), so

@@ -1208,7 +1208,8 @@ impl Device {
                 rx: f.rx.clone(),
             })
             .collect();
-        self.control.set_received_flows(received);
+        let changed = self.control.set_received_flows(received);
+        self.monitor.on_rx_flows(&changed);
         let tx = self
             .transmitter
             .flows()
@@ -1398,7 +1399,12 @@ impl Device {
                 self.stats.flow_requests_out += 1;
             }
         }
-        let tx_changed = !self.transmitter.take_changes().is_empty();
+        let tx_changes = self.transmitter.take_changes();
+        let tx_changed = !tx_changes.is_empty();
+        if tx_changed {
+            let ids: Vec<u16> = tx_changes.iter().map(|c| c.id()).collect();
+            self.monitor.on_tx_flows(&ids);
+        }
         let rx_changed = self.receiver.take_changed();
         if rx_changed {
             self.sync_groups();
