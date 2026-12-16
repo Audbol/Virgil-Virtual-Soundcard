@@ -3,7 +3,7 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
-## M9: Sample rates (started 2026-12-15)
+## M9: Sample rates (done, 2026-12-15)
 
 ### Where M9 stood
 
@@ -268,6 +268,30 @@ too. It also accepts 16 and 32 bits where we refuse anything but our own
 left for later. The flow-ask probe (a Python script from the facts, kept
 with the session) sent vd-virgil's own check 9 request with the rate,
 bits and endpoint changed. AVIOAO2's routes were put back afterwards.
+
+### Home check 10: Dante Virtual Soundcard after steps 4 to 6 (2026-12-15)
+
+The kit at 96 kHz leading the clock on this PC (`-PtpLeader -Rate 96000`,
+unattended), DVS on the household PC at 96 kHz (its owner set it up;
+Claude did not touch that PC), Claude driving Dante Controller on this PC.
+For the other rate a second device, the `device` example as `vd-rate48`,
+ran at 48 kHz on this PC beside the kit, so DVS did not have to change
+rate. Notes in the gitignored `results/home-2026-12-15-check-10/`.
+
+| | Seen |
+|---|---|
+| vd-virgil TX 1, 2 → DVS 01, 02 | 0x0009; DVS asks 4 slots of 60 frames, 1,600 packets a second |
+| vd-virgil's multicast flow of TX 3, 4 → DVS 03, 04 | 0x000A, "Connected (multicast)"; 32 frames, 3,001 packets a second (step 4) |
+| DVS 01, 02 → vd-virgil RX 1, 2 | 0x0009 |
+| Dante Controller: vd-rate48 → DVS 05 | refused in the grid: "Cannot subscribe: Sample rate mismatch" |
+| the same route sent straight to DVS (route.exe) | DVS shows 0x0010 and asks for nothing; Dante Controller: "Incorrect channel format" |
+| DVS 01 → vd-rate48 RX 1 (our receiver) | 0x0010, the same text |
+| a flow request to DVS at 48000 / 96000 | 0x0301 / made (48 frames, 2,000 a second), then stopped |
+
+So DVS refuses another rate exactly as the AVIOs do and as we now do, and
+Dante Controller itself keeps such routes from being made. Afterwards the
+routes added for the check were cleared; DVS 01 and 02 stayed routed to
+vd-virgil as before. M9 is done.
 
 ## M8: Raspberry Pi 4 and Windows/macOS (done, 2026-12-15)
 

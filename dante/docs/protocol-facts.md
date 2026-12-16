@@ -1199,6 +1199,18 @@ Flow-control result codes [na] `source.rs`:
   0x0010 CHANNEL_FORMAT ("Channel format mismatch", the table in section
   3), for a channel in vd-virgil's multicast flow at 96 kHz too (not 0x0011
   BUNDLE_FORMAT) [cap] the same file.
+* **Dante Virtual Soundcard** at 96 kHz does the same at both ends: asked
+  at 48000 it answers 0x0301 (header only), at 96000 it makes the flow;
+  routed straight over ARC (0x3010) to a channel at 48 kHz it shows 0x0010
+  and sent no flow-control packet in the 75 s recorded [cap]
+  `results/home-2026-12-15-check-10/notes.txt` (gitignored: the household
+  PC's data).
+* **Dante Controller** (on the owner's PC, 2026-12-15) does not make such a
+  route: the grid cell says "Cannot subscribe: Sample rate mismatch" and
+  nothing is sent. So 0x0010 comes from a route made before a rate change,
+  or made without Dante Controller. It shows 0x0010 with a red no-entry
+  sign: "Subscription status is: Incorrect channel format", "source and
+  destination channels do not match" [cap] the same file.
 * **Released Virgil** (0.8.7, at 48 kHz, routed both ways with a device at
   96 kHz) asks anyway: a 0x0100 at 48000, and again 10 s later when it is
   refused; its receive channels then show 0x0015 (TX_FAIL). Asked at

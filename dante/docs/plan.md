@@ -306,6 +306,10 @@ Acceptance:
   AVIO at the shop; Dante Virtual Soundcard at home at one rate other than
   48 kHz.
 
+Done 2026-12-15: the bench at every rate, shop checks 9 and 10 with the
+AVIOs, home checks 9 and 10 with Dante Virtual Soundcard at 96 kHz
+(`docs/progress.md`).
+
 ### M10: Gaps with Dante Controller and devices
 
 - The facts still marked **NEEDS CAPTURE** in `docs/protocol-facts.md`
