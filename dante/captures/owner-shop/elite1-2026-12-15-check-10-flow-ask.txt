@@ -1,0 +1,48 @@
+Shop check 10, 2026-12-15, Elite1 (192.168.8.227) on the shop's Dante network.
+vd-virgil (the check kit, virgil-dante f7f4e07 + c80dda2) at 96000 Hz; the
+AVIOs (firmware 4.2.4.1) at 48000 Hz, their own setting: AVIOAI2-61b6ac
+(192.168.8.181, chan TXT rate=48000 fpp=16 latency_ns=1000000) and
+AVIOAO2-2fc3a0 (192.168.8.206). vd-virgil's chan TXT said rate=96000.
+Commands run on Elite1 over SSH; output as printed. route.exe is
+crates/dante-net/examples/route.rs; flow-ask.py sent vd-virgil's own 0x0100
+from check 9 (run 135622) with the rate, bits and media endpoint changed.
+
+== AVIOAO2's receive channels, CH1 routed to TX 1@vd-virgil before the run
+rx   1 CH1          <- TX 1@vd-virgil  status 0x0010
+rx   2 CH2          <- -@-  status 0x0000
+
+== vd-virgil RX 1 routed to CH1@AVIOAI2-61b6ac (our receiver, this build)
+rx   1 RX 1         <- CH1@AVIOAI2-61b6ac  status 0x0010
+
+== AVIOAI2 asked at 96000 Hz, 24 bits
+asked 192.168.8.181:4455 for TX 1, 2 at 96000 Hz, media to 192.168.8.227:53299
+  request 11020050710001000000003400017700000000180001000200480001000200200a0000020020003e00000000000000000000000076642d76697267696c00315f30000000000000000802d033c0a808e3
+  answer 1102000a710001000301  status 0x0301
+
+== AVIOAI2 asked at 48000 Hz, 24 bits (accepted, then stopped)
+asked 192.168.8.181:4455 for TX 1, 2 at 48000 Hz, media to 192.168.8.227:53301
+  request 1102005071000100000000340000bb80000000180001000200480001000200200a0000020020003e00000000000000000000000076642d76697267696c00315f30000000000000000802d035c0a808e3
+  answer 11020018710001000001000106e039980001000100000000  status 0x0001
+  media packets in 2 s: 6002
+  stop answer 1102000a710101010001
+
+== AVIOAI2 asked at 48000 Hz, 16 bits, then 32 bits (both accepted, then stopped)
+  answer 11020018710001000001000106e039990001000100000000  status 0x0001
+  media packets in 2 s: 6002
+  stop answer 1102000a710101010001
+  answer 11020018710001000001000106e0399a0001000100000000  status 0x0001
+  media packets in 2 s: 6002
+  stop answer 1102000a710101010001
+
+== vd-virgil multicast flow 64 of TX 1, 2 (arc-client.py --multicast 1,2):
+   239.255.19.68:4321, 32 frames per packet; AVIOAO2 CH2 routed to TX 2@vd-virgil
+rx   1 CH1          <- TX 1@vd-virgil  status 0x0010
+rx   2 CH2          <- TX 2@vd-virgil  status 0x0010
+
+== Flow-control traffic (port 4455) in the kit's recording on Elite1, 188 s
+from vd-virgil's start: only the probes above. AVIOAO2 sent no 0x0100 to
+vd-virgil, and vd-virgil none to AVIOAI2.
+
+Afterwards AVIOAO2 CH2's route was cleared (as before the run); CH1 stayed
+routed to TX 1@vd-virgil, as it was. The kit's results are in the
+gitignored results/elite1-2026-12-15-check-10/.

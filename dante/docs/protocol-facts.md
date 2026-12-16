@@ -1173,7 +1173,7 @@ Flow-control result codes [na] `source.rs`:
 | 0x0100 | unsupported revision |
 | 0x0102 | unknown flow |
 | 0x0103 | stale generation |
-| 0x0301 | no slot names a channel |
+| 0x0301 | no slot names a channel; also what AVIO-DAI2 and released Virgil answer to a request at another sample rate (below) |
 | 0x0312 | slot count does not match the flow |
 | 0x0321 | invalid destination |
 | 0x03F0 | resource unavailable (no free flow, wrong rate or bits, too many slots, frames per packet out of range) |
@@ -1181,17 +1181,24 @@ Flow-control result codes [na] `source.rs`:
 
 **A flow at another sample rate** is refused at both ends:
 
-* **The transmitter** answers 0x03F0 to a 0x0100 whose rate (u32 at 12) or
-  bits (u16 at 18) is not its own [na] `native_audio/endpoint_control/source.rs`
-  (the request is checked before anything is allocated).
-* **The receiver** does not ask. Before it asks for a flow it compares each
-  routed channel's chan TXT `rate` (and `enc`) with its own and stops with
-  an error when they differ [na] `native_audio/eligibility.rs`
-  (`qualify_with_profile`). The subscription status for that is 0x0010
-  CHANNEL_FORMAT, "Channel format mismatch" (the table in section 3); a
-  multicast flow in another format is 0x0011 BUNDLE_FORMAT. Which of the two
-  an Audinate device shows, and when, is **NEEDS CAPTURE**: no check so far
-  routed devices at two rates (check 9 moved every device together).
+* **The transmitter.** netaudio's answers 0x03F0 to a 0x0100 whose rate
+  (u32 at 12) or bits (u16 at 18) is not its own [na]
+  `native_audio/endpoint_control/source.rs`. **AVIO-DAI2 (firmware
+  4.2.4.1) answers 0x0301**, header only (10 bytes), to vd-virgil's own
+  0x0100 at 96000 while it runs at 48 kHz, and accepts the same request at
+  48000 (0x0001, then 3,000 packets a second until stopped) [cap]
+  `captures/owner-shop/elite1-2026-12-15-check-10-flow-ask.txt`. It also
+  accepts it at 48000 with 16 or 32 bits (0x0001 both), so another
+  encoding is not refused there.
+* **The receiver does not ask.** netaudio compares each routed channel's
+  chan TXT `rate` (and `enc`) with its own before it asks and stops with an
+  error when they differ [na] `native_audio/eligibility.rs`
+  (`qualify_with_profile`). AVIO-DAO2 does the same: routed to vd-virgil at
+  96 kHz (its chan TXT `rate=96000`) while it runs at 48 kHz, it sent no
+  0x0100 in 3 minutes, and its rx record showed subscription status
+  0x0010 CHANNEL_FORMAT ("Channel format mismatch", the table in section
+  3), for a channel in vd-virgil's multicast flow at 96 kHz too (not 0x0011
+  BUNDLE_FORMAT) [cap] the same file.
 * **Released Virgil** (0.8.7, at 48 kHz, routed both ways with a device at
   96 kHz) asks anyway: a 0x0100 at 48000, and again 10 s later when it is
   refused; its receive channels then show 0x0015 (TX_FAIL). Asked at

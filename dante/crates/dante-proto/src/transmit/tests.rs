@@ -121,13 +121,12 @@ fn refusals() {
         let reply = answer(&mut tx, 0, &request);
         assert_eq!((result(&reply), reply.len()), (expected, 10));
     }
-    // Rate and bits must be ours.
+    // Rate and bits must be ours. Another rate is refused with 0x0301, as
+    // AVIO-DAI2 refuses it [cap], header only.
     let mut wrong = request(&[1], 32, TO);
     wrong[12..16].copy_from_slice(&44_100u32.to_be_bytes());
-    assert_eq!(
-        result(&answer(&mut tx, 0, &wrong)),
-        status::RESOURCE_UNAVAILABLE
-    );
+    let reply = answer(&mut tx, 0, &wrong);
+    assert_eq!((result(&reply), reply.len()), (status::NO_CHANNEL, 10));
     let mut wrong = request(&[1], 32, TO);
     wrong[16..20].copy_from_slice(&16u32.to_be_bytes());
     assert_eq!(

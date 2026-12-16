@@ -236,18 +236,38 @@ vd-b, two channels routed each way, statuses read over ARC after 12 s:
 |---|---|---|---|
 | our `sine` | vd-b | asks at 48000, refused 0x03F0, 0x0015 | not asked, 0x0010 |
 | | vd-a | asks at 96000, refused 0x03F0, 0x0015 | not asked, 0x0010 |
-| released Virgil 0.8.7 | Virgil | asks at 48000 every 10 s, refused 0x03F0, 0x0015 | the same |
+| released Virgil 0.8.7 | Virgil | asks at 48000 every 10 s, refused 0x03F0, 0x0015 | the same, refused 0x0301 since check 10 |
 | | vd-a | asks at 96000, Virgil answers 0x0301, 0x0015 | not asked, 0x0010 |
 
 Released Virgil does not check the rate before it asks, and refuses with
 0x0301 rather than netaudio's 0x03F0 (it logs "sample rate mismatch"). The
 receiver fuzz target now also checks that a channel at another rate is in
-no flow and shows 0x0010 (1,423,908 runs in 10 minutes, clean). Not on the audio path: no CPU
-numbers needed.
+no flow and shows 0x0010 (1,423,908 runs in 10 minutes, clean). Not on the
+audio path: no CPU numbers needed.
 
-Which status Dante Controller shows for an AVIO routed to a device at
-another rate, and what the AVIO answers when asked, still need a shop run:
-no check so far has had devices at two rates on purpose.
+### Shop check 10: vd-virgil at 96 kHz among AVIOs at 48 kHz (2026-12-15)
+
+The kit on Elite1 (`-Unattended -MulticastOnly -Rate 96000`), all over SSH,
+no Remote Desktop; the AVIOs stayed at their own 48 kHz. vd-virgil locked
+to AVIOAI2's clock 8 s after its start, as at matching rates. What each
+side did (`captures/owner-shop/elite1-2026-12-15-check-10-flow-ask.txt`):
+
+| | Seen |
+|---|---|
+| AVIOAO2 CH1 routed to vd-virgil TX 1 | status 0x0010, no 0x0100 sent in 3 minutes |
+| AVIOAO2 CH2 routed to TX 2, in vd-virgil's multicast flow at 96 kHz | 0x0010 (not 0x0011) |
+| vd-virgil RX 1 routed to AVIOAI2 CH1 (this build) | 0x0010, nothing sent |
+| vd-virgil's own 0x0100 at 96000 sent to AVIOAI2 | refused 0x0301, header only |
+| the same at 48000 (24, 16 or 32 bits) | accepted, 3,000 packets a second, stopped |
+
+So the AVIO's receiver behaves as netaudio's and now ours: it does not ask
+and shows "Channel format mismatch". Its transmitter refuses with 0x0301,
+as released Virgil does, not netaudio's 0x03F0; ours now answers 0x0301
+too. It also accepts 16 and 32 bits where we refuse anything but our own
+(0x03F0); taking other encodings would mean converting on the audio path,
+left for later. The flow-ask probe (a Python script from the facts, kept
+with the session) sent vd-virgil's own check 9 request with the rate,
+bits and endpoint changed. AVIOAO2's routes were put back afterwards.
 
 ## M8: Raspberry Pi 4 and Windows/macOS (done, 2026-12-15)
 

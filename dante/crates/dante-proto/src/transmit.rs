@@ -225,11 +225,15 @@ impl Transmitter {
         let config = self.config;
         let count = request.slot_count();
         let unicast = self.flows.iter().filter(|f| !f.is_multicast()).count();
+        // Another rate: 0x0301, as AVIO-DAI2 and released Virgil answer
+        // (netaudio answers 0x03F0; `docs/protocol-facts.md` section 4).
+        if request.sample_rate != config.sample_rate {
+            return Err(status::NO_CHANNEL);
+        }
         if unicast >= usize::from(config.max_flows)
             || request.interface_count() != 1
             || count == 0
             || count > usize::from(config.max_slots)
-            || request.sample_rate != config.sample_rate
             || request.bits & 0xFFFF != config.encoding.bits()
         {
             return Err(status::RESOURCE_UNAVAILABLE);

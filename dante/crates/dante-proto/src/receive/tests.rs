@@ -193,7 +193,8 @@ fn a_channel_at_another_rate_is_not_asked_for() {
     assert_eq!(rx.status(1), subscription::CHANNEL_FORMAT);
     assert_eq!(rx.status(2), subscription::CHANNEL_FORMAT);
 
-    // A transmitter that says no rate is asked; ours refuses another rate.
+    // A transmitter that says no rate is asked; ours refuses another rate
+    // with 0x0301, as AVIO-DAI2 does.
     let mut rx = Receiver::new(Config {
         sample_rate: 96_000,
         ..config(1, &[5000])
@@ -203,10 +204,7 @@ fn a_channel_at_another_rate_is_not_asked_for() {
     let t = settle(&mut rx, 0);
     let request = sent(&mut rx).remove(0).2;
     let n = tx.answer(2, &request, &mut out).unwrap();
-    assert_eq!(
-        parse_header(&out[..n]).unwrap().status,
-        status::RESOURCE_UNAVAILABLE
-    );
+    assert_eq!(parse_header(&out[..n]).unwrap().status, status::NO_CHANNEL);
     assert!(rx.on_reply(t, B, &out[..n]));
     assert_eq!(rx.status(1), subscription::TX_FAIL);
 }
