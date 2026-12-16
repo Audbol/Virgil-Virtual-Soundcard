@@ -236,6 +236,29 @@ of `docs/protocol-facts.md`); our receiver keeps its own setting whatever
 the transmitter publishes. Afterwards the service ran again and DVS sent
 its delay requests to it as before; its flow to `sine` ended with the run.
 
+**Late packets are now written** (2026-12-16). Taking DVS's 6 ms would
+have added 2 ms to what Virgil hears; the owner chose the lowest latency
+instead. Virgil's engine takes a frame from our receive ring two to three
+of its ticks after the frame's place there, and counts and clears what is
+written after that itself (`docs/protocol-facts.md` section 5). So our
+receive thread no longer drops a packet that comes after the receive
+latency: it counts it late (as before) and writes it, and only a packet
+more than half a ring late is dropped, as it would land on frames already
+cleared for later. The latency is unchanged; DVS's two late packets (read
+4.1 ms after their stamp) would have been written 0.1 ms after their place
+in Virgil's ring, about 2 ms before Virgil takes them. Tests: late packets
+are counted and still written, with no gap; packets 200 ms late in a 341 ms
+ring are dropped. The C header's `late_packets` comment says so.
+
+Receive CPU on the netns bench, 64 channels one way at 48 kHz,
+`--no-sine --no-check` (`ONEWAY=1 tools/audio-bench.sh pair 64 40`), two
+rounds each:
+
+| | vd-b (receiver) | vd-a (sender) |
+|---|---|---|
+| before | 5.0 %, 5.0 % | 9.4 %, 8.9 % |
+| after | 4.9 %, 4.9 % | 9.1 %, 9.2 % |
+
 ### Step 7, first part: Identify, clock port records, unasked clock answers (2026-12-15, home)
 
 * **Identify.** Capability bit 0x1 is now in our word (0x00001019), so

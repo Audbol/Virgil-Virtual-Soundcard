@@ -130,7 +130,8 @@ fn run_with(
                 frames_per_packet: 16,
             },
         ],
-        tx_latency_ns: 20_000_000,
+        // Enough for frames sent late on purpose.
+        tx_latency_ns: 20_000_000 + send_delay_ns.max(0),
         ..Plan::default()
     });
     std::thread::sleep(Duration::from_millis(400));
@@ -210,15 +211,36 @@ fn registered_io_carries_samples_and_keepalives() {
 }
 
 #[test]
-fn late_packets_are_dropped() {
-    let (_, rx_ring, mut sender, mut receiver) = run(0, 0);
+fn late_packets_are_counted_and_still_written() {
+    // With no receive latency every packet is late, yet still written: a
+    // caller reading the ring later than the latency (Virgil) still plays
+    // it.
+    let (tx_ring, rx_ring, mut sender, mut receiver) = run(0, 0);
+    let now = frame_of(sys::tai_ns(), 48_000);
+    sender.stop();
+    receiver.stop();
+    let rx = &receiver.shared().stats;
+    assert!(Stats::get(&rx.rx_packets) > 500);
+    assert!(Stats::get(&rx.late_packets) > 500);
+    assert_eq!(Stats::get(&rx.gaps), 0);
+    for f in now - 7_200..now - 2_400 {
+        assert_eq!(rx_ring.get(f, 0), tx_ring.get(f, 0), "frame {f}");
+        assert_eq!(rx_ring.get(f, 3), tx_ring.get(f, 2));
+    }
+}
+
+#[test]
+fn packets_half_a_ring_late_are_dropped() {
+    // Sent 200 ms after their media time, more than half the 341 ms ring:
+    // written, they would land on frames already cleared for later.
+    let (_, rx_ring, mut sender, mut receiver) = run(60_000_000, 200_000_000);
     let now = frame_of(sys::tai_ns(), 48_000);
     sender.stop();
     receiver.stop();
     let rx = &receiver.shared().stats;
     assert_eq!(Stats::get(&rx.rx_packets), 0);
     assert!(Stats::get(&rx.late_packets) > 500);
-    assert!((now - 7_200..now).all(|f| rx_ring.get(f, 0) == 0));
+    assert!((now - 16_384..now + 8_000).all(|f| rx_ring.get(f, 0) == 0));
     // Still known, for keepalives.
     assert_ne!(receiver.shared().sources[1].load(Ordering::Relaxed), 0);
 }

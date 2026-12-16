@@ -1531,6 +1531,15 @@ stamps on the wire:
   (`kMaxLatencyUs`, for Wi-Fi) [vsrc] `include/virgil/config.h`. Its
   clients read 3 ticks behind the media clock (`rx_latency_frames`) [vsrc]
   `include/virgil/config.h`, `include/virgil/shm_layout.h`.
+* Virgil's engine reads the bridge's receive ring once a tick of P frames.
+  The tick due at media frame T copies ring frames T - 3P to T - P into its
+  capture ring; the first P of them for the last time, after which it
+  clears them; the next P again on the following tick. It then looks at
+  ring frames T - 4P to T - 3P, already copied for the last time: any
+  frame written there since is counted as lost late and cleared [vsrc]
+  `src/daemon/engine.cpp` (the receive part of the engine loop). So a
+  frame placed at ring frame x is taken until x + 2P at the least, and a
+  write after that cannot play a ring later.
 * Released Virgil does not answer 0x1101 (section 3), so a latency set from
   Dante Controller changes nothing there [vcap]. Through the C interface
   it does: received frames then go to their stamp + the latency set, so a

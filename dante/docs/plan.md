@@ -371,9 +371,12 @@ found these gaps:
    path with `sine` leading (the service stopped with the owner's
    approval): the ring matched the packets bit for bit but for two late
    packets, as our receive latency stays 4 ms where DVS publishes 6 ms.
-   Left: our receiver taking a transmitter's larger latency, as
-   AVIO-DAO2 took ours; the frequency-offset sign (the owner: the kit
-   leading from an administrator PowerShell, its clock run fast).
+   The owner chose the lowest latency over taking DVS's 6 ms: late packets
+   are now written (Virgil takes a frame two to three ticks after its
+   place and clears what comes later itself); only half a ring late is
+   dropped. Left: the same DVS run again with the fix; the
+   frequency-offset sign (the owner: the kit leading from an
+   administrator PowerShell, its clock run fast).
 6. **Shop check 11** (Elite1): the Tesira FORTÉ DAN both ways with
    vd-virgil; released Virgil on the Pi into vd-virgil (how early its
    packets come, section 7's open question); an AVIO transmit channel

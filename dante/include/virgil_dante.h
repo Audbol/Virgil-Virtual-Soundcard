@@ -39,7 +39,7 @@ typedef struct VgDanteConfig {
 
 typedef struct VgDanteRxStats {
   uint64_t packets;          // audio packets received
-  uint64_t late_packets;     // arrived after their receive latency (too late to play)
+  uint64_t late_packets;     // arrived after their receive latency (still written unless half a ring late)
   uint64_t gaps;             // holes in a stream (lost packets)
   uint64_t missing_samples;  // samples per channel that never arrived
   uint64_t max_age_samples;  // oldest packet on arrival since the last call

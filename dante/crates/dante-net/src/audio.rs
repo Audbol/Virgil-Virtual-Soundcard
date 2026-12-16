@@ -8,7 +8,12 @@
 //! The rings are indexed by media frame (`frame & (frames - 1)`), as in
 //! `include/virgil_dante.h`: frame `f` of the transmit ring goes out at
 //! media time `f + send delay`; a packet stamped `f` is written to frame `f`
-//! of the receive ring, unless it arrives after the receive latency.
+//! of the receive ring. One that arrives after the receive latency is
+//! counted late but still written, as the caller may not have read those
+//! frames yet (Virgil copies a frame two to three of its ticks after its
+//! place in the ring, and counts and clears what comes after that itself);
+//! only one more than half a ring late is dropped, as it would land on
+//! frames already cleared for later.
 //!
 //! The thread allocates nothing and takes no locks in a tick: flows change
 //! by handing it a new [`Plan`] through a channel, and the old one goes
@@ -221,7 +226,8 @@ pub struct Stats {
     pub keepalives_sent: AtomicU64,
     /// Media packets received and used.
     pub rx_packets: AtomicU64,
-    /// Packets that came after the receive latency.
+    /// Packets that came after the receive latency: still written, unless
+    /// more than half a ring late.
     pub late_packets: AtomicU64,
     /// Media packets received while muted ([`Audio::set_muted`]), dropped
     /// and counted nowhere else.
@@ -637,7 +643,12 @@ fn take(
     local.max_age = local.max_age.max(age);
     if age > t.latency {
         local.late_packets += 1;
-        return true;
+        // Still written while the caller may not have read its frames. Half
+        // a ring late, it would land on frames already cleared for later
+        // (`horizon` is half a ring ahead): dropped.
+        if age >= t.horizon - t.now_frame {
+            return true;
+        }
     }
     let end = first.saturating_add(frames as u64);
     if end > t.horizon {
