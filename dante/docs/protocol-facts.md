@@ -2662,6 +2662,16 @@ sends a 35-byte message, opcode 0x0102 (netaudio lists it as unmapped [na]
   our device; none of them is behind anything it showed missing for ours
   so far (M10 step 3 compares its views).
 
+### Devices not checked in M10
+
+A RedNet and a Tio were not on hand during M10 (2026-12-15 and 16). What
+we know of them comes from earlier captures and logs, marked [cap: RedNet]
+and [cap] Tio where used: the RedNet's chan TXT without `dbcp1`, its
+`fpp` as one number or a range, its 0x0100 with a block pointer, and its
+own A query for the host; the Tio's 0x3010 to 8800. Nothing in M10 rests
+on them; they are written off until one is available, and the plan's M10
+step 8 says so.
+
 ### Setting the sample rate (0x0081) and the rate and encoding answers
 
 Dante Controller 4.x on the shop PC set each AVIO's rate from its Device

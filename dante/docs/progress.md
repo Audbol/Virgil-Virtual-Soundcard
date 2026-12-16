@@ -3,6 +3,66 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M11: Latency (started 2026-12-16)
+
+### Step 1, first part: the budget
+
+Virgil through our C interface, 48 kHz, its 1 ms tick, 32 frames per
+packet, its default transmit latency L = 4 ms, so its send delay d =
+2.5 ms (`tx_send_delay_for`: 2 ticks + 0.5 ms, or (L + tick) / 2 when
+more). Times are from a frame's place f in Virgil's transmit ring
+(`docs/protocol-facts.md` section 5, "Virgil's rings"; Virgil's
+`include/virgil/config.h`):
+
+| Part | Whose | When |
+|---|---|---|
+| Virgil's engine mixes the tick [T - 1 ms, T) at T | Virgil | ready by f + 1 ms, plus the engine's own lag |
+| The send delay: frame f may go | Virgil's setting | f + 2.5 ms |
+| Our send rule: a packet waits until its last frame may go | library | + 0.67 ms (32 frames) |
+| Our tick: a packet due between wake-ups waits for the next | library | + up to 1 ms |
+| The audio thread's wake-up lag | system | below |
+| The network | | about 0.15 ms (PTP path delay at the shop, 150 to 190 us) |
+| The stamp | Virgil | f + L = f + 4 ms |
+| The receiver plays it | receiver | stamp + 1 ms (what our channels advertise, `ADVERTISED_LATENCY_NS`) |
+
+So a packet leaves between f + 3.17 ms and f + 4.17 ms plus the wake-up
+lag and must be in by f + 5 ms. Virgil's own floor, `min_tx_latency_us`
+= 2 ticks + 0.5 ms + 1 ms, is 3.5 ms at a 1 ms tick: its send delay
+already counts one packet ("one tick, one packet of up to 0.67 ms at 48
+kHz and a little jitter"), so our waiting for the packet's last frame
+counts it twice.
+
+Wake-up lag, `wakeups` with the new `--tick`, the audio thread alone, 30 s
+(10 s on WSL):
+
+| Tick | This PC, Windows (game running) | WSL 2, Linux |
+|---|---|---|
+| 1 ms | 29,995 of 30,000; over 0.5 ms 3,959, over 1 ms 6; worst 1.40 ms | 29,998; over 0.5 ms 8, over 1 ms 2; worst 1.90 ms (2.19 in another run) |
+| 0.5 ms | 50,038 of 60,000; over 1 ms 160; worst 1.42 ms | 19,999 of 20,000; worst 0.52 ms |
+| 0.25 ms | 53,594 of 120,000; worst 1.44 ms | 39,954 of 40,000; worst 1.17 ms |
+
+Elite1's worst at a 1 ms tick was 1.92 ms (check 6d). Windows wakes no
+finer than about 0.5 ms however it is asked; Linux keeps a 0.5 ms tick.
+
+What each change would save, and whose it is:
+
+| Change | Saves | Whose |
+|---|---|---|
+| Send a packet once its first frame may go, as Virgil's send delay assumes | 0.67 ms at 32 frames, 0.33 at 16 | library (M11 step 2) |
+| Wake when the next packet is due instead of on the 1 ms grid | up to 1 ms of waiting, less the timer's grain (about 0.5 ms on Windows) | library (step 2) |
+| 16 frames per packet at 48 kHz when the latency is low, as the AVIOs send | 0.33 ms; twice the packets | library (step 2) |
+| A 0.5 ms engine tick on Linux and the Pi | 0.5 ms in the engine, 1 ms in the send delay | Virgil (M13) |
+| Virgil's send delay and floor without the packet counted twice | 0.67 ms | Virgil (M13), once step 2 is in |
+
+The 2 ms target is Virgil's transmit latency L. With the library's three
+changes and Virgil's two on Linux (0.5 ms tick, 16 frames, the send delay
+one tick + one packet + jitter, about 1.1 ms), a packet would leave by
+about f + 1.6 ms (0.52 ms worst lag); at L = 2 ms it is due by f + 3 ms.
+On Windows the tick stays at 1 ms (send delay about 1.8 ms) and the worst
+lag seen is 1.4 ms: a packet leaves by about f + 3.2 ms, so L = 2 ms holds
+only while the lag stays under about 1 ms, and 2.5 ms holds at the worst
+seen. Step 3 measures these on the bench before and after.
+
 ## M10: Gaps with Dante Controller and devices (started 2026-12-15)
 
 ### Step 1: the survey (2026-12-15)

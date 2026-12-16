@@ -401,12 +401,20 @@ found these gaps:
    The 0x0104 and 0x0105 flow notices done 2026-12-16 (Dante Controller
    now re-reads our flow lists on each). Left: what 5 and 6 find.
 8. **RedNet and Tio**: whenever one is available; until then written off
-   in `docs/protocol-facts.md`.
+   in `docs/protocol-facts.md`. Written off 2026-12-16 (section
+   "Devices not checked in M10").
 
 Acceptance:
 
 - Each item recorded or written off in `docs/protocol-facts.md`; a check
   with every device that was available.
+
+**Closed 2026-12-16.** Every gap found is built, recorded or written off.
+Three facts stay marked **NEEDS CAPTURE**, each needing hardware or the
+owner: the Tesira FORTÉ DAN passing audio (its own configuration), the
+sign of an AVIO's frequency offset and what a muted device sends (both go
+to M12, whose leader change and pulled cable show them), and DVS's sign
+(the kit leading from an administrator PowerShell, its clock run fast).
 
 ### M11: Latency
 
@@ -415,6 +423,32 @@ Acceptance:
   now).
 - Measured with the AVIO loop and with Dante Virtual Soundcard, on
   Windows, Linux and the Pi.
+
+Steps (started 2026-12-16):
+
+1. **The budget.** Where the time goes today, part by part, from the
+   moment Virgil mixes a frame to the moment a receiver plays it: Virgil's
+   engine tick and send delay, how far ahead its frames are stamped, our
+   send rule (a packet leaves once its last frame is due), the audio
+   thread's tick and wake-up lag on Windows, Linux and the Pi, frames per
+   packet, the network, and when the receiver reads. From Virgil's own
+   `src/` and `include/`, our code and the benches (`wakeups`, `sine`).
+   It ends with what each change would save and whose it is: the
+   library's (M11) or Virgil's (M13). First part done 2026-12-16
+   (`docs/progress.md`): our send rule counts a packet twice against
+   Virgil's send delay (0.67 ms); the 1 ms grid adds up to 1 ms of
+   waiting; Windows wakes no finer than about 0.5 ms (worst 1.4 ms late on
+   this PC), Linux holds a 0.5 ms tick. Left: the Pi's wake-ups.
+2. **The library's part**, as step 1 finds it (sending as soon as the
+   frames allow, finer wake-ups where the system has them, smaller packets
+   at low latency, as the AVIOs send 16 frames at 48 kHz), each with
+   before and after numbers from the bench.
+3. **The floor on the bench**: the lowest latency two `sine` devices hold
+   with no late packet for 10 minutes, on the netns bench and on this PC,
+   before and after step 2.
+4. **The receivers**: Dante Virtual Soundcard at home; at the shop the
+   AVIO loop at 2 ms for 30 minutes from Windows and Linux, and from the
+   Pi at 3 ms.
 
 Acceptance:
 
@@ -425,7 +459,10 @@ Acceptance:
 
 - 24 hours at the shop, unicast and multicast both ways.
 - A cable pulled, the clock leader changed, an AVIO rebooted, Dante
-  Controller restarted, the computer's address changed.
+  Controller restarted, the computer's address changed. Recorded as they
+  happen, for two facts M10 left open: the sign of an AVIO's frequency
+  offset (the leader change) and what a muted device sends (losing the
+  leader).
 - Memory and handles flat over the run; the fuzz targets in a short CI run.
 
 Acceptance:
