@@ -1405,7 +1405,12 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
   as inside packets (mean 410,522 against 410,611 24-bit units), so the
   frames read as 24-bit big-endian, interleaved and in order [cap]
   `results/home-2026-12-16-dvs-audio/` (gitignored: a household PC's
-  packets).
+  packets). The same day, with our `sine` example leading PTP from this
+  PC's system clock and DVS following it, this PC's capture clock put
+  DVS's 215,195 packets over 108 s at a median 0.92 ms after their first
+  frame's media time, 99 % within 1.90 ms, 99.99 % within 2.70 ms, the
+  latest 3.30 ms [cap] (same folder). This is a direct measure, against the
+  indirect "about 3 ms" above (which rested on our own packets' timing).
 
 * Multicast flows use the same packets. AVIOAI2-61b6ac's flow of CH1 to
   239.255.34.207 port 4321 (its bund TXT `p.0`): from UDP port 61440, IP TTL

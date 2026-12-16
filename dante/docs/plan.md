@@ -367,11 +367,13 @@ found these gaps:
    (this PC's Virgil service stopped for a minute with the owner's
    approval: DVS's media went on, its clock answer named itself; ours now
    does too); DVS playing real audio (2026-12-16: the owner's player,
-   recorded here, 24-bit big-endian in order). Left, each needing the
-   owner: the frequency-offset sign (the kit leading from an administrator
-   PowerShell, its clock run fast); DVS's audio through our receive path
-   (our device on the network's clock, so this PC's Virgil service
-   stopped while it leads).
+   recorded here, 24-bit big-endian in order), and through our receive
+   path with `sine` leading (the service stopped with the owner's
+   approval): the ring matched the packets bit for bit but for two late
+   packets, as our receive latency stays 4 ms where DVS publishes 6 ms.
+   Left: our receiver taking a transmitter's larger latency, as
+   AVIO-DAO2 took ours; the frequency-offset sign (the owner: the kit
+   leading from an administrator PowerShell, its clock run fast).
 6. **Shop check 11** (Elite1): the Tesira FORTÉ DAN both ways with
    vd-virgil; released Virgil on the Pi into vd-virgil (how early its
    packets come, section 7's open question); an AVIO transmit channel

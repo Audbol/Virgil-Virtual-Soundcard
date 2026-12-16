@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] IFACE_IP NAME TX RX SECS
+//!   sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] [--record FILE] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -45,6 +45,11 @@
 //! runs beside released Virgil or Dante Virtual Soundcard, on this
 //! computer's clock (packets from a network on another time base count as
 //! late).
+//! `--record FILE` writes what the receive ring holds as the checker passes
+//! it, for every receive channel: blocks of the first media frame (u64),
+//! the frame count (u32) and the frames' samples (i32 per channel, as the
+//! ring holds them), all little-endian. To compare a receiver's audio with
+//! a capture of the packets.
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -241,6 +246,10 @@ fn main() {
         args.remove(i);
         args.remove(i)
     });
+    let record_file = args.iter().position(|a| a == "--record").map(|i| {
+        args.remove(i);
+        args.remove(i)
+    });
     let mut value = |name: &str| -> Option<i64> {
         let i = args.iter().position(|a| a == name)?;
         args.remove(i);
@@ -261,7 +270,7 @@ fn main() {
     };
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] [--record FILE] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -305,6 +314,12 @@ fn main() {
             eprintln!("sine: {path}: {e}");
             std::process::exit(1);
         })
+    });
+    let mut record = record_file.map(|path| {
+        std::io::BufWriter::new(std::fs::File::create(&path).unwrap_or_else(|e| {
+            eprintln!("sine: {path}: {e}");
+            std::process::exit(1);
+        }))
     });
     let mut device = Device::start(config).unwrap_or_else(|e| {
         eprintln!("sine: {e}");
@@ -448,6 +463,21 @@ fn main() {
                 }
             }
         }
+        if let Some(out) = record.as_mut().filter(|_| now > checked) {
+            let count = now - checked;
+            let mut block = Vec::with_capacity(12 + count as usize * usize::from(rx) * 4);
+            block.extend_from_slice(&checked.to_le_bytes());
+            block.extend_from_slice(&u32::try_from(count).unwrap_or(u32::MAX).to_le_bytes());
+            for f in checked..checked + u64::from(u32::try_from(count).unwrap_or(u32::MAX)) {
+                for n in 0..usize::from(rx) {
+                    block.extend_from_slice(&rx_ring.get(f, n).to_le_bytes());
+                }
+            }
+            if let Err(e) = out.write_all(&block) {
+                eprintln!("sine: --record: {e}");
+                record = None;
+            }
+        }
         checked = checked.max(now);
         let t = start.elapsed().as_secs();
         if let Some(every) = sweep.map(|s| s as u64) {
@@ -459,6 +489,11 @@ fn main() {
         if t >= next_report {
             next_report = t + 1;
             println!("{}", stats_line(&device, &total, t));
+        }
+    }
+    if let Some(mut out) = record.take() {
+        if let Err(e) = out.flush() {
+            eprintln!("sine: --record: {e}");
         }
     }
     stop.store(true, Ordering::Relaxed);

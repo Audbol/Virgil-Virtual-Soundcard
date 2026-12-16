@@ -214,6 +214,28 @@ time, so it counted every packet late and dropped its audio. Hearing
 DVS's audio through our receive path needs our device on the network's
 clock: the service stopped while `sine` leads, as for the no-leader run.
 
+**DVS's audio through our receive path** (2026-12-16). With the owner
+approving one administrator prompt, a script stopped this PC's Virgil
+service at 12:54:51 and started it again at 12:57:22. Meanwhile `sine`
+(96 kHz, `--ptp-lead`, and the new `--record FILE`, which writes what the
+receive ring holds) led PTP after 3 s; DVS followed it; `route` sent DVS's
+01 and 02 to it 12 s in, and this PC recorded the packets:
+
+| | Seen |
+|---|---|
+| Our receiver, 108 s | 215,189 packets, 2 late (each dropped: 96 frames), 2 gaps, no receive errors; oldest packet 3.3 to 4.1 ms after its media time when read |
+| The ring against the packets | 10,328,625 of 10,328,721 frames the same bit for bit; the other 96 are the two late packets' frames, silent |
+| DVS's packets on arrival (capture clock) | median 0.92 ms after their media time, 99 % within 1.90 ms, the latest 3.30 ms |
+| The two late packets | 2.89 and 2.11 ms after their media time on the wire |
+
+So DVS's audio comes through our receive path unchanged. The two drops
+are ours: the receive thread reads every 1 ms and drops a packet whose
+first frame is older than our receive latency, 4 ms, while DVS publishes
+`latency_ns=6000000`. AVIO-DAO2 took our 4 ms over its own 1 ms (section 7
+of `docs/protocol-facts.md`); our receiver keeps its own setting whatever
+the transmitter publishes. Afterwards the service ran again and DVS sent
+its delay requests to it as before; its flow to `sine` ended with the run.
+
 ### Step 7, first part: Identify, clock port records, unasked clock answers (2026-12-15, home)
 
 * **Identify.** Capability bit 0x1 is now in our word (0x00001019), so
