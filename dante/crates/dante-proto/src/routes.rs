@@ -18,6 +18,9 @@
 //! each: [`MULTICAST`], a tab, the flow's number (from 1), a tab, the
 //! transmit channel of each slot (from 1), separated by commas. Readers
 //! from before they existed skip these lines too.
+//!
+//! A line [`PREFERRED_LEADER`] alone says a controller made the device
+//! Preferred Leader; without it, it is not. Other readers skip it.
 
 use alloc::vec::Vec;
 use core::fmt::{self, Write};
@@ -32,6 +35,9 @@ pub const LATENCY: &str = "latency";
 
 /// The first word of a multicast flow's line.
 pub const MULTICAST: &str = "multicast";
+
+/// The line that says the device is Preferred Leader.
+pub const PREFERRED_LEADER: &str = "preferred-leader";
 
 /// The latency a controller set (Dante Controller's 0x1101), with the
 /// device's own setting at the time. Restore it only while the device's
@@ -173,6 +179,21 @@ pub fn multicast(text: &str) -> Vec<(u16, Vec<u16>)> {
         flows.push((flow, channels));
     }
     flows
+}
+
+/// Writes the [`PREFERRED_LEADER`] line when `preferred`, after what
+/// [`write`] wrote.
+pub fn write_preferred_leader(out: &mut impl Write, preferred: bool) -> fmt::Result {
+    if preferred {
+        writeln!(out, "{PREFERRED_LEADER}")?;
+    }
+    Ok(())
+}
+
+/// Whether `text` has the [`PREFERRED_LEADER`] line.
+pub fn preferred_leader(text: &str) -> bool {
+    text.split('\n')
+        .any(|line| line.strip_suffix('\r').unwrap_or(line) == PREFERRED_LEADER)
 }
 
 /// The latency in `text`: the last valid latency line's, if any.
@@ -325,5 +346,32 @@ mod tests {
     fn a_later_line_for_the_same_channel_comes_later() {
         let routes: Vec<_> = parse("1\ta\tdev\n1\tb\tdev\n").collect();
         assert_eq!(routes, [route(1, "a", "dev"), route(1, "b", "dev")]);
+    }
+
+    #[test]
+    fn keeps_preferred_leader() {
+        let mut text = String::new();
+        write(&mut text, [route(1, "CH1", "dev")], None).unwrap();
+        write_preferred_leader(&mut text, false).unwrap();
+        assert!(!preferred_leader(&text));
+        write_preferred_leader(&mut text, true).unwrap();
+        assert_eq!(
+            text,
+            "# virgil-dante receive routes, version 1\n1\tCH1\tdev\npreferred-leader\n"
+        );
+        assert!(preferred_leader(&text));
+        assert!(preferred_leader(&text.replace('\n', "\r\n")));
+        // The other readers skip it.
+        assert!(parse(&text).eq([route(1, "CH1", "dev")]));
+        assert_eq!((latency(&text), multicast(&text)), (None, Vec::new()));
+        // Only the line alone counts.
+        for other in [
+            "# preferred-leader\n",
+            " preferred-leader\n",
+            "preferred-leader\t1\n",
+            "preferred-leaders\n",
+        ] {
+            assert!(!preferred_leader(other), "{other:?}");
+        }
     }
 }

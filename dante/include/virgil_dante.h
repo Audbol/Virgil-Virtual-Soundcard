@@ -94,6 +94,18 @@ void vg_dante_set_rename_callback(void (*cb)(int is_tx, uint32_t index, const ch
 // vg_dante_start: only then does Device Config offer the rates, otherwise it
 // shows the current rate, fixed. NULL removes it.
 void vg_dante_set_rate_callback(void (*cb)(uint32_t sample_rate));
+// Called from a Dante thread when Dante Controller ticks (1) or unticks (0)
+// Preferred Leader in its Clock Status: Virgil's PTP should then lead (a
+// preferred leader wins before stratum), or stop insisting on it. The
+// library keeps the setting across restarts and reports it to Dante
+// Controller. NULL removes it.
+void vg_dante_set_preferred_leader_callback(void (*cb)(int preferred));
+// 1 when the running device is Preferred Leader (as Dante Controller last
+// set it, also before a restart), else 0; 0 without a device.
+int vg_dante_preferred_leader(void);
+// Called from a Dante thread when Dante Controller's Identify is clicked for
+// this device: Virgil shows it (an AVIO blinks its lights). NULL removes it.
+void vg_dante_set_identify_callback(void (*cb)(void));
 // Current name of a channel of the running device into buf (len bytes).
 // Returns 0 if the device has not published its names yet.
 int vg_dante_channel_name(int is_tx, uint32_t index, char* buf, uint32_t len);

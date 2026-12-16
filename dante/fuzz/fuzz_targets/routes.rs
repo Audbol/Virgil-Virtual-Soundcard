@@ -1,7 +1,11 @@
-//! Saved receive routes, latency and multicast flows: never panic;
+//! Saved receive routes, latency, multicast flows and Preferred Leader:
+//! never panic;
 //! whatever parses writes back and reads the same again.
 #![no_main]
-use dante_proto::routes::{latency, multicast, parse, write, write_multicast, Route};
+use dante_proto::routes::{
+    latency, multicast, parse, preferred_leader, write, write_multicast, write_preferred_leader,
+    Route,
+};
 use libfuzzer_sys::fuzz_target;
 
 fuzz_target!(|data: &[u8]| {
@@ -21,4 +25,8 @@ fuzz_target!(|data: &[u8]| {
     let listed = flows.iter().map(|(f, c)| (*f, c.as_slice()));
     assert_eq!(write_multicast(&mut again, listed), Ok(0));
     assert_eq!(multicast(&again), flows);
+    let preferred = preferred_leader(&text);
+    assert_eq!(write_preferred_leader(&mut again, preferred), Ok(()));
+    assert_eq!(preferred_leader(&again), preferred);
+    assert!(parse(&again).eq(routes.iter().copied()));
 });

@@ -55,6 +55,12 @@ static void on_rate(uint32_t sample_rate) {
   printf("Dante Controller asks for %u Hz\n", (unsigned)sample_rate);
 }
 
+static void on_identify(void) { printf("asked to identify\n"); }
+
+static void on_preferred(int preferred) {
+  printf("Preferred Leader %s\n", preferred ? "ticked" : "unticked");
+}
+
 enum { FRAMES = 16384, CH = 2 };
 static int32_t tx_ring[FRAMES * CH], rx_ring[FRAMES * CH];
 
@@ -73,6 +79,11 @@ int main(int argc, char** argv) {
   vg_dante_set_rename_callback(NULL);
   vg_dante_set_rate_callback(on_rate);
   vg_dante_set_rate_callback(NULL);
+  vg_dante_set_preferred_leader_callback(on_preferred);
+  vg_dante_set_preferred_leader_callback(NULL);
+  vg_dante_set_identify_callback(on_identify);
+  vg_dante_set_identify_callback(NULL);
+  CHECK(vg_dante_preferred_leader() == 0); /* no device */
   CHECK(vg_dante_channel_name(1, 0, buf, sizeof buf) == 0);
   memset(&rx, 0xff, sizeof rx);
   vg_dante_rx_stats(&rx);
@@ -118,6 +129,7 @@ int main(int argc, char** argv) {
     if (argc > 3) c.alt_port = (uint16_t)atoi(argv[3]);
     vg_dante_set_rename_callback(on_rename);
     vg_dante_set_rate_callback(on_rate);
+    vg_dante_set_preferred_leader_callback(on_preferred);
     vg_dante_set_clock_master(leader);
     dev = vg_dante_start(&c);
     CHECK(dev != NULL);
@@ -130,6 +142,7 @@ int main(int argc, char** argv) {
     CHECK(vg_dante_channel_name(1, 1, buf, sizeof buf) == 1 && strcmp(buf, "TX 2") == 0);
     CHECK(vg_dante_channel_name(0, 0, buf, 3) == 1 && strcmp(buf, "RX") == 0); /* cut to fit */
     CHECK(vg_dante_channel_name(0, 2, buf, sizeof buf) == 0);
+    CHECK(vg_dante_preferred_leader() == 0 || vg_dante_preferred_leader() == 1);
     sleep_ms(secs * 1000);
     CHECK(vg_dante_healthy(dev) == 1);
     json = vg_dante_network_scan(argv[1]);
@@ -144,6 +157,7 @@ int main(int argc, char** argv) {
            (unsigned long long)tx.running_wakeups);
     vg_dante_set_rename_callback(NULL);
     vg_dante_set_rate_callback(NULL);
+    vg_dante_set_preferred_leader_callback(NULL);
     vg_dante_set_clock_master(NULL);
     vg_dante_stop(dev);
     /* The ports are free again: a second start works. */

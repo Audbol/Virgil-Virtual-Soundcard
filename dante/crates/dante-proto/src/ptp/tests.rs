@@ -659,3 +659,37 @@ fn a_leader_follows_only_better_leaders() {
     assert!(g.on_packet(2_000, &low));
     assert_eq!(g.leader().unwrap().source.uuid, [0, 0, 0, 0, 0, 1]);
 }
+
+#[test]
+fn a_preferred_leader_wins_before_stratum() {
+    // Dante Controller's Preferred Leader ticked on us: our Syncs say
+    // grandmasterPreferred, which wins before stratum
+    // (`docs/protocol-facts.md` section 6, "Choosing a leader").
+    let mut lead = Lead::new(me(), 0);
+    assert!(!lead.preferred());
+    lead.set_preferred(true);
+    assert!(lead.preferred());
+    let mut out = [0u8; 256];
+    let n = lead.poll_sync(0, &mut out).unwrap();
+    assert_eq!(out[77], 1);
+    assert!(leader_of(&out[..n]).grandmaster.preferred);
+    let mut f = Follower::new(me());
+    f.set_own(Some(lead.leader()));
+    // The AVIO leading at the shop, one-step, then not preferred: worse than
+    // us although its stratum (157) is better.
+    let mut preferred_avio = hex(AVIO_SYNC);
+    preferred_avio[34..36].copy_from_slice(&0u16.to_be_bytes());
+    let mut avio = preferred_avio.clone();
+    avio[77] = 0;
+    assert!(!f.on_packet(0, &avio));
+    assert_eq!(f.leader(), None);
+    // Preferred as well, its stratum decides.
+    assert!(f.on_packet(1_000, &preferred_avio));
+    assert_eq!(f.leader().unwrap().source.uuid, AVIO);
+    // Unticked, we follow the AVIO that is not preferred too.
+    lead.set_preferred(false);
+    let mut g = Follower::new(me());
+    g.set_own(Some(lead.leader()));
+    assert!(g.on_packet(0, &avio));
+    assert_eq!(g.leader().unwrap().source.uuid, AVIO);
+}

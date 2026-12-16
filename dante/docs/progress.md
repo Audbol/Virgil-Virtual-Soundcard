@@ -104,6 +104,54 @@ once, at discovery, and our device sends no clock notice when its state
 changes. So a device that locks later shows its first answer until it is
 found again.
 
+### Step 4: Preferred Leader (2026-12-15, home)
+
+`dante-proto` reads Dante Controller's 0x0021 with a mask
+(`Setting::Clock`); a plain query (mask 0, as in all 380 recorded ones)
+stays a query. The monitor keeps the setting, reports it at body offset 14
+of the clock answer and answers a change with a clock answer; the device
+then raises `Event::PreferredLeader`, sets grandmasterPreferred in our
+PTPv1 leader's Syncs (offset 77, which the best-leader choice already
+compares first) and makes the follower drop leaders that are now worse.
+Enable Sync To External is read but not taken. The C interface keeps the
+tick in the routes file (a `preferred-leader` line), restores it at start,
+and tells Virgil through `vg_dante_set_preferred_leader_callback`;
+`vg_dante_preferred_leader` reads it.
+
+In Dante Controller on this PC (vd-m14): the tick now stays, and unticking
+sends the same 0x0021 with 0 at 36; both logged as events
+(`results/home-2026-12-15-m10-step-3/vd-m14.log`). Tests: settings from
+Dante Controller's own bytes, the answer's byte 14, a preferred leader
+winning before stratum, the routes line, the C interface keeping it; the
+fuzz targets cover the setting and the line. Not audio path: no bench
+numbers.
+
+### Step 7, first part: Identify, clock port records, unasked clock answers (2026-12-15, home)
+
+* **Identify.** Capability bit 0x1 is now in our word (0x00001019), so
+  Device View's eye is enabled. An 0x0063 is answered at once with an
+  0x0062 on 8702 (header and operation only, our choice until an AVIO's
+  is recorded) and raises `Event::Identify`; Virgil hears it through
+  `vg_dante_set_identify_callback`. Dante Controller then sent one 0x0063
+  per click where it had sent three (vd-m15).
+* **Clock port records.** Our clock answer is now DVS's 224 bytes, its
+  bytes from offset 44 with our port state (4, 9 or 6) and EUI-64s. A test
+  builds DVS's own answer from its status and matches it byte for byte
+  from 44. Dante Controller's Clock Status then showed our Primary v1
+  Multicast as "Leader" (vd-m16, leading) and "Follower" (vd-m17), where
+  it showed N/A; v2 and Secondary stay N/A, as for DVS.
+* **Unasked clock answers.** Shop check 9's recording shows the AVIOs
+  multicasting their clock answer whenever their PTP state changes, with
+  no query. Our monitor now does the same when the clock's state, uuid,
+  master or grandmaster changes (not the offset alone), at most once a
+  second, so Dante Controller sees a later lock without finding the
+  device again.
+
+The facts are in `docs/protocol-facts.md` section 7 ("Clock settings,
+identify and capability words", "Past offset 44"). Still open: what an
+AVIO answers to Identify and to a Preferred Leader tick (shop check 11),
+and the 0x0104 and 0x0105 notices.
+
 ## M9: Sample rates (done, 2026-12-15)
 
 ### Where M9 stood

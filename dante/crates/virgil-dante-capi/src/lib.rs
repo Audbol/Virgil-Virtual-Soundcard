@@ -100,6 +100,8 @@ pub struct VgDanteTxStats {
 
 type RenameFn = unsafe extern "C" fn(c_int, u32, *const c_char);
 type RateFn = unsafe extern "C" fn(u32);
+type PreferredFn = unsafe extern "C" fn(c_int);
+type IdentifyFn = unsafe extern "C" fn();
 type LogFn = unsafe extern "C" fn(c_int, *const c_char);
 
 /// How long the device thread runs between looks at the clock leader and
@@ -118,6 +120,10 @@ const VIRGIL_MAX_LATENCY_NS: u32 = 200_000_000;
 static RENAME: Mutex<Option<RenameFn>> = Mutex::new(None);
 /// The sample-rate callback, held while it runs like the rename callback.
 static RATE: Mutex<Option<RateFn>> = Mutex::new(None);
+/// The Preferred Leader callback, held while it runs like the others.
+static PREFERRED: Mutex<Option<PreferredFn>> = Mutex::new(None);
+/// The Identify callback, held while it runs like the others.
+static IDENTIFY: Mutex<Option<IdentifyFn>> = Mutex::new(None);
 /// Why the last start failed.
 static LAST_ERROR: Mutex<Option<CString>> = Mutex::new(None);
 /// The version `vg_dante_set_version` gave, for the next start.
@@ -167,6 +173,7 @@ struct Live {
     healthy: AtomicBool,
     audio: Arc<Shared>,
     names: Mutex<Names>,
+    preferred_leader: AtomicBool,
 }
 
 #[derive(Default)]
@@ -352,6 +359,7 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
             config.rx_latency_ns = latency.ns;
         }
     }
+    config.preferred_leader = kept.as_ref().is_some_and(|k| k.preferred_leader);
     let mut identity = Identity::virgil_dante("Virgil");
     if let Some((major, minor, patch)) = *lock(&VERSION) {
         identity.firmware = conmon::version(major, minor, patch);
@@ -443,6 +451,7 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
             tx: device.control.tx().iter().map(|s| s.name.clone()).collect(),
             rx: device.control.rx().iter().map(|s| s.name.clone()).collect(),
         }),
+        preferred_leader: AtomicBool::new(device.preferred_leader()),
     });
     log.say(
         INFO,
@@ -622,6 +631,8 @@ struct Kept {
     failing: bool,
     /// The multicast flows the last run kept, until they are made again.
     multicast: Vec<saved::Multicast>,
+    /// Whether a controller made the device Preferred Leader.
+    preferred_leader: bool,
 }
 
 impl Kept {
@@ -669,7 +680,14 @@ impl Kept {
             stale: loaded.latency.is_some() && latency.is_none(),
             failing: false,
             multicast: loaded.multicast,
+            preferred_leader: loaded.preferred_leader,
         };
+        if kept.preferred_leader {
+            log.say(
+                INFO,
+                &format!("virgil-dante: Preferred Leader, as a controller set it ({path})"),
+            );
+        }
         (kept, loaded.routes)
     }
 
@@ -686,10 +704,12 @@ impl Kept {
             .iter()
             .map(|f| (f.flow, f.channels.clone()))
             .collect();
-        match self
-            .saved
-            .save(device.control.rx(), self.latency, &multicast)
-        {
+        match self.saved.save(
+            device.control.rx(),
+            self.latency,
+            &multicast,
+            self.preferred_leader,
+        ) {
             Ok(lost) => {
                 self.failing = false;
                 self.stale = false;
@@ -790,7 +810,7 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
             live.healthy.store(false, Ordering::Relaxed);
             break;
         }
-        let (mut routed, mut latency, mut multicast) = (false, false, false);
+        let (mut routed, mut latency, mut multicast, mut preferred) = (false, false, false, false);
         while let Some(event) = device.pop_event() {
             routed |= matches!(event, Event::Routed(_) | Event::Unrouted(_));
             if let Event::Multicast(flow) = event {
@@ -804,6 +824,14 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
             if let Event::SampleRate(rate) = event {
                 rate_asked(&device, rate, log);
             }
+            if matches!(event, Event::Identify) {
+                identify(log);
+            }
+            if let Event::PreferredLeader(ticked) = event {
+                preferred = true;
+                live.preferred_leader.store(ticked, Ordering::Relaxed);
+                preferred_leader_set(ticked, log);
+            }
             renamed(&mut device, live, event);
         }
         if let Some(kept) = &mut kept {
@@ -813,7 +841,10 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
                     replaced_ns: kept.own_ns,
                 });
             }
-            if routed || latency || multicast {
+            if preferred {
+                kept.preferred_leader = device.preferred_leader();
+            }
+            if routed || latency || multicast || preferred {
                 kept.save(&device, log);
             }
         }
@@ -856,6 +887,34 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
 }
 
 /// What the log says when a controller sets the latency.
+/// Tells Virgil that Dante Controller asks the device to identify itself.
+fn identify(log: Log) {
+    log.say(
+        INFO,
+        "virgil-dante: Dante Controller asks this device to identify itself",
+    );
+    if let Some(callback) = *lock(&IDENTIFY) {
+        // SAFETY: the callback takes nothing.
+        unsafe { callback() };
+    }
+}
+
+/// Tells Virgil that Dante Controller ticked or unticked Preferred Leader.
+fn preferred_leader_set(ticked: bool, log: Log) {
+    log.say(
+        INFO,
+        if ticked {
+            "virgil-dante: Dante Controller made this device Preferred Leader"
+        } else {
+            "virgil-dante: Dante Controller took Preferred Leader off this device"
+        },
+    );
+    if let Some(callback) = *lock(&PREFERRED) {
+        // SAFETY: the callback takes 1 or 0.
+        unsafe { callback(c_int::from(ticked)) };
+    }
+}
+
 /// Tells Virgil that Dante Controller asked for `rate`.
 fn rate_asked(device: &Device, rate: u32, log: Log) {
     log.say(
@@ -1095,6 +1154,37 @@ pub extern "C" fn vg_dante_set_rename_callback(cb: Option<RenameFn>) {
 #[no_mangle]
 pub extern "C" fn vg_dante_set_rate_callback(cb: Option<RateFn>) {
     guard((), || *lock(&RATE) = cb);
+}
+
+/// Called from the device thread when Dante Controller ticks (1) or
+/// unticks (0) Preferred Leader in its Clock Status. Virgil's PTP should
+/// then lead, or stop insisting on it: a preferred leader wins before
+/// stratum. The library keeps the setting across restarts
+/// ([`vg_dante_preferred_leader`]). NULL removes it, after any call in
+/// flight returns.
+#[no_mangle]
+pub extern "C" fn vg_dante_set_preferred_leader_callback(cb: Option<PreferredFn>) {
+    guard((), || *lock(&PREFERRED) = cb);
+}
+
+/// Called from the device thread when Dante Controller's Identify is
+/// clicked for this device: Virgil shows it (an AVIO blinks its lights).
+/// The library has already answered. NULL removes it, after any call in
+/// flight returns.
+#[no_mangle]
+pub extern "C" fn vg_dante_set_identify_callback(cb: Option<IdentifyFn>) {
+    guard((), || *lock(&IDENTIFY) = cb);
+}
+
+/// 1 when the running device is Preferred Leader (as Dante Controller last
+/// set it, also before a restart), else 0, and 0 without a device.
+#[no_mangle]
+pub extern "C" fn vg_dante_preferred_leader() -> c_int {
+    guard(0, || {
+        lock(&LIVE).as_ref().map_or(0, |live| {
+            c_int::from(live.preferred_leader.load(Ordering::Relaxed))
+        })
+    })
 }
 
 /// Current name of a channel of the running device into `buf` (`len`

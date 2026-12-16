@@ -184,6 +184,12 @@ pub struct Config {
     /// The clock is our follower's with `ptp`, else the caller's
     /// ([`Device::set_clock_leader`]).
     pub mute_until_locked: bool,
+    /// Preferred Leader, as a controller last set it (Dante Controller's
+    /// Clock Status): the clock answer says so, and with `ptp_lead` our
+    /// Syncs say grandmasterPreferred, which wins before stratum. A tick or
+    /// untick comes out of [`Device::pop_event`] as
+    /// [`Event::PreferredLeader`]; keep it across restarts here.
+    pub preferred_leader: bool,
     /// Latency asked of the receivers of our flows, ns (Dante Controller
     /// may change it).
     pub tx_latency_ns: u32,
@@ -238,6 +244,7 @@ impl Config {
             ptp: true,
             ptp_lead: false,
             mute_until_locked: false,
+            preferred_leader: false,
             tx_latency_ns: 4_000_000,
             rx_latency_ns: 4_000_000,
             latency_limits: None,
@@ -843,7 +850,8 @@ impl Device {
                     let mut follower = Follower::new(me);
                     let lead = config.ptp_lead.then(|| {
                         let first = sys::mono_ns() + PTP_LISTEN.as_nanos() as i64;
-                        let lead = Lead::new(me, first);
+                        let mut lead = Lead::new(me, first);
+                        lead.set_preferred(config.preferred_leader);
                         follower.set_own(Some(lead.leader()));
                         lead
                     });
@@ -931,6 +939,7 @@ impl Device {
         let mut monitor = Monitor::with_identity(config.id, 0, config.identity.clone());
         monitor.set_link(config.link);
         monitor.set_rate_settable(config.rate_settable);
+        monitor.set_preferred_leader(config.preferred_leader);
         let mut device = Device {
             monitor,
             published: Vec::new(),
@@ -1526,6 +1535,26 @@ impl Device {
         self.ptp.as_ref().is_some_and(Ptp::leading)
     }
 
+    /// Whether the device is Preferred Leader ([`Config::preferred_leader`]).
+    pub fn preferred_leader(&self) -> bool {
+        self.monitor.preferred_leader()
+    }
+
+    /// Makes the device Preferred Leader or not, as a controller's tick does
+    /// but without an [`Event`]: the clock answer and our PTP leader's
+    /// Syncs say so; a better leader followed until now is dropped when it
+    /// no longer is better.
+    pub fn set_preferred_leader(&mut self, preferred: bool) {
+        self.monitor.set_preferred_leader(preferred);
+        self.config.preferred_leader = preferred;
+        if let Some(ptp) = self.ptp.as_mut() {
+            if let Some(lead) = ptp.lead.as_mut() {
+                lead.set_preferred(preferred);
+                ptp.follower.set_own(Some(lead.leader()));
+            }
+        }
+    }
+
     /// What the monitor reports about the clock: the follower's state, its
     /// leader and how much faster the leader runs; or that we lead.
     fn clock_status(&self) -> Option<ClockStatus> {
@@ -1634,8 +1663,10 @@ impl Device {
         &self.config
     }
 
-    /// The next change a controller made or asked for: for logging, and
-    /// for [`Event::SampleRate`], which only the caller can carry out.
+    /// The next change a controller made or asked for: for logging, for
+    /// [`Event::SampleRate`], which only the caller can carry out, for
+    /// [`Event::PreferredLeader`], which the caller keeps, and for
+    /// [`Event::Identify`], which the caller shows.
     pub fn pop_event(&mut self) -> Option<Event> {
         self.events.pop_front()
     }
@@ -2058,8 +2089,11 @@ impl Device {
                     self.stats.status_queries += 1;
                 } else if let Some(setting) = conmon::parse_setting(&packet) {
                     self.stats.settings += 1;
-                    if let Some(rate) = self.monitor.on_setting(now, setting, &self.control) {
-                        self.events.push_back(Event::SampleRate(rate));
+                    if let Some(event) = self.monitor.on_setting(now, setting, &self.control) {
+                        if let Event::PreferredLeader(preferred) = event {
+                            self.set_preferred_leader(preferred);
+                        }
+                        self.events.push_back(event);
                     }
                 }
                 self.trace("control", from, &packet, None);

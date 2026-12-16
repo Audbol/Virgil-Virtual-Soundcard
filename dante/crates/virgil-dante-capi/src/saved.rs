@@ -1,8 +1,9 @@
-//! The device's receive routes, and the latency a controller set, kept
-//! across restarts. A Dante receiver keeps its subscriptions and asks for
-//! them again by itself (`docs/protocol-facts.md` section 7, Virgil check
-//! 4), and keeps its latency; Virgil's interface has no place for either,
-//! so the library keeps them, in a file per device name, in the format of
+//! The device's receive routes, and the latency, multicast flows and
+//! Preferred Leader a controller set, kept across restarts. A Dante
+//! receiver keeps its subscriptions and asks for them again by itself
+//! (`docs/protocol-facts.md` section 7, Virgil check 4), and keeps its
+//! latency; Virgil's interface has no place for these, so the library
+//! keeps them, in a file per device name, in the format of
 //! [`dante_net::dante_proto::routes`].
 //!
 //! The folder is `VIRGIL_DANTE_STATE_DIR` (set but empty: routes are not
@@ -56,22 +57,24 @@ impl Saved {
                 .collect(),
             latency: routes::latency(&text),
             multicast: routes::multicast(&text),
+            preferred_leader: routes::preferred_leader(&text),
         };
         self.last = Some(text);
         Ok(loaded)
     }
 
-    /// Writes the routes of `rx`, `latency` and the multicast flows
-    /// `multicast` when they differ from the file's; returns the receive
-    /// channels whose route cannot be kept (a name the format does not
-    /// take).
+    /// Writes the routes of `rx`, `latency`, the multicast flows
+    /// `multicast` and Preferred Leader when they differ from the file's;
+    /// returns the receive channels whose route cannot be kept (a name the
+    /// format does not take).
     pub(crate) fn save(
         &mut self,
         rx: &[RxSlot],
         latency: Option<Latency>,
         multicast: &[Multicast],
+        preferred_leader: bool,
     ) -> io::Result<Vec<u16>> {
-        let (text, lost) = text_of(rx, latency, multicast);
+        let (text, lost) = text_of(rx, latency, multicast, preferred_leader);
         if self.last.as_deref() != Some(text.as_str()) {
             write_whole(&self.path, &text)?;
             self.last = Some(text);
@@ -89,17 +92,20 @@ pub(crate) struct Loaded {
     pub(crate) latency: Option<Latency>,
     /// The multicast flows a controller made.
     pub(crate) multicast: Vec<Multicast>,
+    /// Whether a controller made the device Preferred Leader.
+    pub(crate) preferred_leader: bool,
 }
 
 /// A multicast flow: its number and the transmit channel of each slot.
 pub(crate) type Multicast = (u16, Vec<u16>);
 
-/// The file's text for the routes of `rx`, `latency` and `multicast`, and
-/// the receive channels left out.
+/// The file's text for the routes of `rx`, `latency`, `multicast` and
+/// `preferred_leader`, and the receive channels left out.
 pub(crate) fn text_of(
     rx: &[RxSlot],
     latency: Option<Latency>,
     multicast: &[Multicast],
+    preferred_leader: bool,
 ) -> (String, Vec<u16>) {
     let all = rx.iter().zip(1u16..).filter_map(|(slot, n)| {
         let (channel, device) = slot.source.as_ref()?;
@@ -114,6 +120,7 @@ pub(crate) fn text_of(
     // Writing to a String does not fail.
     let _ = routes::write(&mut text, all, latency);
     let _ = routes::write_multicast(&mut text, multicast.iter().map(|(f, c)| (*f, c.as_slice())));
+    let _ = routes::write_preferred_leader(&mut text, preferred_leader);
     (text, lost)
 }
 
@@ -258,7 +265,7 @@ mod tests {
             slot(3, Some(("Gr\u{fc}n", "dev"))),
             slot(4, Some(("TX 2", "vd-virgil"))),
         ];
-        assert_eq!(saved.save(&rx, None, &[]).unwrap(), [3]);
+        assert_eq!(saved.save(&rx, None, &[], false).unwrap(), [3]);
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(
             text,
@@ -266,7 +273,7 @@ mod tests {
         );
         // Unchanged: not written again.
         fs::write(&path, "changed behind our back").unwrap();
-        saved.save(&rx, None, &[]).unwrap();
+        saved.save(&rx, None, &[], false).unwrap();
         assert_eq!(
             fs::read_to_string(&path).unwrap(),
             "changed behind our back"
@@ -277,7 +284,7 @@ mod tests {
             replaced_ns: 4_000_000,
         };
         let flows = [(64, vec![1, 2]), (3, vec![5])];
-        saved.save(&rx, Some(latency), &flows).unwrap();
+        saved.save(&rx, Some(latency), &flows, true).unwrap();
 
         let mut again = Saved::at(path.clone());
         assert_eq!(
@@ -286,6 +293,7 @@ mod tests {
                 routes: vec![(4, "TX 2".to_owned(), "vd-virgil".to_owned())],
                 latency: Some(latency),
                 multicast: flows.to_vec(),
+                preferred_leader: true,
             }
         );
         assert!(!dir.join("deeper").join("vd-virgil.routes.new").exists());

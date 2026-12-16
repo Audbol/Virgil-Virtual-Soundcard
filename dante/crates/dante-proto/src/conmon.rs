@@ -70,12 +70,17 @@ pub mod opcode {
     pub const SAMPLE_RATE: u16 = 0x0080;
     /// Encoding (bits per sample): current, configured and the choices.
     pub const ENCODING: u16 = 0x0082;
+    /// The device has been asked to identify itself (the answer to 0x0063).
+    pub const IDENTIFIED: u16 = 0x0062;
 }
 
 /// Bits of the Dante model answer's primary capabilities (packet offset
 /// 52) [na] (`docs/protocol-facts.md` section 7, "Setting the sample
 /// rate").
 pub mod capability {
+    /// The device can identify itself (0x0063): Dante Controller's Device
+    /// View enables its Identify button.
+    pub const IDENTIFY: u32 = 0x0000_0001;
     /// The sample rate can be read and set (0x0081): Dante Controller asks
     /// for it.
     pub const SAMPLE_RATE: u32 = 0x0000_0008;
@@ -100,11 +105,34 @@ pub const STATUS_VERSION: u16 = 0x073C;
 /// How long after its query an interface answer goes out, ms, as netaudio's
 /// endpoint waits [na].
 pub const STATUS_DELAY: u64 = 100;
+/// Clock answers published unasked, on a change, at most one per this many
+/// ms (our choice: the AVIOs sent theirs as their PTP state changed, some
+/// 40 ms apart, `docs/protocol-facts.md` section 7, "Past offset 44").
+pub const CLOCK_PUBLISH_INTERVAL: u64 = 1000;
 /// Answers waiting for their time; more queries than this are dropped.
 const PENDING_LIMIT: usize = 16;
 const INTERFACE_LEN: usize = 96;
-/// Released Virgil's clock answer: 144 bytes [cap].
-const CLOCK_LEN: usize = 144;
+/// DVS's clock answer, one PTP port: 224 bytes [cap]
+/// (`docs/protocol-facts.md` section 7, "Past offset 44").
+const CLOCK_LEN: usize = 224;
+/// DVS's clock answer from body offset 44 to its end [cap], with its port
+/// states (body 48 and 116) and EUI-64s (128, 136, 144) cleared: written
+/// per answer.
+const CLOCK_PORTS: [u8; 156] = [
+    0x00, 0x01, 0x00, 0x34, 0x00, 0x00, 0x00, 0x00, 0x02, 0x34, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x06, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x60, 0x0c, 0x00, 0x00, 0x00, 0x00, 0x0c,
+    0x00, 0x78, 0x00, 0x40, 0x00, 0x01, 0x00, 0x00, 0x00, 0x68, 0x10, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x01, 0x02, 0x01, 0x00, 0x00, 0x00, 0x00, 0x10, 0x00, 0x00, 0x00, 0x07, 0x00, 0x01, 0x00, 0x07,
+    0x00, 0xb8, 0x00, 0x10, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x03, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x01, 0x01, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x41, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+];
+/// Our 0x0062 answer to Identify: the header and the operation, no record
+/// (`docs/protocol-facts.md` section 7, "Our answer to Identify").
+const IDENTIFIED_LEN: usize = 32;
 /// netaudio's endpoint's statistics answer: 24 + 64 bytes [na].
 const STATISTICS_LEN: usize = 88;
 /// The heartbeat's 0x8000 record with one interface [na] [cap].
@@ -139,14 +167,34 @@ pub enum Query {
 
 /// A value Dante Controller sets on the control port: 0x0081 or 0x0083
 /// with u32 1 at 32 and the value at 36 (`docs/protocol-facts.md` section
-/// 7, "Setting the sample rate").
+/// 7, "Setting the sample rate"), or a clock setting.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Setting {
     /// A sample rate, Hz.
     SampleRate(u32),
     /// An encoding, bits per sample.
     Encoding(u32),
+    /// Clock Status's Preferred Leader or Enable Sync To External.
+    Clock(ClockSetting),
+    /// Device View's Identify: 0x0063 (`docs/protocol-facts.md` section 7,
+    /// "Clock settings, identify and capability words").
+    Identify,
 }
+
+/// What an 0x0021 with a mask sets: Dante Controller's Clock Status ticks
+/// (`docs/protocol-facts.md` section 7, "Clock settings, identify and
+/// capability words"). At least one is there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ClockSetting {
+    /// Preferred Leader ticked or not: mask bit 0x0002, u8 at 36.
+    pub preferred_leader: Option<bool>,
+    /// Enable Sync To External ticked or not: mask bit 0x0001, u16 at 34.
+    pub sync_to_external: Option<bool>,
+}
+
+/// The clock setting mask's bits, at 32.
+const CLOCK_SETS_EXTERNAL: u16 = 0x0001;
+const CLOCK_SETS_PREFERRED: u16 = 0x0002;
 
 /// The operation of an 8702-framed message to the control port: the
 /// manufacturer id, the packet's own length and the tag.
@@ -166,18 +214,25 @@ fn sets(packet: &[u8]) -> bool {
     u32_at(packet, 32) == Some(1)
 }
 
+/// Whether a 0x0021 message sets something: a mask other than 0 at 32
+/// (every clock query recorded had 0 there).
+fn clock_sets(packet: &[u8]) -> bool {
+    u16_at(packet, 32).is_some_and(|mask| mask != 0)
+}
+
 /// The status query in `packet`, of any revision: netaudio accepts 0x0731,
 /// 0x073A and 0x073E, Dante software on the owner's shop PC asked with
 /// 0x0734 and 0x0735, and released Virgil and the AVIOs there answered
 /// those with their usual records (`docs/protocol-facts.md` section 7).
-/// The body after the operation is not checked, except that a 0x0081 or
-/// 0x0083 that sets a value ([`parse_setting`]) is not a query.
+/// The body after the operation is not checked, except that a 0x0081,
+/// 0x0083 or 0x0021 that sets something ([`parse_setting`]) is not a
+/// query.
 pub fn parse_query(packet: &[u8]) -> Option<Query> {
     match operation(packet)? {
         0x0061 => Some(Query::DanteModel),
         0x00C1 => Some(Query::MakeModel),
         0x0013 => Some(Query::Interface),
-        0x0021 => Some(Query::Clock),
+        0x0021 if !clock_sets(packet) => Some(Query::Clock),
         0x0041 => Some(Query::Statistics),
         0x0081 if !sets(packet) => Some(Query::SampleRate),
         0x0083 if !sets(packet) => Some(Query::Encoding),
@@ -186,9 +241,17 @@ pub fn parse_query(packet: &[u8]) -> Option<Query> {
 }
 
 /// The value a 0x0081 (sample rate) or 0x0083 (encoding) message sets, if
-/// it sets one: u32 1 at 32 and a value other than 0 at 36.
+/// it sets one: u32 1 at 32 and a value other than 0 at 36. Or what a
+/// 0x0021 with a mask at 32 sets ([`ClockSetting`]); a mask of other bits
+/// alone sets nothing we know. Or an 0x0063, Identify, whatever its body.
 pub fn parse_setting(packet: &[u8]) -> Option<Setting> {
     let op = operation(packet)?;
+    if op == 0x0021 {
+        return parse_clock_setting(packet).map(Setting::Clock);
+    }
+    if op == 0x0063 {
+        return Some(Setting::Identify);
+    }
     if !sets(packet) {
         return None;
     }
@@ -198,6 +261,26 @@ pub fn parse_setting(packet: &[u8]) -> Option<Setting> {
         0x0083 => Some(Setting::Encoding(value)),
         _ => None,
     }
+}
+
+/// The clock setting of a 0x0021: only the bytes the mask names are read,
+/// the others hold leftovers.
+fn parse_clock_setting(packet: &[u8]) -> Option<ClockSetting> {
+    let mask = u16_at(packet, 32)?;
+    let preferred_leader = if mask & CLOCK_SETS_PREFERRED != 0 {
+        Some(*packet.get(36)? != 0)
+    } else {
+        None
+    };
+    let sync_to_external = if mask & CLOCK_SETS_EXTERNAL != 0 {
+        Some(u16_at(packet, 34)? != 0)
+    } else {
+        None
+    };
+    (preferred_leader.is_some() || sync_to_external.is_some()).then_some(ClockSetting {
+        preferred_leader,
+        sync_to_external,
+    })
 }
 
 /// The network interface a device reports in its 0x0011 answer.
@@ -276,9 +359,13 @@ impl Identity {
             platform_hardware: (version(4, 1, 3), 1),
             platform_model_id: id,
             platform_model: "virgil-dante".into(),
-            // Released Virgil's word, and the rate and encoding Dante
-            // Controller reads and sets with 0x0081 and 0x0083.
-            capabilities: 0x0000_1000 | capability::SAMPLE_RATE | capability::ENCODING,
+            // Released Virgil's word, the rate and encoding Dante
+            // Controller reads and sets with 0x0081 and 0x0083, and
+            // Identify (0x0063).
+            capabilities: 0x0000_1000
+                | capability::IDENTIFY
+                | capability::SAMPLE_RATE
+                | capability::ENCODING,
             rom_boot: 0x0100_0000,
             monitoring_capabilities: 0x0000_001F,
             manufacturer_id: id,
@@ -413,6 +500,9 @@ pub struct Monitor {
     statistics: Option<Statistics>,
     rate_settable: bool,
     requested_rate: Option<u32>,
+    preferred_leader: bool,
+    clock_changed: bool,
+    next_clock_publish: u64,
     sequence: u16,
     started: bool,
     next_heartbeat: Option<u64>,
@@ -438,6 +528,9 @@ impl Monitor {
             statistics: None,
             rate_settable: false,
             requested_rate: None,
+            preferred_leader: false,
+            clock_changed: false,
+            next_clock_publish: 0,
             sequence: 0,
             started: false,
             next_heartbeat: Some(0),
@@ -454,8 +547,30 @@ impl Monitor {
 
     /// Sets the clock the 0x0020 answer and the heartbeat report. Without
     /// one, clock queries are not answered and the heartbeat says 0 ppb.
+    /// When its state, uuid, master or grandmaster changes (not its
+    /// frequency offset), the next [`Monitor::poll`] publishes the answer
+    /// unasked, as an AVIO does, at most once per
+    /// [`CLOCK_PUBLISH_INTERVAL`].
     pub fn set_clock(&mut self, clock: ClockStatus) {
+        if let Some(old) = self.clock {
+            let key = |c: &ClockStatus| (c.state, c.uuid, c.master, c.grandmaster);
+            if key(&old) != key(&clock) {
+                self.clock_changed = true;
+            }
+        }
         self.clock = Some(clock);
+    }
+
+    /// Sets whether the device is Preferred Leader, as the clock answer
+    /// reports it: as a controller last set it, kept across restarts by the
+    /// caller.
+    pub fn set_preferred_leader(&mut self, preferred: bool) {
+        self.preferred_leader = preferred;
+    }
+
+    /// Whether the device is Preferred Leader.
+    pub fn preferred_leader(&self) -> bool {
+        self.preferred_leader
     }
 
     /// Sets the traffic the heartbeat's 0x8000 record and the 0x0040 answer
@@ -513,14 +628,21 @@ impl Monitor {
     }
 
     /// Takes a setting that came in at `now`, for a device running at
-    /// `control`'s format. Either way the 0x0080 or 0x0082 answer goes out
-    /// [`STATUS_DELAY`] later, with the value now configured, as an AVIO
-    /// publishes its own after a set. Returns the sample rate to change to
-    /// when the request is for a rate in [`SAMPLE_RATES`], the rate can be
-    /// set, and it is not the rate already configured; going back to the
-    /// current rate cancels an earlier request. The encoding cannot be set.
-    /// The device keeps running at its rate: changing it is the caller's.
-    pub fn on_setting(&mut self, now: u64, setting: Setting, control: &Control) -> Option<u32> {
+    /// `control`'s format. Either way the 0x0080, 0x0082 or 0x0020 answer
+    /// goes out [`STATUS_DELAY`] later, with the value now configured, as
+    /// an AVIO publishes its own after a set (the 0x0020 only once there is
+    /// a clock to report, [`Monitor::set_clock`]).
+    ///
+    /// Returns [`Event::SampleRate`] when the request is for a rate in
+    /// [`SAMPLE_RATES`], the rate can be set, and it is not the rate already
+    /// configured; going back to the current rate cancels an earlier
+    /// request. The device keeps running at its rate: changing it is the
+    /// caller's. Returns [`Event::PreferredLeader`] when Preferred Leader
+    /// changes. The encoding and Enable Sync To External cannot be set.
+    ///
+    /// Identify is answered at once with an 0x0062 and returns
+    /// [`Event::Identify`]: showing it is the caller's.
+    pub fn on_setting(&mut self, now: u64, setting: Setting, control: &Control) -> Option<Event> {
         // Stopped: no answers, no changes.
         self.next_heartbeat?;
         let (query, change) = match setting {
@@ -532,9 +654,23 @@ impl Monitor {
                 if change {
                     self.requested_rate = (rate != current).then_some(rate);
                 }
-                (Query::SampleRate, change.then_some(rate))
+                (Query::SampleRate, change.then_some(Event::SampleRate(rate)))
             }
             Setting::Encoding(_) => (Query::Encoding, None),
+            Setting::Clock(clock) => {
+                let change = clock
+                    .preferred_leader
+                    .filter(|&p| p != self.preferred_leader);
+                if let Some(preferred) = change {
+                    self.preferred_leader = preferred;
+                }
+                (Query::Clock, change.map(Event::PreferredLeader))
+            }
+            Setting::Identify => {
+                let packet = self.message(IDENTIFIED_LEN, opcode::IDENTIFIED);
+                self.out.push_back((Group::Status, packet));
+                return Some(Event::Identify);
+            }
         };
         self.answer_later(now, query);
         change
@@ -566,6 +702,14 @@ impl Monitor {
 
     /// Queues a heartbeat and the status answers that are due.
     pub fn poll(&mut self, now: u64, control: &Control) {
+        if self.clock_changed && now >= self.next_clock_publish && self.next_heartbeat.is_some() {
+            self.clock_changed = false;
+            self.next_clock_publish = now + CLOCK_PUBLISH_INTERVAL;
+            if let Some(clock) = self.clock {
+                let packet = self.clock(&clock);
+                self.out.push_back((Group::Status, packet));
+            }
+        }
         while let Some(&(at, query)) = self.pending.front() {
             if now < at {
                 break;
@@ -619,7 +763,9 @@ impl Monitor {
             | Event::TxName(_)
             | Event::Latency
             | Event::Multicast(_)
-            | Event::SampleRate(_) => return,
+            | Event::SampleRate(_)
+            | Event::PreferredLeader(_)
+            | Event::Identify => return,
         };
         let packet = self.notice(channel_bit(n));
         self.out.push_back((Group::Notice, packet));
@@ -772,11 +918,24 @@ impl Monitor {
         };
         put(&mut buf, r + 8, &clock_state.to_be_bytes());
         put(&mut buf, r + 10, &servo.to_be_bytes());
+        buf[r + 14] = u8::from(self.preferred_leader);
         buf[r + 15] = stratum;
         put(&mut buf, r + 16, &clock.frequency_ppb.to_be_bytes());
         put(&mut buf, r + 20, &clock.uuid);
         put(&mut buf, r + 28, &clock.master);
         put(&mut buf, r + 36, &clock.grandmaster);
+        put(&mut buf, r + 44, &CLOCK_PORTS);
+        // IEEE 1588 portState [std]: LISTENING, SLAVE or MASTER.
+        let port_state: u16 = match clock.state {
+            ClockState::Listening => 4,
+            ClockState::Locking | ClockState::Locked => 9,
+            ClockState::Leading => 6,
+        };
+        put(&mut buf, r + 48, &port_state.to_be_bytes());
+        put(&mut buf, r + 116, &port_state.to_be_bytes());
+        put(&mut buf, r + 128, &eui64(clock.uuid));
+        put(&mut buf, r + 136, &eui64(clock.master));
+        put(&mut buf, r + 144, &eui64(clock.grandmaster));
         buf
     }
 
@@ -882,6 +1041,14 @@ impl Monitor {
         put_name(&mut buf, r + 0xB4, &i.product);
         buf
     }
+}
+
+/// A MAC as an EUI-64 (`ff fe` in the middle), zeros for none.
+fn eui64(mac: [u8; 6]) -> [u8; 8] {
+    if mac == [0; 6] {
+        return [0; 8];
+    }
+    [mac[0], mac[1], mac[2], 0xff, 0xfe, mac[3], mac[4], mac[5]]
 }
 
 fn put(buf: &mut [u8], at: usize, bytes: &[u8]) {

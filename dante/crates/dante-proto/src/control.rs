@@ -132,6 +132,15 @@ pub enum Event {
     /// ([`crate::conmon::Monitor::on_setting`]). The device keeps running at
     /// its rate until the caller restarts it at this one.
     SampleRate(u32),
+    /// A controller ticked (true) or unticked Preferred Leader
+    /// ([`crate::conmon::Monitor::on_setting`]): the device's clock answer
+    /// says so; the caller keeps it across restarts and uses it in its
+    /// leader's choice.
+    PreferredLeader(bool),
+    /// A controller asked the device to identify itself (Dante Controller's
+    /// Identify, [`crate::conmon::Monitor::on_setting`]): showing it, as an
+    /// AVIO blinks its lights, is the caller's.
+    Identify,
 }
 
 /// Frames per packet a device offers: (default, smallest, largest).

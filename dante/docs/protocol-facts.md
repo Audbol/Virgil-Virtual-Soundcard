@@ -1975,10 +1975,47 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
     entry offset 4: the first entry repeats the state at 48, the others are
     3 (DISABLED). Then the device's, its master's and the grandmaster's
     EUI-64 (`001dc1fffe61b6ac`), 8 bytes each. The rest is not decoded.
-  * Released Virgil and our device write nothing past 44, and Dante
-    Controller shows "N/A" for their Primary v1 and v2 Multicast where it
-    shows "Leader", "Follower" or "Listening" for these devices
-    (section 7 above), so these records are likely where it reads that.
+  * Released Virgil and our device wrote nothing past 44, and Dante
+    Controller showed "N/A" for their Primary v1 and v2 Multicast where it
+    showed "Leader", "Follower" or "Listening" for these devices
+    (section 7 above).
+  * DVS's locked answer in full, body offsets [cap]
+    `results/home-2026-12-15-check-10/kit-results/control-from-start.pcapng`
+    (6.78 s; gitignored): from 44, `0001 0034 0009 0000 0234`, zeros, 0x0006
+    at 62, zeros to 80, then `0000 0000 0060 0c00 0000 000c 0078 0040`
+    (80; 81 held 0x04 in its answer before the lock, 0x00 after), `0001
+    0000 0068 1000 0000 0001 0102 0100` (96), the port entry `0000 0010
+    0009 0007 0001 0007 00b8 0010` (112), its own EUI-64, its master's and
+    the grandmaster's (128, 136, 144), then `0000 0000 0000 0003 0001 0001
+    0000 0000 0101`, zeros, `0041 0000 01` at 184 and zeros to 200 (224
+    bytes in all). Between its answers before and after the lock only 11
+    (servo state), 16 to 19 (offset) and 81 changed.
+  * **Our device writes DVS's bytes from 44** (M10 step 7), with its own
+    port state at 48 and 116 (IEEE 1588 portState [std]: 4 LISTENING with
+    no leader, 9 SLAVE while locking or locked, 6 MASTER while leading),
+    its uuid, its master's and the grandmaster's as EUI-64s (`ff fe` in the
+    middle; zeros for none) at 128, 136 and 144, still under record version
+    0x072A, 224 bytes. Dante Controller then showed Primary v1 Multicast
+    "Leader" (in bold) for our device leading and "Follower" for it locked
+    to another leader, where it had shown N/A; Primary v2 and Secondary v1
+    and v2 stayed N/A, as for DVS [hw] this PC's Dante Controller,
+    2026-12-15 (`results/home-2026-12-15-m10-step-3/vd-m16.log`,
+    `vd-m17.log`, gitignored). So this is where it reads the role. Its
+    header's "Primary Leader Clocks" then named our test device, which
+    shared this PC's MAC with the leader DVS followed.
+* **AVIOs publish their clock answer unasked** [cap]
+  `results/elite1-2026-12-15-check-9/results-virgil-ELITE1-20261215-135622/control-after-receive.pcapng`
+  (gitignored): AVIO-DAO2 (its uuid at 20, 192.168.8.206) and the AVIO
+  at 192.168.8.103 multicast 31 and 28 0x0020 answers to
+  224.0.0.231:8702 in 830 s with no query to them in the recording,
+  AVIO-DAI2 (192.168.8.181) 42 with 5 queries, the Tesira 774. Each came as
+  the clock changed: a new master and grandmaster, the state at 8 and 10,
+  the stratum, the port state at 48 and 116, or 81; in bursts across the
+  devices (at 116, 216, 808, 852 and 911 s), some 40 ms apart. A change of
+  the frequency offset alone came only in answers to a query. Our device
+  does the same (M10 step 7, our choice of limit): when its clock state,
+  uuid, master or grandmaster changes, it publishes its answer, at most
+  once a second.
 * With our clock answer (kit 9: 3 and 3, stratum 159, our MAC, the leader's
   uuid as master and grandmaster, 6 bytes each, +20 to +25 ppm), Dante
   Controller showed our device's Sync green, Clock Source Dante, Primary
@@ -2580,10 +2617,23 @@ example, 4 x 4 at 96 kHz, reporting this PC's PTP leader as its own clock)
 * **Enable Sync To External** sends the same with **u16 0x0001 at 32 and
   u16 1 at 34** (83.29 s). So 32 is a mask of what to set: 0x0001 sync to
   external (value at 34), 0x0002 preferred leader (value at 36).
+* **A query has u16 0 at 32**: so did every clock query in our recordings,
+  346 of revision 0x0734 and 0x0735 (64 bytes, some with leftover bytes at
+  34 and 35) and 34 of 0x073A and 0x073E (86 and 92 bytes); only Dante
+  Controller's three sets had 0x0001 or 0x0002 there [cap] `captures/` and
+  `results/`, every file, tallied with tshark (M10 step 4).
+* **Our answer to a set** (M10 step 4, our choice): the clock answer, as to
+  a query, with preferred leader at body 14 as set (1 or 0), the field an
+  AVIO leader that was Preferred Leader filled with 1 (above); Enable Sync
+  To External is not taken (we have no external clock), so its box clears
+  again.
 * Our device answered both as a clock query (0x0020, preferred 0 at body
   14); the boxes cleared again and nothing more came. **NEEDS CAPTURE**:
-  unticking (needs a device that then reports preferred 1) and what an
-  AVIO answers to the set.
+  what an AVIO answers to the set.
+* **Unticking** (M10 step 4, our device then answering preferred 1 at body
+  14, so the box stayed ticked): the same 0x0021 with mask 0x0002 and **0
+  at 36**; 37 held 0x02 where the tick had 0x01 then 0x02 (leftovers)
+  (`vd-m14.log`, 11.79 s tick, 19.34 s untick).
 * Each tick sent the set while our clock answer named a leader (here
   ourselves: 2 and 6, master and grandmaster our uuid). While it named
   none (2 and 6, stratum 255, zero master; our PTP follower heard no
@@ -2598,6 +2648,14 @@ example, 4 x 4 at 96 kHz, reporting this PC's PTP leader as its own clock)
   `commands/settings.rs` (`build_identify`), `dapi.rs`
   (`IDENTIFY_RESPONSE_OPCODE`, `parse_identify_confirmation`). **NEEDS
   CAPTURE**: the 0x0062 an AVIO publishes.
+* **Our answer to Identify** (M10 step 7, our choice until an AVIO's is
+  seen): an 8702 status message of 32 bytes, our record version,
+  operation 0x0062 and zeros from 28, published at once; netaudio reads
+  only the operation, the device id and the sequence of it [na] (same
+  file, `parse_settings_publication`). Dante Controller took it: with it,
+  one click sent one 0x0063 and no repeat (`vd-m15.log`, 28.63 s), where
+  unanswered it sent three, 2 and 3 s apart (`vd-m12.log`, 46.44 s), and
+  showed no error.
 * **The AVIO's word 0x0D5050DB** in our Dante model answer added an "AES67
   Config" tab, Network Config's address choices ("Obtain an IP Address
   Automatically" ticked) and Reboot, and enabled the lock icon; Dante

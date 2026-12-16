@@ -171,7 +171,7 @@ fn a_latency_a_controller_set_is_kept_while_virgils_own_stays() {
         replaced_ns: 4_000_000,
     };
     let mut saved = Saved::at(path.clone());
-    saved.save(&[], Some(set), &[]).unwrap();
+    saved.save(&[], Some(set), &[], false).unwrap();
 
     // Virgil still starts with 4 ms: the controller's 10 ms applies.
     let (kept, routes) = Kept::load(Saved::at(path.clone()), 4_000_000, Log(None));
@@ -188,5 +188,20 @@ fn a_latency_a_controller_set_is_kept_while_virgils_own_stays() {
     // No file: nothing kept.
     let (kept, _) = Kept::load(Saved::at(dir.join("none.routes")), 4_000_000, Log(None));
     assert_eq!((kept.latency, kept.stale), (None, false));
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn preferred_leader_is_kept() {
+    let dir = std::env::temp_dir().join(format!("vd-preferred-test-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    let path = dir.join(saved::file_name("vd-virgil"));
+    let (kept, _) = Kept::load(Saved::at(path.clone()), 4_000_000, Log(None));
+    assert!(!kept.preferred_leader);
+    Saved::at(path.clone()).save(&[], None, &[], true).unwrap();
+    let (kept, _) = Kept::load(Saved::at(path.clone()), 4_000_000, Log(None));
+    assert!(kept.preferred_leader);
+    // Without a running device: 0.
+    assert_eq!(vg_dante_preferred_leader(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }

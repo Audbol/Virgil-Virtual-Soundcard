@@ -353,7 +353,10 @@ found these gaps:
    show it in our clock answer, pass it to Virgil (a callback, as for the
    rate) and use it in our own leader's choice; keep it across restarts.
    So a network of DVS and Virgils gets a leader by a tick in Dante
-   Controller instead of a line in Virgil's settings file.
+   Controller instead of a line in Virgil's settings file. Done 2026-12-15
+   (`docs/progress.md`): ticked and unticked in Dante Controller on this
+   PC; `vg_dante_set_preferred_leader_callback` and
+   `vg_dante_preferred_leader`, kept in the routes file.
 5. **DVS at home** (the owner drives its PC): DVS playing into vd-virgil;
    a change to its receive channel 9 or above (the notice's word at 32);
    DVS with no leader (does it send media or silence, what it answers and
@@ -365,13 +368,15 @@ found these gaps:
    renamed and back (0x2010 with names); an AVIO's frequency-offset sign
    and its clock answer before it locks; an AVIO at 88.2 kHz (its media
    timestamps); an AVIO's answers to Identify (0x0062) and to a Preferred
-   Leader tick, and whether it publishes its clock answer unasked when its
-   clock changes (Dante Controller asks ours once, at discovery).
+   Leader tick. (Whether it publishes its clock answer unasked: yes, check
+   9's recording shows it, M10 step 7.)
 7. **The gaps found in 2 to 6**, each built with tests, or written off with
-   the reason in `docs/protocol-facts.md`. So far: the clock port records,
-   the 0x0104 and 0x0105 notices, Identify (answer, a callback to Virgil,
-   the capability bit), a clock answer when the clock changes (if the
-   AVIOs send one).
+   the reason in `docs/protocol-facts.md`. Done 2026-12-15
+   (`docs/progress.md`): Identify (the 0x0062 answer, capability bit 0x1,
+   `vg_dante_set_identify_callback`), the clock port records (Dante
+   Controller now shows our Primary v1 Multicast as Leader or Follower),
+   the clock answer published when the clock changes, as the AVIOs do.
+   Left: the 0x0104 and 0x0105 notices, and what 5 and 6 find.
 8. **RedNet and Tio**: whenever one is available; until then written off
    in `docs/protocol-facts.md`.
 

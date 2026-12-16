@@ -46,6 +46,7 @@ pub struct Lead {
     follow_up: Option<u16>,
     waiting: [Option<(PortId, u16, i64)>; WAITING],
     stats: LeadStats,
+    preferred: bool,
 }
 
 impl Lead {
@@ -59,7 +60,21 @@ impl Lead {
             follow_up: None,
             waiting: [None; WAITING],
             stats: LeadStats::default(),
+            preferred: false,
         }
+    }
+
+    /// Makes our Syncs say grandmasterPreferred (Dante Controller's
+    /// Preferred Leader), which wins before stratum in the comparison
+    /// ([`Leader::better_than`]), as an AVIO that was Preferred Leader led
+    /// with it (`docs/protocol-facts.md` section 6).
+    pub fn set_preferred(&mut self, preferred: bool) {
+        self.preferred = preferred;
+    }
+
+    /// Whether our Syncs say grandmasterPreferred.
+    pub fn preferred(&self) -> bool {
+        self.preferred
     }
 
     /// What our Syncs say about us, to compare with other leaders
@@ -75,7 +90,7 @@ impl Lead {
                 stratum: LEADER_STRATUM,
                 identifier: IDENTIFIER,
                 variance: 0,
-                preferred: false,
+                preferred: self.preferred,
                 boundary: false,
             },
             interval: SYNC_INTERVAL_LOG,

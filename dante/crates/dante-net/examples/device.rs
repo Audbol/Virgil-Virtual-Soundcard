@@ -178,6 +178,9 @@ fn describe(device: &Device, event: Event) -> String {
             "sample rate {rate} Hz asked for (running at {} Hz)",
             c.format.sample_rate
         ),
+        Event::PreferredLeader(true) => "Preferred Leader ticked".into(),
+        Event::PreferredLeader(false) => "Preferred Leader unticked".into(),
+        Event::Identify => "asked to identify itself".into(),
     }
 }
 
