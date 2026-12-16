@@ -303,13 +303,11 @@ const DANTE_MODEL_LEN: usize = 24 + 0xD0;
 const MAKE_MODEL_LEN: usize = 24 + 0x158;
 const NAME_FIELD: usize = 128;
 
-/// The byte a notice carries for receive channel `n`: bit n − 1 for the
-/// first eight channels, 0 otherwise [vcap].
-pub fn channel_bit(n: u16) -> u8 {
-    match n {
-        1..=8 => 1 << (n - 1),
-        _ => 0,
-    }
+/// The bitmap's length in a notice for receive channel `n`: enough bytes to
+/// reach channel `n`'s, one for 0 [vcap] [cap] (DVS,
+/// `docs/protocol-facts.md`, "Change notices").
+pub fn notice_bytes(n: u16) -> usize {
+    usize::from(n.max(1) - 1) / 8 + 1
 }
 
 /// A version word: `major << 24 | minor << 16 | patch` [na].
@@ -767,7 +765,7 @@ impl Monitor {
             | Event::PreferredLeader(_)
             | Event::Identify => return,
         };
-        let packet = self.notice(channel_bit(n));
+        let packet = self.notice(n);
         self.out.push_back((Group::Notice, packet));
     }
 
@@ -855,11 +853,17 @@ impl Monitor {
         Ok(buf)
     }
 
-    /// Builds the next change notice of `kind` ([`notice`]).
-    pub fn notice(&mut self, bitmap: u8) -> Vec<u8> {
-        let mut buf = self.message(NOTICE_LEN, opcode::NOTICE);
-        put(&mut buf, 32, &0x0001u16.to_be_bytes());
-        buf[34] = bitmap;
+    /// Builds the next change notice for receive channel `n`, or with an
+    /// empty bitmap for 0: bit (n − 1) mod 8 of byte (n − 1) / 8, the
+    /// bitmap's length in bytes at 32 [vcap] [cap] (DVS).
+    pub fn notice(&mut self, n: u16) -> Vec<u8> {
+        let bytes = notice_bytes(n);
+        let mut buf = self.message(NOTICE_LEN - 1 + bytes, opcode::NOTICE);
+        // At most 8192 bytes, so it fits.
+        put(&mut buf, 32, &(bytes as u16).to_be_bytes());
+        if let Some(i) = usize::from(n).checked_sub(1) {
+            buf[34 + i / 8] = 1 << (i % 8);
+        }
         buf
     }
 

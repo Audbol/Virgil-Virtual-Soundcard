@@ -1375,7 +1375,7 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 |---|---|---|
 | 0 | 1 | discriminator = 2 |
 | 1 | 4 | seconds (PTP time) |
-| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`); released Virgil's at 96 kHz too [vcap], and Dante Virtual Soundcard's at 96 kHz [cap] (below); AVIO-DAI2's at 44.1 kHz ran 3 to 44099 in steps of 16 over 27,621 multicast packets, its chan TXT saying `rate=44100`, `fpp=16,16`, `latency_ns=1000000`, `enc=24` [cap] `results/elite1-2026-12-15-check-9/results-virgil-ELITE1-20261215-141713/` (gitignored). **NEEDS CAPTURE** of a Dante device at 88.2 kHz (the AVIO USB-C offers only 48000; AVIO-DAI2 offers 88200 but leads the shop's clock: changing it is the owner's call) |
+| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`); released Virgil's at 96 kHz too [vcap], and Dante Virtual Soundcard's at 96 kHz [cap] (below); AVIO-DAI2's at 44.1 kHz ran 3 to 44099 in steps of 16 over 27,621 multicast packets, its chan TXT saying `rate=44100`, `fpp=16,16`, `latency_ns=1000000`, `enc=24` [cap] `results/elite1-2026-12-15-check-9/results-virgil-ELITE1-20261215-141713/` (gitignored). AVIO-DAI2's at 88.2 kHz (set by Dante software's 0x0081, M10 step 6) ran to 88197 in steps of 32 over 27,613 unicast packets of 32 frames, carrying over each second (88181 + 32 became 13 in the next second), and its media time (seconds + index / 88200) stood against the receiver's clock within 0.3 ms of where its 48 kHz flow had stood 20 minutes before [cap] `captures/owner-shop/elite1-2026-12-15-check-11-probe.txt`. So the index counts samples at the flow's rate from the same PTP second at every rate seen |
 | 9 | ... | interleaved PCM, big-endian, 16/24/32-bit, frames × channels |
 
 * Released Virgil 0.8.7 at 96 kHz (`sample_rate = 96000`), on the bench
@@ -1391,6 +1391,13 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
   frames per packet (297-byte payload), 2,000 packets a second, the
   sub-second count running 0 to 95,999, each packet 48 after the one
   before; media time about 2 ms behind arrival [cap] `results/home-2026-12-15-check-9/` (gitignored: it holds a household PC's packets).
+  Against vd-virgil's own packets in the same captures (vd-virgil leading
+  the clock; its packets timed as they left this PC), DVS's arrived 2.28
+  ms (check 9) and 2.41 ms (check 10) later against their media time
+  (medians over 20,042 and 20,069 packets, `media-lead.py` in M10 step 5).
+  As ours leave 0.67 ms or more after their media time (section 7), DVS's
+  come about 3 ms after theirs, where an AVIO's come 0.33 ms after (its
+  last frame) and released Virgil's on the Pi 8.5 to 8.9 ms before.
 
 * Multicast flows use the same packets. AVIOAI2-61b6ac's flow of CH1 to
   239.255.34.207 port 4321 (its bund TXT `p.0`): from UDP port 61440, IP TTL
@@ -2524,16 +2531,16 @@ sends a 35-byte message, opcode 0x0102 (netaudio lists it as unmapped [na]
 | 24 | 2 | 0x072A |
 | 26 | 2 | 0x0102 |
 | 28 | 4 | 0 |
-| 32 | 2 | 0x0001 |
-| 34 | 1 | a bitmap of receive channels: bit n − 1 for channel n, or 0 |
+| 32 | 2 | the bitmap's length in bytes, b: 0x0001 for channels 1 to 8 |
+| 34 | b | a bitmap of receive channels: bit (n − 1) mod 8 of byte (n − 1) / 8 for channel n, or one zero byte |
 
 * The bitmap reading fits every case seen: renaming rx 2 sent 0x02, renaming
   rx 1 sent 0x01; subscribing rx 4 sent 0x00 and at once 0x08; clearing rx 4
   sent 0x08, clearing rx 1 sent 0x01. Subscribing rx 1 sent only 0x00. A
   refused name reset sent 0x00. A notice with 0x00 also came 6 to 10 s after
   the last change, unasked.
-* The word at 32 may be the bitmap's length in bytes. **NEEDS CAPTURE**: a
-  device with more than 8 receive channels changing channel 9 or above.
+* The word at 32 is the bitmap's length in bytes, as long as it takes to
+  reach the changed channel's byte (DVS, below).
 * A transmit rename, a device rename attempt and a latency change sent no
   notice.
 * **DVS sends the same 0x0102** (record version 0x073C, 35 bytes, 0x0001 at
@@ -2542,7 +2549,17 @@ sends a 35-byte message, opcode 0x0102 (netaudio lists it as unmapped [na]
   `results/home-2026-12-15-check-10/kit-results/control-after-receive.pcapng`
   and `control-from-start.pcapng` (gitignored: the household PC's packets).
   A DVS with 32 receive channels still wrote 0x0001 at 32 and one byte, for
-  channels 1 to 5; channel 9 or above is still to be seen (M10 step 5).
+  channels 1 to 5.
+* **Channels 9 and above** (M10 step 5, our `route` tool on this PC routing
+  DVS's receive channels to vd-virgil's, then clearing them): channel 9
+  gave a 36-byte notice, 0x0002 at 32 and `00 01` from 34; channel 20 37
+  bytes, 0x0003 and `00 00 08`; channels 31 and 32, set in one request, 38
+  bytes, 0x0004 and `00 00 00 c0`. Each came 1.05 s after the change, and
+  each clear gave the same notice as its route [cap] (this PC's capture of
+  DVS's 8702 messages, 2026-12-15, not kept: the household PC's packets;
+  the bytes are all here). So byte k of the bitmap holds channels 8k + 1 to
+  8k + 8, the lowest bit first, and the bitmap runs to the byte the highest
+  changed channel needs. **Ours sends the same** (M10 step 5).
 * **Flow notices** (M10 step 2), the same 35-byte form with a bitmap of
   flow ids (bit n − 1 for flow n) [cap] (the same files):
   * 0x0104, its **transmit** flows: DVS sent it 1.0 s after it made a flow
@@ -2593,6 +2610,12 @@ AVIO-DAO2, firmware 4.2.4.1, 48 kHz to 96 kHz):
 * The device answered by publishing, about 2 s later, to 224.0.0.231:8702:
   0x0100 (48 bytes), 0x0106 (40), **0x0080** (64), **0x0082** (60), then
   0x0102 and 0x0105 (43 each), revision 0x0738.
+* The same set from a script on Elite1 (M10 step 6): AVIO-DAI2 published
+  0x0100, 0x0106, 0x0080 and 0x0082 1.3 s after a set to 88200 and 1.6 s
+  after one back to 48000, 0x0080 giving the new rate as current and
+  configured. The AVIO USB-C, whose list holds 48000 alone, answered a set
+  to 88200 with its 0x0080 6 ms later, still 48000, and changed nothing
+  [cap] `captures/owner-shop/elite1-2026-12-15-check-11-probe.txt`.
 * **0x0080, the rate** (offsets in the packet): u32 0 at 28, u16 24 at 32
   (the list's offset from the revision at 24), u16 4 at 34 (rates in the
   list), u32 current rate at 36 and u32 configured rate at 40 (both 96000),

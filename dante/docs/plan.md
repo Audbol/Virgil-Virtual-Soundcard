@@ -361,7 +361,13 @@ found these gaps:
    a change to its receive channel 9 or above (the notice's word at 32);
    DVS with no leader (does it send media or silence, what it answers and
    sends while unlocked); the sign of its frequency offset against our
-   leader run deliberately fast.
+   leader run deliberately fast. Partly done 2026-12-15 (`docs/progress.md`):
+   channels 9 and above (the word at 32 is the bitmap's length; ours now
+   matches), DVS's packet timing from checks 9 and 10. Left, each needing
+   the owner: DVS with no leader (this PC's Virgil service leads DVS:
+   stopping it takes an administrator), the frequency-offset sign (the kit
+   leading from an administrator PowerShell), DVS playing real audio (on
+   the household PC).
 6. **Shop check 11** (Elite1): the Tesira FORTÉ DAN both ways with
    vd-virgil; released Virgil on the Pi into vd-virgil (how early its
    packets come, section 7's open question); an AVIO transmit channel
@@ -373,10 +379,10 @@ found these gaps:
    (`docs/progress.md`): Identify, Preferred Leader, the rename and its
    clear, the Pi's packets (8.5 to 8.9 ms early, confirmed), an AVIO's
    clock answer before it locks (from check 9's recording; ours now
-   matches). Left: the Tesira refused every flow, an AVIO's too (its
-   owner's setup to check first); 88.2 kHz needs AVIO-DAI2, the clock
-   leader, changed (the owner's call); the sign of an AVIO's frequency
-   offset.
+   matches); AVIO-DAI2 at 88.2 kHz with the owner's OK (its sample index
+   counts at the flow's rate from the same PTP second). Left: the Tesira
+   refused every flow, an AVIO's too (its owner's setup to check first);
+   the sign of an AVIO's frequency offset (a leader change).
 7. **The gaps found in 2 to 6**, each built with tests, or written off with
    the reason in `docs/protocol-facts.md`. Done 2026-12-15
    (`docs/progress.md`): Identify (the 0x0062 answer, capability bit 0x1,

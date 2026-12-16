@@ -146,11 +146,32 @@ in `docs/protocol-facts.md` sections 3, 4 and 7.
 vd-virgil received AVIO-DAI2 and the Pi with no gaps for the 3 minutes;
 its TX 1 came back on RX 1 through the AVIO loop at 11.6 ms. All routes
 the check made on the Tesira and the AVIO USB-C were cleared again.
-Left: 88.2 kHz needs AVIO-DAI2's rate changed, and it leads the shop's
-clock (the AVIO USB-C offers 48 kHz only); the attempt was stopped by
-this session's permission check, so it waits for the owner. The Tesira
-needs its owner to look at its setup. The sign of an AVIO's frequency
-offset needs a leader change at the shop.
+Then, with the owner's OK, AVIO-DAI2 (the shop's clock leader) at 88.2
+kHz for the kit's run at 88200: vd-virgil received its flow (27,613
+packets in 10 s, 32 frames each, connected), the sample index counting to
+88,197 and carrying across each second, the media time where the 48 kHz
+flow's had been. Its channels were silent: AVIO-DAO2 stayed at 48 kHz, so
+our tone had no way back. AVIO-DAI2 was set back to 48 kHz straight after,
+and AVIO-DAO2 was locked again. The Tesira needs its owner to look at its
+setup. The sign of an AVIO's frequency offset needs a leader change at the
+shop.
+
+### Step 5, first part: DVS's notices past channel 8 (2026-12-15, home)
+
+With the owner's OK, our `route` tool on this PC routed DVS's receive
+channels 9, 20, and 31 with 32 to vd-virgil's TX 1 to 4 (vd-virgil not
+running), one change every 4.6 s, then cleared them. DVS sent each notice
+1.05 s after the change: 36, 37 and 38 bytes, the word at 32 being the
+bitmap's length in bytes (2, 3, 4) and the bitmap reaching just the
+changed channel's byte. Our notices sent one zero byte for channel 9 and
+above; they now carry the same bitmap (a test with DVS's bytes). Only
+DVS's receive channels 1 and 2 were routed before, and still are.
+
+From checks 9 and 10's recordings: DVS's packets come about 3 ms after
+their media time. Left for the owner: DVS with no leader (this PC's Virgil
+service leads it; stopping the service takes an administrator), the sign
+of DVS's frequency offset (the kit leading, from an administrator
+PowerShell, with the clock run fast), DVS playing real audio.
 
 ### Step 7, first part: Identify, clock port records, unasked clock answers (2026-12-15, home)
 
