@@ -9,7 +9,7 @@
 //! Routes receive channels FIRST..FIRST+COUNT-1 of RX_IP to transmit channels
 //! 1..COUNT of TX_IP (by the names TX_IP reports). Default COUNT is every
 //! transmit channel, FIRST 1. COUNT 0 changes nothing and shows every receive
-//! channel of RX_IP. ARC port 4440 on both.
+//! channel of RX_IP. ARC port 4440 on both, unless given as IP:PORT.
 //!
 //! The second form names the sources itself, for a transmitter that does not
 //! answer ARC: the receiver has to find them over mDNS. The third clears
@@ -93,11 +93,14 @@ fn run() -> Result<(), String> {
                 .into(),
         );
     }
+    // An IP, at ARC port 4440, or IP:PORT for a device on other ports.
     let addr = |s: &str| -> Result<SocketAddr, String> {
-        Ok(SocketAddr::new(
-            s.parse().map_err(|_| format!("bad address {s}"))?,
-            arc::PORT,
-        ))
+        s.parse().or_else(|_| {
+            Ok(SocketAddr::new(
+                s.parse().map_err(|_| format!("bad address {s}"))?,
+                arc::PORT,
+            ))
+        })
     };
     let rx = addr(&args[1])?;
     let number = |i: usize, default: u16| -> Result<u16, String> {

@@ -168,10 +168,29 @@ above; they now carry the same bitmap (a test with DVS's bytes). Only
 DVS's receive channels 1 and 2 were routed before, and still are.
 
 From checks 9 and 10's recordings: DVS's packets come about 3 ms after
-their media time. Left for the owner: DVS with no leader (this PC's Virgil
-service leads it; stopping the service takes an administrator), the sign
-of DVS's frequency offset (the kit leading, from an administrator
-PowerShell, with the clock run fast), DVS playing real audio.
+their media time.
+
+**DVS with no leader.** This PC's Virgil service leads DVS. With the
+owner approving one administrator prompt, a script stopped the service at
+22:51:38.9, waited 60 s and started it again, while our `device` example
+received DVS's 01 and 02 at 96 kHz (routed with our `route` tool, which
+now takes IP:PORT) and this PC captured DVS's packets and PTP:
+
+| | Seen |
+|---|---|
+| DVS's media | went on at 2,000 packets a second; media time steady, one +1.72 ms step at 2.2 s; +71.6 and +2.47 ms when the restarted leader came back about 70 ms away from the old one |
+| Its clock answer, 3.2 s in (unasked) | 1/6, stratum 255, its own id as master and grandmaster, port state 4 |
+| Its 0x8001 offset | held its last value, −75 ppb, all minute |
+| On the leader's return | an 8703 0x0010, then 3/1 with port state 9, then 3/3 1.2 s later |
+
+Ours wrote zeros as master and grandmaster without a leader; it now names
+itself, as DVS and AVIO-DAI2 do. Every sample was zero all along (nothing
+played there), and the capture's jitter hides which way the offset's sign
+runs. Afterwards the service ran, DVS followed it again, its flow to our
+receiver stopped with the example, and DVS's own routes were as before.
+Left for the owner: the sign of DVS's frequency offset (the kit leading,
+from an administrator PowerShell, with the clock run fast), DVS playing
+real audio.
 
 ### Step 7, first part: Identify, clock port records, unasked clock answers (2026-12-15, home)
 

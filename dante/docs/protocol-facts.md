@@ -2053,6 +2053,36 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
   listening 1 and 6, locking 3 and 2, both with 0x08 at 81; locked 3 and
   3; leading 2 and 6 (before: 2 and 6 listening, 2 and 2 locking, as
   netaudio's endpoint, and nothing at 81).
+* **DVS with no leader** (M10 step 5, with the owner's OK): this PC's
+  Virgil service, the leader DVS followed, was stopped for 60 s while our
+  `device` example received DVS's 01 and 02 at 96 kHz [cap]
+  `results/home-2026-12-15-m10-step-5/dvs-no-leader.pcapng` (gitignored:
+  the household PC's packets; the bytes below are all that is used):
+  * Its media went on at the full rate (2,000 packets a second, 48 frames
+    each), the media time advancing 48 samples a packet throughout. It
+    stepped once, +1.72 ms, 2.2 s after the leader's last Sync, and
+    when the restarted leader came back, by +71.6 ms and 0.26 s later
+    +2.47 ms (the restarted leader's time was about 70 ms from the old
+    one's). Every sample was zero, before, during and after, as nothing
+    played on that PC, so whether its audio goes on is not seen.
+  * It stopped sending Delay_Req. 3.2 s after the last Sync it published
+    its clock answer unasked, 86 bytes, record version 0x073C: clock state
+    1, servo 6, stratum 255, frequency offset −75 (its last), **its own
+    id as master and grandmaster** (body offsets 28 and 36), port state 4
+    (LISTENING) at 48. AVIO-DAI2 listening wrote its own id there too [cap]
+    (check 9's recording, above). The frequency offset in its heartbeat's
+    0x8001 stayed −75 for the whole minute.
+  * When the leader came back: a 32-byte message on 8703, record version
+    0x073C, operation 0x0010, four zero bytes; 0.1 s later its clock
+    answer with clock state 3, servo 1, offset 0, the leader's id
+    (`e0d55ee2391b0000`) as master and grandmaster, port state 9; 1.2 s
+    later 3 and 3, offset −1871. Its 0x8001 then swung to −9996 and settled
+    near +1000 within about 70 s.
+  * Which way the offset's sign runs this does not settle: over 4 s the
+    capture's own jitter (tens of microseconds) swamps a few ppm.
+  * **Ours names itself** as master and grandmaster when it has no
+    leader, as both do (M10 step 5); in the EUI-64s at 136 and 144 too,
+    which neither 86-byte answer shows (inferred).
 * **AVIOs publish their clock answer unasked** [cap]
   `results/elite1-2026-12-15-check-9/results-virgil-ELITE1-20261215-135622/control-after-receive.pcapng`
   (gitignored): AVIO-DAO2 (its uuid at 20, 192.168.8.206) and the AVIO

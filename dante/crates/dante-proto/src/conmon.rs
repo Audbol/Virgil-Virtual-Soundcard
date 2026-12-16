@@ -926,9 +926,13 @@ impl Monitor {
         buf[r + 14] = u8::from(self.preferred_leader);
         buf[r + 15] = stratum;
         put(&mut buf, r + 16, &clock.frequency_ppb.to_be_bytes());
+        // With no leader, the device names itself, as DVS and AVIO-DAI2 do
+        // [cap] (`docs/protocol-facts.md` section 7, "DVS with no leader").
+        let or_own = |mac: [u8; 6]| if mac == [0; 6] { clock.uuid } else { mac };
+        let (master, grandmaster) = (or_own(clock.master), or_own(clock.grandmaster));
         put(&mut buf, r + 20, &clock.uuid);
-        put(&mut buf, r + 28, &clock.master);
-        put(&mut buf, r + 36, &clock.grandmaster);
+        put(&mut buf, r + 28, &master);
+        put(&mut buf, r + 36, &grandmaster);
         put(&mut buf, r + 44, &CLOCK_PORTS);
         // IEEE 1588 portState [std]: LISTENING, SLAVE or MASTER.
         let port_state: u16 = match clock.state {
@@ -943,8 +947,8 @@ impl Monitor {
             buf[r + 81] = 0x08;
         }
         put(&mut buf, r + 128, &eui64(clock.uuid));
-        put(&mut buf, r + 136, &eui64(clock.master));
-        put(&mut buf, r + 144, &eui64(clock.grandmaster));
+        put(&mut buf, r + 136, &eui64(master));
+        put(&mut buf, r + 144, &eui64(grandmaster));
         buf
     }
 

@@ -363,11 +363,12 @@ found these gaps:
    sends while unlocked); the sign of its frequency offset against our
    leader run deliberately fast. Partly done 2026-12-15 (`docs/progress.md`):
    channels 9 and above (the word at 32 is the bitmap's length; ours now
-   matches), DVS's packet timing from checks 9 and 10. Left, each needing
-   the owner: DVS with no leader (this PC's Virgil service leads DVS:
-   stopping it takes an administrator), the frequency-offset sign (the kit
-   leading from an administrator PowerShell), DVS playing real audio (on
-   the household PC).
+   matches), DVS's packet timing from checks 9 and 10; DVS with no leader
+   (this PC's Virgil service stopped for a minute with the owner's
+   approval: DVS's media went on, its clock answer named itself; ours now
+   does too). Left, each needing the owner: the frequency-offset sign (the
+   kit leading from an administrator PowerShell, its clock run fast), DVS
+   playing real audio (on the household PC).
 6. **Shop check 11** (Elite1): the Tesira FORTÉ DAN both ways with
    vd-virgil; released Virgil on the Pi into vd-virgil (how early its
    packets come, section 7's open question); an AVIO transmit channel
