@@ -2,7 +2,7 @@
 //! what it receives against the same sines, sample by sample. A bench tool
 //! for M4, not part of the library.
 //!
-//!   sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS
+//!   sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] IFACE_IP NAME TX RX SECS
 //!
 //! Transmit channel k (1-based) carries a sine of period 47 + k samples,
 //! as a function of the media frame, so any receiver can tell what each
@@ -39,6 +39,12 @@
 //! released Virgil asks). `--rate HZ` runs the device at 44100, 48000
 //! (the default), 88200 or 96000 Hz; the sines are in samples, so their
 //! pitch follows the rate.
+//! `--ports FIRST` puts the cmc port at FIRST and the control port at
+//! FIRST + 1 (as `device`), for a computer where another program holds
+//! the standard ports and the alternates; with `--no-ptp` the example then
+//! runs beside released Virgil or Dante Virtual Soundcard, on this
+//! computer's clock (packets from a network on another time base count as
+//! late).
 
 use std::io::Write;
 use std::net::Ipv4Addr;
@@ -245,6 +251,7 @@ fn main() {
     let sweep = value("--sweep").filter(|&s| s > 0);
     let speed = value("--speed").unwrap_or(0);
     let slots = value("--slots");
+    let ports = value("--ports").map(|p| u16::try_from(p).expect("--ports: 1 to 65534"));
     let rate = match value("--rate").unwrap_or(48_000) {
         r @ (44_100 | 48_000 | 88_200 | 96_000) => r as u32,
         r => {
@@ -254,7 +261,7 @@ fn main() {
     };
     if args.len() != 5 {
         eprintln!(
-            "usage: sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] IFACE_IP NAME TX RX SECS"
+            "usage: sine [--rate HZ] [--tick US] [--delay US] [--slots N] [--no-sine] [--no-check] [--no-ptp] [--ptp-lead] [--sweep SECS] [--trace FILE] [--speed MBPS] [--ports FIRST] IFACE_IP NAME TX RX SECS"
         );
         std::process::exit(2);
     }
@@ -281,6 +288,10 @@ fn main() {
     config.trace = trace_file.is_some();
     config.ptp = ptp;
     config.ptp_lead = ptp_lead;
+    if let Some(first) = ports {
+        config.cmc_port = first;
+        config.control_port = first.checked_add(1).expect("--ports: 1 to 65534");
+    }
     config.link.speed_mbps = u32::try_from(speed).unwrap_or(0);
     let (mac, netmask) = adapter_of(interface);
     if let Some(mac) = mac {

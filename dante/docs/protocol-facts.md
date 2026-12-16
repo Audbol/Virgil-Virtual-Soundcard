@@ -1398,6 +1398,14 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
   As ours leave 0.67 ms or more after their media time (section 7), DVS's
   come about 3 ms after theirs, where an AVIO's come 0.33 ms after (its
   last frame) and released Virgil's on the Pi 8.5 to 8.9 ms before.
+  With a player running on the household PC (2026-12-16), DVS's 01 and
+  02 carried the same signal, steady wide-band noise at -19.4 dBFS RMS
+  (peaks -5.5 dBFS), over 30 s: 59,994 packets of 48 frames, no break in
+  media time, and the step between samples across packet seams the same
+  as inside packets (mean 410,522 against 410,611 24-bit units), so the
+  frames read as 24-bit big-endian, interleaved and in order [cap]
+  `results/home-2026-12-16-dvs-audio/` (gitignored: a household PC's
+  packets).
 
 * Multicast flows use the same packets. AVIOAI2-61b6ac's flow of CH1 to
   239.255.34.207 port 4321 (its bund TXT `p.0`): from UDP port 61440, IP TTL

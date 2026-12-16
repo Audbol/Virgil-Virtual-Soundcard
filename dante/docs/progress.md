@@ -192,6 +192,28 @@ Left for the owner: the sign of DVS's frequency offset (the kit leading,
 from an administrator PowerShell, with the clock run fast), DVS playing
 real audio.
 
+**DVS playing real audio** (2026-12-16). The owner played audio on the
+household PC into DVS. Our `device` example at 96 kHz took DVS's 01 and 02
+(routed with `route`) and this PC recorded 30 s of them
+(`results/home-2026-12-16-dvs-audio/`, gitignored, with a WAV made from
+the packets):
+
+| | Seen |
+|---|---|
+| Packets | 59,994 of 48 frames, 2,000 a second, no break in media time |
+| Signal | the same on both channels, sample for sample: steady wide-band noise, -19.4 dBFS RMS (each second within 0.4 dB), peaks -5.5 dBFS, 5 zero samples of 2.9 million, no single tone |
+| Packet seams | the step between samples across seams as inside packets (mean 410,522 against 410,611 24-bit units) |
+
+So DVS sends its player's audio as section 5 describes it, and the bytes
+read as 24-bit big-endian, interleaved and in order. Our `sine` example
+(given `--ports`, as `device` has, to run beside this PC's Virgil
+service) received the same flow for 37 s with no gaps and no missing
+packets, but without PTP (the service holds ports 319 and 320) its clock
+is this PC's system clock, which stood about 0.33 s off the network's PTP
+time, so it counted every packet late and dropped its audio. Hearing
+DVS's audio through our receive path needs our device on the network's
+clock: the service stopped while `sine` leads, as for the no-leader run.
+
 ### Step 7, first part: Identify, clock port records, unasked clock answers (2026-12-15, home)
 
 * **Identify.** Capability bit 0x1 is now in our word (0x00001019), so
