@@ -17,7 +17,8 @@
 //! not carry its audio shows. `--no-send` plans the receive flows but
 //! sends nothing: what waiting on the empty receive sockets costs. On
 //! Windows the sockets are RIO's where the system has it, as a device's
-//! are; `--no-rio` makes them ordinary.
+//! are; `--no-rio` makes them ordinary. The send lag is how long after
+//! its last frame's send time each packet went, the mean and the worst.
 
 #[path = "common/cpu.rs"]
 mod cpu;
@@ -61,6 +62,7 @@ fn main() {
     let before = [&a, &b].map(|s| counts(&s.shared().stats));
     for side in [&a, &b] {
         side.shared().stats.take_max_wakeup_lag();
+        side.shared().stats.take_max_send_lag();
     }
     let (cpu0, wall0) = (cpu::now(), Instant::now());
     std::thread::sleep(Duration::from_secs(secs));
@@ -68,6 +70,11 @@ fn main() {
     let after = [&a, &b].map(|s| counts(&s.shared().stats));
     let worst = [&a, &b]
         .map(|s| s.shared().stats.take_max_wakeup_lag())
+        .into_iter()
+        .max()
+        .unwrap_or(0);
+    let worst_send = [&a, &b]
+        .map(|s| s.shared().stats.take_max_send_lag())
         .into_iter()
         .max()
         .unwrap_or(0);
@@ -115,6 +122,11 @@ fn main() {
         per_second(5),
         per_second(6),
         worst as f64 / 48.0
+    );
+    println!(
+        "send lag {:.3} ms a packet, worst {:.2} ms (from its last frame's send time to its going)",
+        per_second(7) as f64 / per_second(0).max(1) as f64 / 48.0,
+        worst_send as f64 / 48.0
     );
 }
 
@@ -215,7 +227,7 @@ fn plan(channels: usize, to: &[SocketAddrV4], send: bool) -> Plan {
 
 /// The counters printed: sent, received, late, gaps, receive errors, send
 /// errors, late wake-ups.
-fn counts(s: &Stats) -> [u64; 7] {
+fn counts(s: &Stats) -> [u64; 8] {
     [
         &s.tx_packets,
         &s.rx_packets,
@@ -224,6 +236,7 @@ fn counts(s: &Stats) -> [u64; 7] {
         &s.recv_errors,
         &s.send_errors,
         &s.late_wakeups,
+        &s.send_lag_samples,
     ]
     .map(Stats::get)
 }

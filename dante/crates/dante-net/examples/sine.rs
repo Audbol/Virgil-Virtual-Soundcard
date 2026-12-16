@@ -358,7 +358,7 @@ fn main() {
         let s = d.audio_stats();
         let ms = |frames: u64| frames as f64 * 1000.0 / f64::from(rate);
         format!(
-            "{t:>4} s  send_delay {} us  tx {} rx {} late {} gaps {} missing {} recv_err {} send_err {}  age {:.2} ms  lag {:.2} ms (>1 ms {}, >2 ms {})  ka out {} in {}  check {} near {} wrong {} silent {} other {}  {}",
+            "{t:>4} s  send_delay {} us  tx {} rx {} late {} gaps {} missing {} recv_err {} send_err {}  age {:.2} ms  send lag {:.3} ms, worst {:.2} ms  lag {:.2} ms (>1 ms {}, >2 ms {})  ka out {} in {}  check {} near {} wrong {} silent {} other {}  {}",
             d.send_delay_ns() / 1000,
             Stats::get(&s.tx_packets),
             Stats::get(&s.rx_packets),
@@ -368,6 +368,8 @@ fn main() {
             Stats::get(&s.recv_errors),
             Stats::get(&s.send_errors),
             ms(s.take_max_age()),
+            ms(Stats::get(&s.send_lag_samples)) / Stats::get(&s.tx_packets).max(1) as f64,
+            ms(s.take_max_send_lag()),
             ms(s.take_max_wakeup_lag()),
             Stats::get(&s.lag_over[1]),
             Stats::get(&s.lag_over[2]),

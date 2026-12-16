@@ -435,14 +435,17 @@ Steps (started 2026-12-16):
    `src/` and `include/`, our code and the benches (`wakeups`, `sine`).
    It ends with what each change would save and whose it is: the
    library's (M11) or Virgil's (M13). First part done 2026-12-16
-   (`docs/progress.md`): our send rule counts a packet twice against
-   Virgil's send delay (0.67 ms); the 1 ms grid adds up to 1 ms of
+   (`docs/progress.md`): Virgil's send delay counts a packet that our
+   send rule waits for too (0.67 ms; Virgil's to change, as its engine is
+   timed by when frames are read); the 1 ms grid adds up to 1 ms of
    waiting; Windows wakes no finer than about 0.5 ms (worst 1.4 ms late on
    this PC), Linux holds a 0.5 ms tick. Left: the Pi's wake-ups.
 2. **The library's part**, as step 1 finds it (sending as soon as the
    frames allow, finer wake-ups where the system has them, smaller packets
    at low latency, as the AVIOs send 16 frames at 48 kHz), each with
-   before and after numbers from the bench.
+   before and after numbers from the bench. Each packet sent when due
+   done 2026-12-16: mean send lag 0.37 to 0.03 ms on Linux, 0.49 to 0.33
+   ms on Windows, about one point of CPU a device.
 3. **The floor on the bench**: the lowest latency two `sine` devices hold
    with no late packet for 10 minutes, on the netns bench and on this PC,
    before and after step 2.

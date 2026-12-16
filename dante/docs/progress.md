@@ -48,13 +48,18 @@ What each change would save, and whose it is:
 
 | Change | Saves | Whose |
 |---|---|---|
-| Send a packet once its first frame may go, as Virgil's send delay assumes | 0.67 ms at 32 frames, 0.33 at 16 | library (M11 step 2) |
 | Wake when the next packet is due instead of on the 1 ms grid | up to 1 ms of waiting, less the timer's grain (about 0.5 ms on Windows) | library (step 2) |
 | 16 frames per packet at 48 kHz when the latency is low, as the AVIOs send | 0.33 ms; twice the packets | library (step 2) |
 | A 0.5 ms engine tick on Linux and the Pi | 0.5 ms in the engine, 1 ms in the send delay | Virgil (M13) |
-| Virgil's send delay and floor without the packet counted twice | 0.67 ms | Virgil (M13), once step 2 is in |
+| Virgil's send delay and floor without the packet counted twice | 0.67 ms at 32 frames, 0.33 at 16 | Virgil (M13) |
 
-The 2 ms target is Virgil's transmit latency L. With the library's three
+The last is Virgil's, not ours to take by sending a packet once its
+first frame may go: Virgil's engine counts a tick overdue past the send
+delay less a tick, as frame f is read no sooner than f + the send delay
+(its `src/daemon/engine.cpp`), so sending sooner would take that time
+from the engine without its knowing.
+
+The 2 ms target is Virgil's transmit latency L. With the library's two
 changes and Virgil's two on Linux (0.5 ms tick, 16 frames, the send delay
 one tick + one packet + jitter, about 1.1 ms), a packet would leave by
 about f + 1.6 ms (0.52 ms worst lag); at L = 2 ms it is due by f + 3 ms.
@@ -62,6 +67,46 @@ On Windows the tick stays at 1 ms (send delay about 1.8 ms) and the worst
 lag seen is 1.4 ms: a packet leaves by about f + 3.2 ms, so L = 2 ms holds
 only while the lag stays under about 1 ms, and 2.5 ms holds at the worst
 seen. Step 3 measures these on the bench before and after.
+
+### Step 2, first part: each packet sent when due
+
+The audio thread woke on a 1 ms grid, so a packet whose last frame came
+due between two ticks waited for the next: 0.17, 0.5 or 0.83 ms in turn
+at 32 frames and 48 kHz. Now it also wakes when the next packet of any
+transmit flow is due, if that comes first, and its next tick is a tick
+after the last wake-up, so packets due more often than ticks (every 0.67
+ms) add no wake-ups of their own: 1,500 a second instead of 1,000 while
+sending. A packet still due after a wake-up (a full burst or queue)
+waits for the tick, so the thread never spins. New in `Stats`: the send
+lag, from a packet's last frame's send time to its going, summed and its
+worst; `sine` and `load` print it.
+
+Linux, the netns bench (`audio-bench.sh`), before and after in turns,
+twice each:
+
+| | Before | After |
+|---|---|---|
+| Send lag, mean | 0.366, 0.367; 0.369, 0.367 ms | **0.031, 0.032; 0.031, 0.032 ms** |
+| Send lag, worst (last second) | 0.69 ms | 0.02 ms |
+| CPU a device, 8 ch both ways, checked | 4.4, 4.4; 4.5, 4.5 % | 5.3, 5.2; 5.2, 5.3 % |
+| CPU of the sender, 64 ch one way, no sine or check | 7.6; 8.5 % | 8.6; 8.7 % |
+| CPU of the receiver, the same | 4.2; 4.4 % | 3.9; 4.0 % |
+| Late, gaps, wrong samples | 0 | 0 |
+
+Windows, this PC, `load 64 30` (two audio threads, 64 ch each way over
+loopback with RIO, cycle-counted CPU), in turns:
+
+| | Before | After |
+|---|---|---|
+| Send lag, mean | 0.492; 0.489 ms | **0.324; 0.335 ms** |
+| Send lag, worst | 2.19; 1.98 ms | 1.44; 1.56 ms |
+| CPU a device | 14.7; 14.8 % | 15.9; 15.7 % |
+| Late, gaps | 33, 3 (a 24.6 ms stall of the PC); 0, 0 | 0, 0; 0, 0 |
+
+On Windows the timer's grain (about 0.5 ms, step 1) keeps a third of a
+millisecond: the thread asks to wake when the packet is due and wakes up
+to 0.5 ms later. About one point of CPU a device more on both, for the
+extra wake-ups.
 
 ## M10: Gaps with Dante Controller and devices (started 2026-12-15)
 

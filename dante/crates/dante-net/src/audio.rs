@@ -1,5 +1,6 @@
-//! The audio thread: one thread, one wake-up per tick on the media clock.
-//! Each tick it sends every transmit flow's due packets, one batch per
+//! The audio thread: one thread on the media clock, waking when the next
+//! transmit packet is due and at the latest a tick after its last wake-up.
+//! Each wake-up it sends every transmit flow's due packets, one batch per
 //! flow, and drains every receive flow's socket, moving samples between
 //! the network and two rings shared with the caller. Each flow has a
 //! socket of its own both ways: receivers tell flows apart by their source
@@ -189,7 +190,8 @@ pub struct Config {
     pub encoding: Encoding,
     /// Media time: PTP time once an estimate is published, TAI before.
     pub clock: Arc<MediaClock>,
-    /// Wake-up period, ns.
+    /// Longest time between wake-ups, ns: the thread also wakes when a
+    /// transmit packet is due, if that comes first.
     pub tick_ns: i64,
     /// Frame `f` is sent at media time `f` + this (may be negative).
     pub send_delay_ns: i64,
@@ -262,6 +264,11 @@ pub struct Stats {
     /// Worst lag of a wake-up too late to send in time, frames (since
     /// [`Stats::take_max_late_lag`]).
     pub max_late_lag_samples: AtomicU64,
+    /// Frames from each packet's being due (its last frame's send time) to
+    /// its going, summed over the packets sent: over `tx_packets`, the mean.
+    pub send_lag_samples: AtomicU64,
+    /// Worst of those, frames (since [`Stats::take_max_send_lag`]).
+    pub max_send_lag_samples: AtomicU64,
     /// Wake-ups later than 0.5, 1, 2 and 4 ms.
     pub lag_over: [AtomicU64; 4],
     /// Wake-ups with a transmit flow running.
@@ -284,6 +291,11 @@ impl Stats {
     /// The worst lag of a late wake-up since the last call, frames.
     pub fn take_max_late_lag(&self) -> u64 {
         self.max_late_lag_samples.swap(0, Ordering::Relaxed)
+    }
+
+    /// The worst send lag since the last call, frames.
+    pub fn take_max_send_lag(&self) -> u64 {
+        self.max_send_lag_samples.swap(0, Ordering::Relaxed)
     }
 
     /// A counter's value.
@@ -755,6 +767,9 @@ struct State {
     cleared: u64,
     /// [`Audio::set_muted`], read once a tick.
     muted: bool,
+    /// When the next packet of any transmit flow is due, media time: the
+    /// thread wakes then if that comes before its tick.
+    next_send: Option<i64>,
     local: Local,
     /// Last, so that the sockets close first ([`crate::rio`]).
     #[cfg(windows)]
@@ -782,6 +797,8 @@ struct Local {
     send_errors: u64,
     max_lag: u64,
     max_late_lag: u64,
+    send_lag: u64,
+    max_send_lag: u64,
     lag_over: [u64; 4],
     running: u64,
     wakeups: u64,
@@ -818,6 +835,16 @@ pub fn frame_of(ns: i64, rate: u32) -> u64 {
     ns / NS as u64 * rate + ns % NS as u64 * rate / NS as u64
 }
 
+/// When frame `frame` begins at `rate`, media time, rounded up: so
+/// [`frame_of`] of it is `frame`.
+pub fn ns_of(frame: u64, rate: u32) -> i64 {
+    let rate = u64::from(rate.max(1));
+    let ns = (frame / rate)
+        .saturating_mul(NS as u64)
+        .saturating_add((frame % rate * NS as u64).div_ceil(rate));
+    i64::try_from(ns).unwrap_or(i64::MAX)
+}
+
 impl State {
     fn new(
         config: Config,
@@ -844,6 +871,7 @@ impl State {
             scratch: vec![0; DATAGRAM.max(channels * 64)],
             cleared: 0,
             muted: false,
+            next_send: None,
             local: Local::default(),
             #[cfg(windows)]
             rio: None,
@@ -866,17 +894,25 @@ impl State {
             let (media, mono) = (self.config.clock.now(), sys::mono_ns());
             let sleep;
             (deadline, sleep) = next_sleep(deadline, media, tick);
-            sys::sleep_until_mono(mono + sleep);
+            // A packet due before the tick is sent when due, not up to a
+            // tick later.
+            let target = match self.next_send {
+                Some(at) if at < deadline => at,
+                _ => deadline,
+            };
+            sys::sleep_until_mono(mono + target.saturating_sub(media).clamp(0, sleep));
             let now = self.config.clock.now();
             self.muted = self.shared.muted.load(Ordering::Relaxed);
-            self.note_wakeup(now - deadline);
+            self.note_wakeup(now - target);
             self.take_plan();
             self.receive(now);
             self.send(now);
             #[cfg(windows)]
             self.keepalives();
             self.publish();
-            deadline += tick;
+            // At the latest a tick after this wake-up, so packets due more
+            // often than ticks add no wake-ups of their own.
+            deadline = target + tick;
             if now - deadline > NS || deadline - now > NS {
                 // The clock jumped: start again from now.
                 deadline = now / tick * tick + tick;
@@ -1131,6 +1167,7 @@ impl State {
     }
 
     fn send(&mut self, now: i64) {
+        self.next_send = None;
         if self.muted {
             // Start afresh from the media time when unmuted.
             for state in &mut self.tx_state {
@@ -1216,10 +1253,19 @@ impl State {
                 } else {
                     refused += 1;
                 }
+                let lag = due - (next + fpp);
+                self.local.send_lag += lag;
+                self.local.max_send_lag = self.local.max_send_lag.max(lag);
                 next += fpp;
                 burst += 1;
             }
             self.tx_state[f].next = Some(next);
+            // When the next packet is due; one already due (a full burst or
+            // queue) waits for the tick rather than spin.
+            let at = ns_of(next + fpp, rate).saturating_add(send_delay);
+            if at > now {
+                self.next_send = Some(self.next_send.map_or(at, |t| t.min(at)));
+            }
             let sent = out.send(connected) as u64;
             self.local.tx_packets += sent;
             // Every packet of a flow has the same length.
@@ -1254,6 +1300,7 @@ impl State {
         add(&s.send_errors, &mut l.send_errors);
         add(&s.running_wakeups, &mut l.running);
         add(&s.wakeups, &mut l.wakeups);
+        add(&s.send_lag_samples, &mut l.send_lag);
         for i in 0..4 {
             add(&s.lag_over[i], &mut l.lag_over[i]);
         }
@@ -1264,7 +1311,10 @@ impl State {
             .fetch_max(l.max_late_lag, Ordering::Relaxed);
         l.max_age = 0;
         l.max_lag = 0;
+        s.max_send_lag_samples
+            .fetch_max(l.max_send_lag, Ordering::Relaxed);
         l.max_late_lag = 0;
+        l.max_send_lag = 0;
     }
 }
 

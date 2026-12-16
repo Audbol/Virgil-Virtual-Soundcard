@@ -492,3 +492,17 @@ fn sleeps_follow_the_clock() {
     // A deadline within a second ahead, but more than two ticks: capped.
     assert_eq!(next_sleep(500_000_000, 0, tick), (500_000_000, 2 * tick));
 }
+
+#[test]
+fn ns_of_is_where_frame_of_begins() {
+    for rate in [44_100, 48_000, 88_200, 96_000] {
+        for frame in (0..200_000u64)
+            .chain(u64::from(rate) * 1_000_000_000..u64::from(rate) * 1_000_000_000 + 2_000)
+        {
+            let ns = ns_of(frame, rate);
+            assert_eq!(frame_of(ns, rate), frame, "{rate} {frame}");
+            assert_eq!(frame_of(ns - 1, rate) + 1, frame.max(1), "{rate} {frame}");
+        }
+    }
+    assert_eq!(ns_of(u64::MAX, 48_000), i64::MAX);
+}
