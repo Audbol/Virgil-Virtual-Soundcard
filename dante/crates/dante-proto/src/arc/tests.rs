@@ -472,6 +472,52 @@ fn subscribe_matches_netaudio() {
     });
 }
 
+/// Dante Controller's own 0x3010 requests, from the shop recordings
+/// (`docs/protocol-facts.md` section 3, "0x3010 subscribe"): a table of c
+/// 20-byte slots, one record, and the names right after the table: c = 2
+/// to AVIO-DAO2 (protocol 0x27FF), c = 8 to released Virgil on the Pi
+/// (0x2729).
+#[test]
+fn dante_controllers_subscribe_requests_parse() {
+    let request = |head: &[u8; 18], capacity: usize, names: &[u8]| {
+        let mut packet = head.to_vec();
+        packet.resize(12 + 20 * capacity, 0);
+        packet.extend_from_slice(names);
+        packet
+    };
+    // elite1-2026-12-10-virgil-check-4-avio-step-1.pcapng, frame 97.
+    let to_avio = request(
+        &[
+            0x27, 0xFF, 0x00, 0x43, 0xDB, 0xB3, 0x30, 0x10, 0x00, 0x00, 0x02, 0x01, 0x00, 0x01,
+            0x00, 0x34, 0x00, 0x39,
+        ],
+        2,
+        b"TX 1 vd-virgil ",
+    );
+    // elite1-2026-12-14-dc-virgil-pi4-receives-multicast.pcapng, frame 166.
+    let to_pi = request(
+        &[
+            0x27, 0x29, 0x00, 0xBF, 0x01, 0x7C, 0x30, 0x10, 0x00, 0x00, 0x08, 0x01, 0x00, 0x01,
+            0x00, 0xAC, 0x00, 0xB0,
+        ],
+        8,
+        b"CH1 AVIOAI2-61b6ac ",
+    );
+    for (packet, length, capacity, source) in [
+        (&to_avio, 67, 2, ("TX 1", "vd-virgil")),
+        (&to_pi, 191, 8, ("CH1", "AVIOAI2-61b6ac")),
+    ] {
+        assert_eq!(packet.len(), length);
+        let parsed = SubscribeRequest::parse(packet).unwrap();
+        assert_eq!(parsed.capacity, capacity);
+        let route = Route {
+            rx_channel: 1,
+            source: Some(source),
+        };
+        assert_eq!(parsed.iter().collect::<Vec<_>>(), [route]);
+    }
+}
+
 #[test]
 fn subscribe_round_trip_and_errors() {
     let routes = [

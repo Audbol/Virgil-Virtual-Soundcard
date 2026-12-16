@@ -596,7 +596,14 @@ Released Virgil 0.8.7 [vcap]:
 ### 0x3300 receiver port ranges
 
 The request is a range request. Released Virgil 0.8.7 answers 18 bytes:
-result 0x0001, then 0x3800, 0x38FD, 0x38FE, 0x38FF [vcap]. Not decoded.
+result 0x0001, then 0x3800, 0x38FD, 0x38FE, 0x38FF [vcap]. AVIO-DAO2
+answers the same; AVIO-DAI2 0x3800, 0x38FF, 0x3900, 0x38FF; DVS 22 bytes:
+0x3800, 0x38EF, 0x38F0, 0x38FF and 4 zero bytes [cap] (M10 step 2, the
+files under 0x2010 above). AVIO-DAO2 took our flows on port 14341 (0x3805)
+and DVS on 14347 (0x380B), both inside the first pair, so the first pair
+reads as the first and last UDP port of their receive flows; the second
+pair is not decoded. We answer 0x0030 (unknown opcode), as for every
+opcode we do not know, and Dante Controller showed nothing missing for it.
 
 ### Range requests (0x2000, 0x2010, 0x3000)
 
@@ -696,7 +703,22 @@ tx friendly-name record, 6 bytes [na] `core/parser.rs` (`TX_FRIENDLY_RECORD_*`):
   32)`, count 0, and `capacity × 8` zero bytes [na] `transmit_friendly_names`.
   Its parser accepts that, and with count > 0 takes the records at a 6-byte
   stride and the names anywhere after them [na] `parse_tx_friendly_page`.
-  **NEEDS CAPTURE**: a 0x2010 response with names from a real device.
+* What real devices answered Dante Controller (M10 step 2) [cap] `results/elite1-2026-12-15-check-10/` and `results/elite1-2026-12-14-check-8r/` (gitignored),
+  `results/home-2026-12-15-check-10/kit-results/` (gitignored: the household
+  PC's packets):
+  * AVIO-DAI2 and the AVIO USB-C, no channel renamed: capacity 2 (their tx
+    count), count 0, then 16 bytes that are not zero (`0000 0000 001c 002c
+    0002 0007 001c 0030`, the same in every answer, over both protocol ids):
+    a table of capacity × 8 bytes, not cleared. Read nothing from it when
+    count is 0.
+  * DVS (32 tx channels, none renamed): capacity 32, count 0, then 256 zero
+    bytes, as netaudio's responder.
+  * **The Tesira FORTÉ DAN, with names** (`DanteOutput1_1` to
+    `DanteOutput1_32`): 771 bytes, capacity = count = 32; each 6-byte record
+    holds the channel number at 0 (as released Virgil writes it) and at 2,
+    and the name pointer at 4; the records end at 204 and zero bytes follow
+    up to 268 = 12 + 8 × capacity, where the names start, back to back with
+    no alignment (pointers 268, 283, 298, ...).
 * Released Virgil 0.8.7 answers 0x2010 with a record for every channel in the
   range, its names included: capacity = count = the channels on the page (at
   most 32, result 0x8112 when more follow), each record's offset 0 = its
@@ -725,8 +747,10 @@ Older form [na] `core/parser.rs` (`parse_tx_info_page`, `parse_tx_friendly_page`
 some devices answer 0x2000 and 0x2010 with `00 00` at offset 10. Then the records
 follow without a table size. A 0x2000 record with channel number 0 ends the list,
 and the names start 4 bytes after that terminator. In 0x2010 the first name
-pointer marks the end of the records. **NEEDS CAPTURE**: which devices send this
-form.
+pointer marks the end of the records. No device recorded answers in this form:
+AVIO-DAI2, AVIO-DAO2, the AVIO USB-C, the Tesira FORTÉ DAN, DVS and released
+Virgil all fill offset 10 [cap] (M10 step 2, the files above). We still parse
+it and never send it.
 
 ### 0x3010 subscribe
 
@@ -747,8 +771,18 @@ and its responder [na] `core/native_audio/endpoint_control/mod.rs` (`route`,
 * Where the names start: the client puts them at `8 + max(4 + 6n, 44)`, which is
   offset 52 for n ≤ 6; the responder reads names only from `12 + 20 × c` on and
   refuses n > c. Both agree when c = 2 and n ≤ 2: names from offset 52.
-  virgil-dante sends c = 2 and at most 2 records per request. **NEEDS CAPTURE**:
-  a 0x3010 from Dante Controller, to settle c and the heap start for larger n.
+  virgil-dante sends c = 2 and at most 2 records per request.
+* Dante Controller sends one record per request and puts the names right
+  after a table of c 20-byte slots: c = 2 to AVIO-DAO2 (protocol 0x27FF,
+  names from 52), c = 8 to released Virgil on the Pi (0x2729) and to DVS
+  (0x280F), names from 172 [cap]
+  `captures/owner-shop/elite1-2026-12-10-virgil-check-4-avio-step-1.pcapng`
+  (frame 97), `captures/owner-shop/elite1-2026-12-14-dc-virgil-pi4-receives-multicast.pcapng`
+  (frame 166), `results/home-2026-12-15-check-8m/kit-results/control-from-start.pcapng`
+  (gitignored: the household PC's packets). So the
+  responder's reading, names from `12 + 20 × c`, is the one that holds; a
+  request with several records from Dante Controller was not seen (it
+  sends one per click). A test parses the first two.
 * The client writes the rx channel as `00` and a byte (1 to 255) and packs the
   names back to back with no alignment.
 * Both pointers 0 clears the receive channel; one of them 0 is an error; empty
@@ -1062,7 +1096,10 @@ and n slots:
   length), byte 1 = 2, then the UDP port (u16) and the IPv4 address. This is
   where the transmitter sends the media. netaudio writes and requires 2 in byte 1
   without naming it; we take it to be the address family (2 = IPv4, as in
-  `AF_INET`). **NEEDS CAPTURE** to confirm.
+  `AF_INET`). Every 0x0100 recorded has 8 and 2 there: from AVIO-DAO2, DVS
+  and released Virgil (on the Pi and on the bench) [cap] [vcap] (M10 step
+  2). No device seen uses IPv6, so the meaning stays a guess that changes
+  nothing here.
 * netaudio's responder refuses an endpoint whose port is 0 or whose address is
   unspecified, multicast or broadcast (0x0321) [na] `source.rs`.
 * netaudio's responder answers 0x03F0 when it already has its maximum of
@@ -1222,9 +1259,25 @@ From the field:
 * A **RedNet sends 0x0100 with a block pointer** after the channel list. Reading
   channel slots from a fixed offset gets the wrong channels. Follow the pointer
   [cap, log: Virgil 0.8.5].
-* **NEEDS CAPTURE**: a full 0x0100 request/response pair from Dante Controller to
-  a RedNet and an AVIO, annotated byte by byte. We have this only for the
-  RedNet → Virgil direction.
+* **An AVIO's request, byte by byte** (M10 step 2): AVIO-DAO2 asking our
+  device for TX 1, 88 bytes [cap]
+  `captures/owner-shop/elite1-2026-12-09-run2.pcapng` (frame 195):
+  host name pointer 60; rate 48000; bits 24; 1 interface; 2 slots;
+  endpoint pointer 80; slots 1 and 0 (the second empty); block pointer 32;
+  the block, 28 bytes: 0x0E (14 words) at 0, 0x0002 at 2, 32 frames per
+  packet at 4, flow name pointer 75 at 6, 0x0003 at 24, the rest zero;
+  `AVIOAO2-2fc3a0` at 60, flow name `1` at 75, 3 zero bytes, and the
+  endpoint at 80: `08 02`, port 14341, 192.168.8.206. Our answer (frame
+  196, 24 bytes): flow id 2 at 10, then as below.
+* DVS's request (96 kHz, two channels) has the same parts with 4 slots
+  (1, 2 and two empty), a 36-byte block (0x12 words, 60 frames per packet
+  at 4, 0x0003 at 24), host name `the household PC`, flow name `1_0` and the
+  endpoint last [cap] `results/home-2026-12-15-check-9/flow.pcapng`
+  (gitignored: the household PC's packets). So the block length varies by
+  device (10 words from netaudio, 14 from the AVIO, 18 from DVS): follow
+  the pointers. A RedNet's, and Dante Controller's hand in it, are still
+  to see (M10 step 8): Dante Controller sends only the 0x3010 to the
+  receiver, which then asks the transmitter itself.
 * **An Audinate AVIO sends its own frames per packet.** An AVIO (chan TXT
   `mf=Audinate`, `model=DAI2`) advertises `fpp=16,16`, `latency_ns=1000000`,
   `rate=48000`, `enc=24`, `nchan=2` and `pcm=3 e` [cap]
@@ -1273,7 +1326,7 @@ These are unicast UDP to the port given in the flow setup [na] `packages/netaudi
 |---|---|---|
 | 0 | 1 | discriminator = 2 |
 | 1 | 4 | seconds (PTP time) |
-| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`); released Virgil's at 96 kHz too [vcap], and Dante Virtual Soundcard's at 96 kHz [cap] (below). **NEEDS CAPTURE** of a Dante device at 44.1/88.2 kHz |
+| 5 | 4 | sub-second: the sample index within that second, `0 ≤ value < sample rate` [na] `native_audio/mod.rs` (`SampleTime`); released Virgil's at 96 kHz too [vcap], and Dante Virtual Soundcard's at 96 kHz [cap] (below); AVIO-DAI2's at 44.1 kHz ran 3 to 44099 in steps of 16 over 27,621 multicast packets, its chan TXT saying `rate=44100`, `fpp=16,16`, `latency_ns=1000000`, `enc=24` [cap] `results/elite1-2026-12-15-check-9/results-virgil-ELITE1-20261215-141713/` (gitignored). **NEEDS CAPTURE** of a Dante device at 88.2 kHz |
 | 9 | ... | interleaved PCM, big-endian, 16/24/32-bit, frames × channels |
 
 * Released Virgil 0.8.7 at 96 kHz (`sample_rate = 96000`), on the bench
@@ -1886,6 +1939,27 @@ revision (u16), operation (u16), then [na] `monitoring.rs`
   its Sync was red (runs 3 to 8). **NEEDS CAPTURE**: which sign an AVIO
   gives its frequency offset against the leader, and what it answers
   before it has locked.
+* **Past offset 44** (M10 step 2), in the clock answers of AVIO-DAI2,
+  AVIO-DAO2, the AVIO USB-C and the Tesira FORTÉ DAN (220 and 240 bytes,
+  record versions 0x0738 and 0x0731) and DVS (224 bytes, 0x073C) [cap]
+  `results/elite1-2026-12-15-check-10/`, `results/elite1-2026-12-15-check-9/`,
+  `results/home-2026-12-15-check-10/kit-results/` (gitignored):
+  * 44: u16 1, 46: u16 0x0034, 48: u16 a port state, 52: u16 0x0294
+    (AVIOs), 0x02B4 (Tesira), 0x0234 (DVS).
+  * The port states are IEEE 1588-2008's portState values [std] (clause
+    8.2.5.3.1): 3 DISABLED, 4 LISTENING, 5 PRE_MASTER, 6 MASTER, 9 SLAVE.
+    Each device's state at 48 matched its role: 6 while it led (state 2
+    and 6 at 8 and 10, itself as master), 9 while it followed (3 and 3),
+    5 just before leading, 4 for DVS with no leader (state 1 and 6).
+  * From 96, a u16 count of ports, 3 for the AVIOs, 4 for the Tesira, 1
+    for DVS, then 16-byte port entries from 112 with the port state at
+    entry offset 4: the first entry repeats the state at 48, the others are
+    3 (DISABLED). Then the device's, its master's and the grandmaster's
+    EUI-64 (`001dc1fffe61b6ac`), 8 bytes each. The rest is not decoded.
+  * Released Virgil and our device write nothing past 44, and Dante
+    Controller shows "N/A" for their Primary v1 and v2 Multicast where it
+    shows "Leader", "Follower" or "Listening" for these devices
+    (section 7 above), so these records are likely where it reads that.
 * With our clock answer (kit 9: 3 and 3, stratum 159, our MAC, the leader's
   uuid as master and grandmaster, 6 bytes each, +20 to +25 ppm), Dante
   Controller showed our device's Sync green, Clock Source Dante, Primary
@@ -2352,6 +2426,43 @@ sends a 35-byte message, opcode 0x0102 (netaudio lists it as unmapped [na]
   device with more than 8 receive channels changing channel 9 or above.
 * A transmit rename, a device rename attempt and a latency change sent no
   notice.
+* **DVS sends the same 0x0102** (record version 0x073C, 35 bytes, 0x0001 at
+  32), about 1.0 s after the change: routing its rx 5 gave 0x10, its rx 3
+  and 4 0x04 and then 0x0C, clearing rx 3 to 5 0x1C [cap]
+  `results/home-2026-12-15-check-10/kit-results/control-after-receive.pcapng`
+  and `control-from-start.pcapng` (gitignored: the household PC's packets).
+  A DVS with 32 receive channels still wrote 0x0001 at 32 and one byte, for
+  channels 1 to 5; channel 9 or above is still to be seen (M10 step 5).
+* **Flow notices** (M10 step 2), the same 35-byte form with a bitmap of
+  flow ids (bit n − 1 for flow n) [cap] (the same files):
+  * 0x0104, its **transmit** flows: DVS sent it 1.0 s after it made a flow
+    for our 0x0100 (flow 2: 0x02; flow 1: 0x01) and 1.0 s after it stopped
+    one for our 0x0101 (0x02, 0x01). AVIO-DAI2 sent 0x0104 with 0x01 14 ms
+    after it answered our 0x0100 for its flow 1, and 40 ms after it
+    answered a 0x0101 and a new 0x0100 for it [cap]
+    `captures/owner-shop/elite1-2026-12-09-run2.pcapng` (75.18 s, 78.76 s).
+  * 0x0105, its **receive** flows: DVS sent it 0.1 s after each 0x0102 that
+    changed a flow (0x03 when its multicast flow from vd-virgil began beside
+    the unicast one, 0x02 when that ended, 0x01 for the unicast one), once
+    in a 34-byte form with nothing after 32. AVIO-DAO2 sent 0x0102 and
+    0x0105 (0x01 each) 14 ms after its 0x0100 to us was answered, and
+    0x0105 again 70 ms after its 0x0102 (remap) was [cap] (run2, 98.80 s
+    and 100.46 s).
+  * AVIO-DAI2 also sent 0x010C (0x03) and 0x010D (0x02), not decoded [cap]
+    `results/elite1-2026-12-15-check-10/` (gitignored).
+  * Released Virgil and our device send neither 0x0104 nor 0x0105.
+* **Other messages to 8702 and 8703 from the AVIOs, the Tesira and DVS**,
+  not decoded (M10 step 2) [cap] the files above: 0x0070 (68 bytes; the
+  AVIOs' holds `Audinate` and their model, `DAI2`) and 0x0078 (40 bytes),
+  answers to Dante Controller's 0x0075 and 0x0077; 0x1007, 0x1009 and
+  0x100B, answers to 0x1006, 0x1008 and 0x100A (AVIO-DAI2's 0x1009 lists
+  the EUI-64s of the other devices on the network); 0x0084 (DVS, 92 bytes),
+  its answer to 0x0085; 0x0100 (40 bytes) and 0x0106 (32 bytes) when an
+  AVIO's sample rate was set; and to 224.0.0.230:8703, from the AVIOs,
+  0x0010 (32 bytes), 0x0022 (64) and 0x0026 (80, holding the device's name
+  and EUI-64). Dante Controller asks the AVIOs and DVS for these and not
+  our device; none of them is behind anything it showed missing for ours
+  so far (M10 step 3 compares its views).
 
 ### Setting the sample rate (0x0081) and the rate and encoding answers
 

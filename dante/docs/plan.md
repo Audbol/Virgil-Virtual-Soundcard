@@ -277,8 +277,8 @@ every rate; the bench's `sine` example is fixed at 48 kHz.
    timestamps, frames per packet, TXT records, flow requests, and what a
    receiver at another rate does with a flow. Done 2026-12-15 (home check
    9, shop check 9): both ways, unicast and multicast, at 96 kHz with both;
-   44.1 kHz with the AVIOs. Still to read from the shop recordings: the
-   AVIO's sub-second count at 44.1 kHz and its TXT records.
+   44.1 kHz with the AVIOs. The AVIO's sub-second count and TXT records
+   at 44.1 kHz were read from those recordings in M10 step 2.
 4. Frames per packet and latency at each rate as those devices have them.
    DVS at 96 kHz asks for 60 frames and sends 48; the AVIOs ask for 32 at
    96 and 44.1 kHz and multicast 16 at 44.1 kHz; our multicast flows
@@ -320,6 +320,51 @@ AVIOs, home checks 9 and 10 with Dante Virtual Soundcard at 96 kHz
 - Dante Controller's Preferred Leader on vd-virgil, so that a network with
   only Dante Virtual Soundcard needs no setting to have a leader.
 - The Tesira FORTÉ DAN, a RedNet and a Tio whenever one is available.
+
+Where it stood at the start (2026-12-15): Dante Controller sees, routes,
+clocks, sets the rate and latency of, and makes multicast flows on
+vd-virgil; DVS and the AVIOs take its audio both ways. The survey (step 1)
+found these gaps:
+
+1. **Survey.** Every message Dante Controller, the AVIOs and DVS exchanged
+   in our 103 recordings, by protocol id and opcode, against what our
+   device answers (`docs/progress.md`, M10). Done 2026-12-15.
+2. **From the recordings, no hardware.** Settle what they already hold:
+   0x2010 answers of the AVIOs and DVS; Dante Controller's 0x3010 with
+   several records (to the AVIOs, DVS and released Virgil); byte 1 of the
+   endpoint in every 0x0100 from an AVIO or DVS; who uses the older
+   0x2000/0x2010 form; the 0x3300 answers (we answer 0x0030); the AVIO's
+   clock answer past offset 44 (Dante Controller shows "Leader" or
+   "Follower" for an AVIO, N/A for us); the notices the AVIOs and DVS send
+   to 8702 and 8703 that we do not (0x0100, 0x0104 to 0x010D, 0x0010,
+   0x0022, 0x0026) and when each is sent. Done 2026-12-15
+   (`docs/progress.md`).
+3. **Dante Controller's views, ours against DVS's** (home, Dante Controller
+   on the owner's PC, our `device` example): every tab and menu of Device
+   View, Clock Status, Network Status and Events, noting each place ours
+   is blank, N/A, greyed or different; what it sends when it renames a
+   channel or the device, identifies the device, and ticks Preferred
+   Leader on ours.
+4. **Preferred Leader.** Take Dante Controller's setting as an AVIO does,
+   show it in our clock answer, pass it to Virgil (a callback, as for the
+   rate) and use it in our own leader's choice; keep it across restarts.
+   So a network of DVS and Virgils gets a leader by a tick in Dante
+   Controller instead of a line in Virgil's settings file.
+5. **DVS at home** (the owner drives its PC): DVS playing into vd-virgil;
+   a change to its receive channel 9 or above (the notice's word at 32);
+   DVS with no leader (does it send media or silence, what it answers and
+   sends while unlocked); the sign of its frequency offset against our
+   leader run deliberately fast.
+6. **Shop check 11** (Elite1): the Tesira FORTÉ DAN both ways with
+   vd-virgil; released Virgil on the Pi into vd-virgil (how early its
+   packets come, section 7's open question); an AVIO transmit channel
+   renamed and back (0x2010 with names); an AVIO's frequency-offset sign
+   and its clock answer before it locks; an AVIO at 88.2 kHz (its media
+   timestamps).
+7. **The gaps found in 2 to 6**, each built with tests, or written off with
+   the reason in `docs/protocol-facts.md`.
+8. **RedNet and Tio**: whenever one is available; until then written off
+   in `docs/protocol-facts.md`.
 
 Acceptance:
 

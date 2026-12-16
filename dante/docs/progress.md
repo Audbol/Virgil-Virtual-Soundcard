@@ -3,6 +3,62 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M10: Gaps with Dante Controller and devices (started 2026-12-15)
+
+### Step 1: the survey (2026-12-15)
+
+`tools/capture-inventory.py` over our 103 recordings (`captures/` and the
+gitignored `results/`, media files left out): every control message by
+protocol id and opcode, who sent it and who answered. The devices in them:
+AVIO-DAI2, AVIO-DAO2, an AVIO USB-C, the Tesira FORTÉ DAN (at the shop
+since check 8r), released Virgil on PCs and Pis, Dante Virtual Soundcard
+at home, and ours. What Dante Controller does with an Audinate device and
+not with ours, or where ours differs:
+
+| What | The AVIOs, the Tesira, DVS | Our device | Where it goes |
+|---|---|---|---|
+| ARC 0x2002, 0x2032, 0x2400, 0x2438, 0x3400, 0x3410, 0x3600, 0x4100 (protocol ids 0x2809, 0x280F) | asked and answered | not asked: their capability word picks these, ours picks the 0x27FF/0x2729 set, which we answer in full | nothing to do |
+| ARC 0x3300 | port ranges | 0x0030 (unknown opcode) | recorded (step 2); written off unless step 3 shows a difference |
+| Status queries 0x0075, 0x0077, 0x1006, 0x1008, 0x100A (AVIOs), 0x0085 (DVS) | answered on 8702 | not asked | step 3 |
+| The clock answer past offset 44 | port records with PTP port states | nothing | step 2 decoded it; build it if step 3 shows it is what makes Dante Controller show "N/A" for us |
+| Notices 0x0104 and 0x0105 (a flow made or stopped) | sent within 15 to 40 ms (AVIOs) or 1 s (DVS) | not sent | build in step 7: Dante Controller's views of our flows would update at once |
+| Preferred Leader | set from Dante Controller | not taken | step 4 |
+| Notices to 8703, 0x010C, 0x010D | AVIOs send them | not sent | recorded, not decoded |
+
+Seen on the way: with the `device` example (`vd-rate48`) running beside
+the kit on this PC, Dante Controller named `vd-rate48` "Primary Leader
+Clock" while vd-virgil led. Both take their PTP uuid from this PC's MAC,
+so it likely matched the leader's uuid to the first of the two. Only two
+devices on one computer can meet this.
+
+### Step 2: what the recordings settle (2026-12-15)
+
+All in `docs/protocol-facts.md`, cited to the recordings:
+
+* **0x2010 from real devices**: the AVIOs and DVS, with no channel renamed,
+  answer count 0 (the AVIOs' table is not cleared); the Tesira answers its
+  32 names (`DanteOutput1_1` ...), the records at a 6-byte stride with the
+  channel number at 0, the names from 12 + 8 × capacity, unaligned.
+  Nobody uses the older form.
+* **Dante Controller's 0x3010**: one record, names right after a table of
+  c 20-byte slots, c = 2 or 8. A new test parses two of its requests.
+* **0x0100**: AVIO-DAO2's and DVS's requests annotated; every endpoint has
+  `08 02`; the block is 10, 14 or 18 words by device.
+* **0x3300**: the first pair is the range of UDP ports their receive flows
+  use.
+* **The clock answer past 44**: port records whose states are IEEE
+  1588-2008's (6 leading, 9 following, 4 listening, 3 disabled).
+* **Notices**: DVS's 0x0102 for its 32 receive channels has the same form
+  as Virgil's; 0x0104 and 0x0105 carry a bitmap of flow ids for transmit
+  and receive flows.
+* **44.1 kHz** (left from M9): AVIO-DAI2's sub-second count runs to 44099,
+  16 a packet; its TXT says `rate=44100`, `fpp=16,16`.
+
+Still open for steps 3 to 6: a muted device's media; an AVIO's
+frequency-offset sign and its answer before lock; how early released
+Virgil on the Pi sends; a receive channel above 8 in the 0x0102 bitmap;
+88.2 kHz from a Dante device; names in an AVIO's 0x2010.
+
 ## M9: Sample rates (done, 2026-12-15)
 
 ### Where M9 stood
