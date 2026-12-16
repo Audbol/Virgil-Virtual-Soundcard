@@ -363,12 +363,12 @@ void Engine::clear_rings() {
 //   1. publish the clock anchor drivers use to time their callbacks
 //   2. mix [T-P, T) from every client slot into the Dante transmit ring
 //      (Inferno sends frame f at media time f + tx_send_delay)
-//   3. copy received frames [T-3P, T-P) from the Dante ring to the capture
-//      ring. Inferno writes a packet at its timestamp + rx_latency (filling
-//      gaps with silence up to "now"), drivers read frame f at f + 3P or
-//      later: [T-2P, T-P) is copied now and again at T+P, so audio that
-//      arrives up to a tick late still reaches the apps. Only [T-3P, T-2P),
-//      copied for the last time, is cleared in the Dante ring.
+//   3. copy received frames [T-2P, T) from the Dante ring to the capture
+//      ring. The network library writes each packet at its timestamp +
+//      rx_latency as it arrives, drivers read frame f at f + 2P or later:
+//      [T-P, T) is copied now and again at T+P, so audio that arrives up to
+//      a tick late still reaches the apps. Only [T-2P, T-P), copied for the
+//      last time, is cleared in the Dante ring.
 //   4. frames written into the Dante ring after their last copy arrived too
 //      late: found (and cleared again) at the next tick, and counted.
 namespace {
@@ -466,15 +466,16 @@ void Engine::tick_loop() {
         const uint64_t cn = std::min<uint64_t>(skipped + ring / 4, ring / 2);
         for (uint32_t i = 0; i < kMaxTxClients && txch; ++i)
           zero_before(tx_ring_at(hdr_, ring, txch, i), mask, txch, to - P, cn);
-        // Capture ring: frames [o-3P, to-3P) never copied, and the slots up
-        // to half a ring ahead that the skipped ticks did not silence.
-        if (rxch) zero_before(rx, mask, rxch, to + ring / 2 - P, skipped + ring / 2 + 2 * P);
+        // Capture ring: frames [o-2P, to-2P) never copied for the last time,
+        // and the slots up to half a ring ahead that the skipped ticks did not
+        // silence.
+        if (rxch) zero_before(rx, mask, rxch, to + ring / 2 - P, skipped + ring / 2 + P);
         // Transmit ring: [o-P, to-P) never written, half a ring ahead not
         // silenced. Inferno is reading it: silence goes out.
         if (txch) zero_before(dtx_.data(), dtmask, txch, to + dtring_ / 2 - P, skipped + dtring_ / 2);
-        // Receive ring: [o-4P, to-3P) would have been cleared; frames from
-        // to-3P on are still to be copied.
-        if (rxch) zero_before(drx_.data(), drmask, rxch, to - 3 * P, std::min<uint64_t>(skipped + P, drring_ / 2));
+        // Receive ring: [o-3P, to-2P) would have been cleared; frames from
+        // to-2P on are still to be copied.
+        if (rxch) zero_before(drx_.data(), drmask, rxch, to - 2 * P, std::min<uint64_t>(skipped + P, drring_ / 2));
         next = to;
       }
       scan_late = false;
@@ -567,7 +568,7 @@ void Engine::tick_loop() {
       // it cannot play a ring later.
       if (scan_late) {
         uint64_t lost = 0;
-        const uint64_t old = next - 4 * P;
+        const uint64_t old = next - 3 * P;
         for (uint32_t f = 0; f < P; ++f) {
           int32_t* src = drx_.data() + size_t((old + f) & drmask) * rxch;
           int32_t any = 0;
@@ -580,7 +581,7 @@ void Engine::tick_loop() {
         if (lost) rx_lost_late_.fetch_add(lost, std::memory_order_relaxed);
       }
       scan_late = true;
-      const uint64_t start = next - 3 * P;
+      const uint64_t start = next - 2 * P;
       float peaks[kMaxChannels] = {};
       for (uint32_t f = 0; f < 2 * P; ++f) {
         const int32_t* src = drx_.data() + size_t((start + f) & drmask) * rxch;

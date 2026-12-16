@@ -364,7 +364,7 @@ TEST(config_parse) {
   CHECK(validate_config(&c, &err));
   CHECK(c.device_name == "Studio Rack" && c.tx_channels == 16 && c.rx_channels == 4);
   CHECK(c.latency_us == 2000 && c.tx_latency_us == 4000 && c.ptp_master_capable);
-  CHECK(c.period_frames() == 48 && c.rx_latency_frames() == 144 && c.tx_lead_frames() == 96);
+  CHECK(c.period_frames() == 48 && c.rx_latency_frames() == 96 && c.tx_lead_frames() == 96);
   CHECK((c.ring_frames & (c.ring_frames - 1)) == 0 && c.ring_frames >= 8192);
 
   Config bad;
@@ -1126,12 +1126,12 @@ TEST(engine_rx_second_copy_and_lost_late_audio) {
   for (int attempt = 0; attempt < 20 && !saved; ++attempt) {
     const uint64_t n = wait_next_tick(h);
     if (!n) break;
-    for (uint64_t f = n - 2 * P; f < n - P; ++f)
+    for (uint64_t f = n - P; f < n; ++f)
       for (uint32_t c = 0; c < ch; ++c) drx[size_t(f & dmask) * ch + c] = v;
     if (h->now_frames.load() != n) continue;  // too slow: tick n+P may be done
     sleep_until_ns(mono_ns() + 5000000LL);
     saved = true;
-    for (uint64_t f = n - 2 * P; f < n - P; ++f)
+    for (uint64_t f = n - P; f < n; ++f)
       for (uint32_t c = 0; c < ch; ++c) saved &= cap[size_t(f & mask) * ch + c] == s32_to_float(v);
   }
   CHECK(saved);
@@ -1142,13 +1142,13 @@ TEST(engine_rx_second_copy_and_lost_late_audio) {
     const uint64_t n = wait_next_tick(h);
     if (!n) break;
     sleep_until_ns(mono_ns() + 100000LL);  // tick n has finished its copies
-    for (uint64_t f = n - 3 * P; f < n - 2 * P; ++f)
+    for (uint64_t f = n - 2 * P; f < n - P; ++f)
       for (uint32_t c = 0; c < ch; ++c) drx[size_t(f & dmask) * ch + c] = v;
     sleep_until_ns(mono_ns() + 5000000LL);
     lost = e.counters().rx_lost_late_samples;
     if (lost != lost0) {
       CHECK(lost - lost0 == P);
-      for (uint64_t f = n - 3 * P; f < n - 2 * P; ++f) CHECK(drx[size_t(f & mask) * ch] == 0);
+      for (uint64_t f = n - 2 * P; f < n - P; ++f) CHECK(drx[size_t(f & mask) * ch] == 0);
     }
   }
   CHECK(lost == lost0 + P);

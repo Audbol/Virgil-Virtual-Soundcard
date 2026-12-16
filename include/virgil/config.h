@@ -71,9 +71,11 @@ struct Config {
     return uint32_t((uint64_t(sample_rate) * us + 500000) / 1000000);
   }
   uint32_t period_frames() const { return us_to_frames(tick_us); }
-  // How far capture reads trail the clock (drivers): Inferno already applies
-  // the Dante receive latency; this only covers the hand-over ticks.
-  uint32_t rx_latency_frames() const { return 3 * period_frames(); }
+  // How far capture reads trail the clock (drivers): the network library
+  // already applies the Dante receive latency, writing each packet as it
+  // arrives; this only covers the hand-over: the tick that copies a frame
+  // first, and the next, which copies it again for audio a tick late.
+  uint32_t rx_latency_frames() const { return 2 * period_frames(); }
   // How long after its media time a mixed frame is handed to the network.
   // The transmit latency (how far ahead packets are stamped) is split
   // between two threads that both wake late when the computer stalls:
