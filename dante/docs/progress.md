@@ -339,6 +339,26 @@ the AVIO's packets were read over 1 ms old on Elite1's four cores. Two
 minutes are too few to tell 0 gaps from 3: no setting below Windows'
 defaults is clean on Elite1 yet. Its power plan is the next thing to try.
 
+Then on Windows' High performance plan, with the owner's leave, and back
+to Balanced right after (`captures/owner-shop/elite1-2026-12-16-m13-highperf.txt`):
+
+| Tick, receive, transmit | Gaps | Packets in too late | Older than the receive latency | Late ticks | Send wake-ups over 1 ms, worst | AVIO's packets over 1 ms apart in 5 s |
+|---|---|---|---|---|---|---|
+| 1 ms, 1 ms, 3.5 ms: Balanced, with the spin | 1 | 1 | 2,004 | 7 | 4, 2.3 ms | 22 |
+| High performance | 4 | 4 | 25,964 | 12 | 10, 1.7 ms | 411 |
+| 0.5 ms, 1 ms, 2.5 ms: Balanced, with the spin | 3 | 4 | 861 | 7 | 7, 2.5 ms | 13 |
+| High performance | 44 | 17 | 14,194 | 19 | 72, 1.3 ms | 175 |
+
+(The last column: the time between the AVIO's packets as Elite1 captured
+them, every 0.333 ms when steady; the first run had 7 and 8.) High
+performance took the threads' long stalls away (none over 2 ms) but made
+them late more often, and Elite1 took the AVIO's packets in bunches, so
+ten times as many were read past the receive latency, and more audio was
+lost. Balanced stays. What holds Elite1 back is not ours to tune from
+here: its network adapter's interrupt handling, Hyper-V's switch, and the
+other programs on it are the owner's. A dedicated audio computer, or
+Elite1 without Hyper-V, would tell more.
+
 ### Step 2, third part: 16 frames a packet
 
 Our chan TXT advertised `fpp=32,2` at every rate, as released Virgil, and

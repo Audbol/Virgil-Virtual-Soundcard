@@ -1,0 +1,38 @@
+Elite1, 2026-12-16 20:12-20:17: as elite1-2026-12-16-m13-spin.txt, with Windows' High performance power plan in place of
+Balanced (set back to Balanced right after). Settings tick/receive/transmit in us.
+
+== 1000-1000-3500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +293 frames (6.10 ms)       119/120 s steady  4 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 3.5 ms
+  network-late      4
+  app-late          1
+  engine-late       12
+  network-send-late 1
+  worst network packet age 5.0 ms (receive latency 1.0 ms)
+  25964 network packets older than the receive latency, still played (close to the limit)
+  audio engine work per tick: mean 0.01 ms, worst 0.08 ms (tick 1.0 ms; the rest of a late tick is the computer)
+  sending thread woke up late (not dropouts while under the transmit latency of 3.5 ms): worst 1.7 ms; over 0.5 ms 2294, over 1 ms 10, over 2 ms 0, over 4 ms 0
+  worst late send 2.0 ms (transmit latency 3.5 ms)
+-- UDP in 5 s: count src dst dstport udp.length
+  15084 192.168.8.227	192.168.8.206	14351	113
+  15084 192.168.8.181	192.168.8.227	65472	65
+-- the AVIO's packets to Elite1, time between them as captured there:
+  15082 packets, median 0.332 ms, 99.9 % 1.384 ms, worst 1.824 ms, over 1 ms 411
+
+== 500-1000-2500
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +245 frames (5.10 ms)       120/120 s steady  44 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 2.5 ms
+  network-late      17
+  engine-late       19
+  worst network packet age 2.1 ms (receive latency 1.0 ms)
+  14194 network packets older than the receive latency, still played (close to the limit)
+  audio engine work per tick: mean 0.00 ms, worst 0.08 ms (tick 0.5 ms; the rest of a late tick is the computer)
+  sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.3 ms; over 0.5 ms 5879, over 1 ms 72, over 2 ms 0, over 4 ms 0
+  2026-12-16 20:15:12  [service] Audio engine started: 48.0 kHz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 2.5 ms, mixing tick 0.5 ms
+  2026-12-16 20:15:15 (+4s)  [engine-late] The computer stalled 27 times, up to ~1.3 ms: Virgil's audio engine and apps waited, so audio to the network had gaps
+  2026-12-16 20:15:20 (+6s)  [engine-late] The computer stalled 37 times, up to ~1.6 ms: Virgil's audio engine and apps waited, so audio to the network had gaps
+-- UDP in 5 s: count src dst dstport udp.length
+  15077 192.168.8.227	192.168.8.206	14353	113
+  15077 192.168.8.181	192.168.8.227	53254	65
+-- the AVIO's packets to Elite1, time between them as captured there:
+  15075 packets, median 0.332 ms, 99.9 % 1.389 ms, worst 1.614 ms, over 1 ms 175
