@@ -73,6 +73,54 @@ playback lead (two ticks, `tx_lead_us`), which only the drivers, outside
 the checkout, use. Lower defaults want the shop first: Elite1's wake-ups
 on Windows and the AVIOs at our 16 frames.
 
+### Beside released Virgil (Elite1, 2026-12-16 evening)
+
+The same run, the same settings file and the same cable loop, first with
+the branch's virgild (our library, busy wait on, d796db1), then with the
+installed release's own `virgild.exe` (built 2026-12-02, the bridge), 2
+minutes a setting (`captures/owner-shop/elite1-2026-12-16-side-by-side.txt`):
+
+| Tick, receive, transmit | Ours: click, gaps | Released: click, gaps | Engine stalls, ours / released |
+|---|---|---|---|
+| 1 ms, 4 ms, 6 ms (Windows defaults) | 11.58 ms, 0 | 14.58 ms, 0 | 0 / 0 |
+| 1 ms, 1 ms, 3.5 ms | 6.10 ms, 0 | 6.10 ms, 0 | 13 / 2 |
+| 0.5 ms, 1 ms, 2.5 ms | 5.10 ms, 4 | 5.10 ms, 0 | 4,151 / 39 |
+| 1 ms, 2 ms, 6 ms (released only) | | 10.60 ms, 0 | 0 |
+
+* **Released Virgil adds its receive latency once more on the way out.**
+  Its channels advertise its receive latency (`latency_ns`; 2 ms when run
+  at 2 ms receive and 6 ms transmit, as our `discover` read on Elite1,
+  which now prints it), and an AVIO plays a flow at what its transmitter
+  advertises. So its click comes back at transmit + receive + receive +
+  0.58 ms: 14.58 ms at Windows' defaults against our 11.58 ms (we advertise
+  1 ms), 10.60 ms at 1 / 2 / 6. At a 1 ms receive latency the two agree.
+  Any Dante receiver that honours a transmitter's latency (a mixer too)
+  would see the same 3 ms at the defaults (inferred: only the AVIO was
+  measured).
+* Apps get received audio one tick sooner with ours (M13: two ticks
+  behind, not three); that is not in the click, which counts frames, not
+  when an app sees them. The same tick is why released Virgil still plays
+  packets a tick later than ours can: at 0.5 / 1 / 2.5 it lost one short
+  piece of received audio, ours five.
+* **Our busy wait starves Virgil's engine at a 0.5 ms tick.** Virgil's own
+  count of engine ticks the computer held up, at 0.5 / 1 / 2.5: 66 in the
+  first shop run (no busy wait), 5,383 and 4,151 with it, 470 with it on
+  High performance, 39 for released Virgil. At a 1 ms tick it makes no
+  such difference (7 without, 9 and 13 with). At 16 frames a packet our
+  thread wakes every 0.33 ms, and 0.25 ms of busy waiting before each
+  wake-up keeps a core about three quarters busy; Elite1 has four. The
+  four gaps and five late pieces here, and the three gaps of the earlier
+  busy-wait run, fit that; the first run without it had none.
+* Sending: both sent their packets to AVIO-DAO2 about as early against
+  their media time (ours 0.12 to 0.37 ms later than released Virgil's,
+  medians over 5 s), so nothing else in the click differs.
+
+So at the same settings ours is 3 ms quicker through a Dante receiver at
+the defaults, equal at a 1 ms receive latency, and one tick quicker for
+apps everywhere. At the lowest setting it is not yet as steady as released
+Virgil on Elite1, and the busy wait at a 0.5 ms tick is the first thing to
+change (spin less, or only where a tick is 1 ms or more).
+
 ## M11: Latency (started 2026-12-16)
 
 ### Step 1, first part: the budget

@@ -169,6 +169,19 @@ What released Virgil 0.8.7 does [vcap]:
   and TXT of the chan instance at once, again about 100 ms later, then about
   every 13 s for as long as the subscription is not running [vcap]
   `virgil-0.8.7-m2-discovery.pcap`.
+* Its chan `latency_ns` is its **receive** latency (`latency_us`), not its
+  transmit latency: the installed release on Elite1 (built 2026-12-02) run
+  as vd-virgil with `latency_us = 2000` and `tx_latency_us = 6000`
+  advertised `latency_ns=2000000` on every channel; the installed service
+  (Virgil-Elite1, `latency_us = 4000`, `tx_latency_us = 3500`) advertised
+  `4000000` [cap] our `discover` on Elite1, 2026-12-16,
+  `captures/owner-shop/elite1-2026-12-16-side-by-side.txt`. As an AVIO plays
+  a flow at the latency its transmitter advertises (section 7), released
+  Virgil's receive latency is added again to the audio it sends: vd_tone's
+  click through AVIO-DAO2 and back through AVIO-DAI2 (section 7) came back
+  at transmit + receive + receive + 0.58 ms, 14.58 ms at 1 ms / 4 ms / 6 ms
+  (tick, receive, transmit) and 10.60 ms at 1 / 2 / 6, where ours, which
+  advertises 1 ms, came back at 11.58 ms at 1 / 4 / 6 [cap] (same file).
 * It answers PTR questions at once, without the 20–120 ms delay RFC 6762 asks
   for shared records, and it ignores known answers: a browse question that
   listed its 8 chan pointers as known answers (TTL 119 of 120) still got all

@@ -55,7 +55,7 @@ fn listing(browser: &Browser) -> String {
                 .map(|t| ChanInfo::parse(&t))
                 .unwrap_or_default();
             out += &format!(
-                "  chan {name:<12} id {:>3} {}{} rate {} enc {} fpp {} port {}\n",
+                "  chan {name:<12} id {:>3} {}{} rate {} enc {} fpp {} latency {} port {}\n",
                 info.id.map_or("?".into(), |i| i.to_string()),
                 if info.default_name { "(default) " } else { "" },
                 if channel.is_resolved() {
@@ -66,6 +66,8 @@ fn listing(browser: &Browser) -> String {
                 info.rate.map_or("?".into(), |r| r.to_string()),
                 info.encoding.map_or("?".into(), |e| e.to_string()),
                 info.fpp.map_or("?".into(), |f| format!("{f:?}")),
+                info.latency_ns
+                    .map_or("?".into(), |ns| format!("{} us", ns / 1000)),
                 channel.port.unwrap_or(0),
             );
         }

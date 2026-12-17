@@ -1,0 +1,95 @@
+Released Virgil beside Virgil with virgil-dante, on Elite1 over SSH, 2026-12-16 evening.
+Both run as vd-virgil (8 x 8, 48 kHz) from the same settings file, the installed Virgil service stopped
+meanwhile and started again after. vd_tone's tone out of TX 1 to AVIO-DAO2 CH1, cabled into AVIO-DAI2
+CH1, routed back to vd-virgil RX 1. Per setting (tick-receive-transmit, us): vd_tone listen 120 s,
+Virgil's diagnostics lines, and from 5 s of pktmon on Elite1 the median media time minus capture time
+of vd-virgil's packets to AVIO-DAO2 less that of AVIO-DAI2's packets to vd-virgil (send lead, ms).
+new = virgild.exe built from Virgil branch m13-latency (22edf1e) with virgil-dante d796db1 (busy wait on).
+released = C:\Program Files\Virgil\virgild.exe, the installed release, built 2026-12-02 (bridge).
+
+== new 1000-1000-3500
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +293 frames (6.10 ms)       120/120 s steady  0 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 3.5 ms
+worst network packet age 2.9 ms (receive latency 1.0 ms)
+1316 network packets older than the receive latency, still played (close to the limit)
+audio engine work per tick: mean 0.01 ms, worst 0.34 ms (tick 1.0 ms; the rest of a late tick is the computer)
+sending thread woke up late (not dropouts while under the transmit latency of 3.5 ms): worst 1.8 ms; over 0.5 ms 252, over 1 ms 4, over 2 ms 0, over 4 ms 0
+engine-late (computer stalled) events: 13
+network-late reports: 2, network-send-late: 1, app-late: 0
+send lead vs AVIO-DAI2 arrivals: 1.06 ms (15057)
+
+== new 1000-4000-6000
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +556 frames (11.58 ms) varies  120/120 s steady  0 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 4.0 ms, transmit latency 6.0 ms
+worst network packet age 0.0 ms (receive latency 4.0 ms)
+audio engine work per tick: mean 0.01 ms, worst 0.34 ms (tick 1.0 ms; the rest of a late tick is the computer)
+sending thread woke up late (not dropouts while under the transmit latency of 6.0 ms): worst 1.7 ms; over 0.5 ms 4784, over 1 ms 168, over 2 ms 0, over 4 ms 0
+engine-late (computer stalled) events: 0
+network-late reports: 0, network-send-late: 0, app-late: 0
+send lead vs AVIO-DAI2 arrivals: 2.44 ms (15049)
+
+== new 500-1000-2500
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +245 frames (5.10 ms)       120/120 s steady  4 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 2.5 ms
+worst network packet age 3.6 ms (receive latency 1.0 ms)
+1348 network packets older than the receive latency, still played (close to the limit)
+audio engine work per tick: mean 0.00 ms, worst 0.34 ms (tick 0.5 ms; the rest of a late tick is the computer)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.5 ms; over 0.5 ms 395, over 1 ms 3, over 2 ms 0, over 4 ms 0
+engine-late (computer stalled) events: 4151
+network-late reports: 5, network-send-late: 0, app-late: 0
+send lead vs AVIO-DAI2 arrivals: 1.05 ms (15055)
+
+== released 1000-1000-3500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +293 frames (6.10 ms) varies  119/120 s steady  0 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 3.5 ms
+worst network packet age 2.4 ms (receive latency 1.0 ms)
+3034 network packets older than the receive latency, still played (close to the limit)
+audio engine work per tick: mean 0.00 ms, worst 0.08 ms (tick 1.0 ms; the rest of a late tick is the computer)
+sending thread woke up late (not dropouts while under the transmit latency of 3.5 ms): worst 1.9 ms; over 0.5 ms 14776, over 1 ms 70, over 2 ms 0, over 4 ms 0
+engine-late (computer stalled) events: 2
+network-late reports: 0, network-send-late: 0, app-late: 1
+send lead vs AVIO-DAI2 arrivals: 1.18 ms (7527)
+
+== released 1000-4000-6000
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +700 frames (14.58 ms) varies  120/120 s steady  0 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 4.0 ms, transmit latency 6.0 ms
+worst network packet age 0.0 ms (receive latency 4.0 ms)
+audio engine work per tick: mean 0.00 ms, worst 0.08 ms (tick 1.0 ms; the rest of a late tick is the computer)
+sending thread woke up late (not dropouts while under the transmit latency of 6.0 ms): worst 2.4 ms; over 0.5 ms 10980, over 1 ms 48, over 2 ms 1, over 4 ms 0
+engine-late (computer stalled) events: 0
+network-late reports: 0, network-send-late: 0, app-late: 0
+send lead vs AVIO-DAI2 arrivals: 2.81 ms (1643)
+
+== released 500-1000-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +245 frames (5.10 ms)       120/120 s steady  0 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 2.5 ms
+worst network packet age 2.7 ms (receive latency 1.0 ms)
+1807 network packets older than the receive latency, still played (close to the limit)
+audio engine work per tick: mean 0.00 ms, worst 0.09 ms (tick 0.5 ms; the rest of a late tick is the computer)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.3 ms; over 0.5 ms 12764, over 1 ms 21, over 2 ms 0, over 4 ms 0
+engine-late (computer stalled) events: 39
+network-late reports: 1, network-send-late: 0, app-late: 0
+send lead vs AVIO-DAI2 arrivals: 1.18 ms (7527)
+
+== released 1000-2000-6000
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +509 frames (10.60 ms)      120/120 s steady  0 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 2.0 ms, transmit latency 6.0 ms
+worst network packet age 2.9 ms (receive latency 2.0 ms)
+8 network packets older than the receive latency, still played (close to the limit)
+audio engine work per tick: mean 0.00 ms, worst 0.34 ms (tick 1.0 ms; the rest of a late tick is the computer)
+sending thread woke up late (not dropouts while under the transmit latency of 6.0 ms): worst 2.1 ms; over 0.5 ms 14501, over 1 ms 80, over 2 ms 1, over 4 ms 0
+engine-late (computer stalled) events: 0
+network-late reports: 0, network-send-late: 0, app-late: 0
+send lead vs AVIO-DAI2 arrivals: 2.71 ms (7544)
+
+== discover on Elite1 (first channel of each Virgil; all channels of a device the same)
+during the released run at 1000-2000-6000:
+device vd-virgil at 192.168.8.227:4440: chan 01 rate 48000 enc 24 fpp 32,2 latency 2000 us
+before it, with the installed service running (latency_us 4000, tx_latency_us 3500):
+device Virgil-Elite1 at 192.168.8.227:4440: chan 01 rate 48000 enc 24 fpp 32,2 latency 4000 us
+device Virgil-CSL-PI4 at 192.168.8.245:4440: chan 01 rate 48000 enc 24 fpp 32,2 latency 2000 us (its settings not read)
+
+== engine-late (computer stalled) events in the same day's earlier runs of the new build, from their diagnostics
+first run, no busy wait (elite1-2026-12-16-m13-latency.txt): 1000-4000-6000 0, 1000-1000-3500 7, 500-1000-2500 66
+with the busy wait (elite1-2026-12-16-m13-spin.txt): 1000-1000-3500 9, 500-1000-2500 5383
+busy wait, High performance plan (elite1-2026-12-16-m13-highperf.txt): 1000-1000-3500 24, 500-1000-2500 470
