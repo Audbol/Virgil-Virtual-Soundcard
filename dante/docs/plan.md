@@ -487,6 +487,12 @@ Acceptance:
   leader).
 - Memory and handles flat over the run; the fuzz targets in a short CI run.
 
+Started 2026-12-17: 24 hours of the AVIO loop at 0.5 / 1.5 / 2.5 ms, both
+flows unicast, from 11:57 on Elite1 (`tools/shop-soak.ps1`: gaps and
+Virgil's diagnostics every hour, the daemon's memory, handles and threads
+every minute); multicast in a run of its own after. The fuzz targets in
+`.github/workflows/fuzz.yml`, started by hand.
+
 Acceptance:
 
 - No unexplained gaps in 24 hours; after each failure vd-virgil recovers
@@ -506,7 +512,13 @@ arrive (`docs/progress.md`).
   and counted by Virgil's engine, and one half a ring late shows as a gap
   (`docs/progress.md`, M13); its receive latency hint follows the M13
   engine (Virgil c7c996d, local).
-- A beta for testers next to released Virgil, then the default.
+- A beta for testers next to released Virgil, then the default. Tester
+  builds started 2026-12-17: Virgil's build takes this library in place of
+  the bridge when `VIRGIL_DANTE_SOURCE_DIR` is set (Virgil `m13-latency`
+  6b2e91e), and `.github/workflows/tester-build.yml` runs Virgil's own
+  packaging that way for Windows, Linux, the Pi and macOS, unpublished.
+  A tester build installs over released Virgil; going back is installing
+  the release again.
 - Then `bridge/` and `third_party/` deleted, and this repository merged
   into Virgil's with its history.
 

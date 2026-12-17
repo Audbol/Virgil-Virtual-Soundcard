@@ -3,6 +3,33 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M12: Long runs and failures (started 2026-12-17)
+
+### 24 hours on Elite1, unicast
+
+`tools/shop-soak.ps1` runs the M13 loop (vd_tone out of vd-virgil TX 1 to
+AVIO-DAO2 CH1, cabled into AVIO-DAI2 CH1, routed back to RX 1) without
+stopping: vd_tone's listener and Virgil's diagnostics report every hour,
+the daemon's working set, private bytes, handles, threads and CPU time
+every minute. A 3-minute trial at 0.5 / 1.5 / 2.5 ms: 0 gaps in two
+90-second chunks, 16.8 to 16.9 MB working set, 279 to 282 handles. The
+24-hour run started 2026-12-17 11:57 on Elite1 with the build of the
+priority fix (`virgild-prio.exe`), at 0.5 / 1.5 / 2.5 ms, started through
+`Win32_Process` so that it outlives the SSH session. Elite1 has a Windows
+Update restart pending and active hours 9 to 0, so a restart in the night
+may end it early.
+
+### The fuzz targets
+
+All 20 targets for 60 s each on Windows (`cargo +nightly fuzz run`, with
+the address sanitizer's DLL from Visual Studio on `PATH`): no crash, no
+failed check, 27,000 (`mdns_handle`) to 3.7 million (`arc_device_name`)
+runs each. `.github/workflows/fuzz.yml` does the same on GitHub when
+started by hand (`gh workflow run fuzz`), 20 s a target by default. WSL
+could not reach the internet that day (its name lookups worked, its
+connections did not, also after `wsl --shutdown`), so nightly and
+cargo-fuzz were not installed there.
+
 ## M13: Virgil's side of the latency (started 2026-12-16)
 
 On the owner's word ("Yes, on a branch"), in the Virgil checkout
