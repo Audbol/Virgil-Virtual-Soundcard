@@ -467,7 +467,10 @@ Steps (started 2026-12-16):
    period): waking when a packet arrives would take it away.
 4. **The receivers**: Dante Virtual Soundcard at home; at the shop the
    AVIO loop at 2 ms for 30 minutes from Windows and Linux, and from the
-   Pi at 3 ms.
+   Pi at 3 ms. Elite1 done 2026-12-17 (`docs/progress.md`): 2 ms (Virgil's
+   0.25 ms tick) lost to two stalls of Elite1 (2.5 and 2.6 ms) in 30
+   minutes; its floor stays 2.5 ms. The Pi's run (`tools/pi-loop.sh`)
+   needs the owner's `sudo` there.
 
 Acceptance:
 

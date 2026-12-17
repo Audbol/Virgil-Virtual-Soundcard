@@ -519,6 +519,46 @@ CPU of the audio path about half again, the owner's call being latency
 first. Whether the AVIOs and Dante Controller's receivers ask for 16 when
 we advertise it is for the shop (step 4).
 
+### Step 4, first part: Elite1 at 2 ms for 30 minutes (2026-12-17 morning)
+
+Virgil's lowest transmit latency is two ticks and 1.5 ms
+(`include/virgil/config.h`): 2.5 ms at its 0.5 ms tick, so the 2 ms
+target needs its 0.25 ms tick, which it allows (125 us to 4 ms). The M13
+loop on Elite1 over SSH, the a2e2d71 build (the library unchanged since),
+first 2 minutes at two settings, then 30 minutes
+(`captures/owner-shop/elite1-2026-12-17-m11-2ms.txt`):
+
+| Tick, receive, transmit | Run | Click | Gaps | Received late | Sent late | Engine-late reports | Sending thread's worst wake-up |
+|---|---|---|---|---|---|---|---|
+| 0.25, 1.5, 2 ms | 2 min | 5.08 ms | 1 | 1 | 0 | 25 | 1.5 ms |
+| 0.5, 1.5, 2.5 ms | 2 min | 5.58 ms | 0 | 0 | 0 | 17 | 1.2 ms |
+| 0.25, 1.5, 2 ms | 30 min | 5.08 ms | 15 | 4 | 2 | 265 (1,495 ticks) | 2.8 ms |
+
+* **Not met on Elite1.** Both late sends came in the run's two long
+  stalls of Elite1 (2.6 ms at 07:25, 2.5 ms at 07:27; the sending thread
+  woke 3.1 and 2.6 ms late), which no transmit latency under about 3 ms
+  covers. Outside them it woke more than 1 ms late 43 times in 30 minutes
+  and never more than 2 ms.
+* The other gaps: 15 in the loop against 6 counted on the network (4 in,
+  2 out). At a 0.25 ms tick Virgil's playback lead and capture hand-over
+  are two ticks each, 0.5 ms, and Elite1 held the engine up 1,495 times by
+  0.9 to 1.4 ms, so the rest were most likely the apps' side (inferred:
+  vd_tone counts gaps, not where they came from).
+* The click is no shorter than at 0.5 / 1 / 2.5 the night before (5.08 ms
+  both: the 0.5 ms off the transmit latency went back on the receive
+  latency). So on Elite1 the 0.25 ms tick buys nothing over 0.5 ms but
+  gaps; its 30-minute floor stays 0.5 / 1.5 / 2.5 ms (5.58 ms, nothing
+  lost, M13 above). 2 ms wants a computer whose stalls stay under about
+  1.5 ms: Elite1 without Hyper-V or another PC (the owner's call); this PC
+  stalls longer (step 3).
+
+The Pi at 3 ms is ready but not run: vd-virgil built on the Pi from this
+library and Virgil 22edf1e with `tools/build-virgil/build-gxx.sh` (56 s,
+`capi_smoke` passes), and `tools/pi-loop.sh` (new) runs the same loop under
+the Pi's `virgild` service, putting it back after. It needs one `sudo`
+typed by the owner at the Pi, so it waits for the next visit; the Pi's
+wake-ups (step 1's last part) come from Virgil's report in the same run.
+
 ## M10: Gaps with Dante Controller and devices (started 2026-12-15)
 
 ### Step 1: the survey (2026-12-15)

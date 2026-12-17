@@ -1,0 +1,44 @@
+M11 step 4 on Elite1 over SSH, 2026-12-17 07:14 to 07:49: vd-virgil at a 2 ms transmit latency.
+As elite1-2026-12-17-long-runs.txt: vd_tone's tone through AVIO-DAO2 CH1 and back through AVIO-DAI2
+CH1, the installed service stopped meanwhile and started again after each run; the build of a2e2d71
+(virgild-rule.exe). Virgil's lowest transmit latency is 2 ticks + 1.5 ms (include/virgil/config.h),
+so 2 ms needs its 0.25 ms tick. First 2 minutes at two settings, then 30 minutes at 0.25 / 1.5 / 2.
+
+== 2 minutes, 250-1500-2000
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +244 frames (5.08 ms) varies  120/120 s steady  1 gaps
+network-late      1
+engine-late       25
+worst network packet age 2.4 ms (receive latency 1.5 ms)
+10 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 2.0 ms): worst 1.5 ms; over 0.5 ms 3528, over 1 ms 7, over 2 ms 0, over 4 ms 0
+transmit latency suggestion: 0 late sends in 133 s
+
+== 2 minutes, 500-1500-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +268 frames (5.58 ms) varies  120/120 s steady  0 gaps
+engine-late       17
+worst network packet age 2.0 ms (receive latency 1.5 ms)
+7 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.2 ms; over 0.5 ms 766, over 1 ms 3, over 2 ms 0, over 4 ms 0
+transmit latency suggestion: 0 late sends in 132 s
+
+== 30 minutes, 250-1500-2000
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +244 frames (5.08 ms) varies  1801/1801 s steady  15 gaps
+engine ticks held up: 1495 (in 265 engine-late reports; 2 of them up to 2.5 and 2.6 ms, the rest 0.9 to 1.4 ms)
+network-late      4
+engine-late       265
+network-send-late 2
+worst network packet age 3.3 ms (receive latency 1.5 ms)
+longest computer stall 2.6 ms
+audio engine work per tick: mean 0.00 ms, worst 0.36 ms (tick 0.2 ms; the rest of a late tick is the computer)
+sending thread woke up late (not dropouts while under the transmit latency of 2.0 ms): worst 2.8 ms; over 0.5 ms 18528, over 1 ms 43, over 2 ms 2, over 4 ms 0
+worst late send 3.1 ms (transmit latency 2.0 ms)
+2026-12-17 07:19:19  [clock-jump] The media clock had to be realigned (audio paused briefly)
+2026-12-17 07:19:31  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.9 ms old; receive latency is 1.5 ms)
+2026-12-17 07:19:42  [clock] Locked to the Dante clock leader 00:1d:c1:61:b6:ac
+2026-12-17 07:25:15 (+2s)  [engine-late] The computer stalled 3 times, up to ~2.6 ms: Virgil's audio engine and apps waited, so audio to the network had gaps
+2026-12-17 07:25:17  [network-late] 0.2 ms of audio from the network arrived too late and was lost (packets up to 3.3 ms old; receive latency is 1.5 ms)
+2026-12-17 07:25:17  [network-send-late] Audio to the network was dropped: Virgil's sending thread woke up to 3.1 ms late 1 time (transmit latency is 2.0 ms)
+2026-12-17 07:26:55  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.9 ms old; receive latency is 1.5 ms)
+2026-12-17 07:26:58 (+14s)  [engine-late] The computer stalled 148 times, up to ~2.5 ms: Virgil's audio engine and apps waited, so audio to the network had gaps
+2026-12-17 07:27:10  [network-late] 0.2 ms of audio from the network arrived too late and was lost (packets up to 2.5 ms old; receive latency is 1.5 ms)
+2026-12-17 07:27:10  [network-send-late] Audio to the network was dropped: Virgil's sending thread woke up to 2.6 ms late 1 time (transmit latency is 2.0 ms)
