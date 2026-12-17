@@ -246,6 +246,38 @@ Two things on Virgil's side after the shop runs, on the local branch:
   counts it as a gap (`audio.rs`), which Virgil reports as lost network
   audio.
 
+### Tester builds (2026-12-17)
+
+With the owner's OK to read Virgil's `packaging/` and release workflow,
+and to push `m13-latency` to Virgil's repository (no pull request):
+
+- Virgil's build takes this library in place of the bridge when
+  `VIRGIL_DANTE_SOURCE_DIR` is set (`cmake/virgil_dante_library.cmake`,
+  6b2e91e): cargo builds the C interface's static library only (`cargo
+  rustc --crate-type staticlib`; the cdylib needed a linker the Pi's
+  cross build lacks) for the build's target (MinGW-w64, aarch64, both
+  macOS architectures joined with `lipo`), linked with cargo's
+  native-static-libs for it. For MinGW two crates bring their own import
+  libraries (`libwindows.0.52.0.a` from `windows_x86_64_gnu`,
+  `libwinapi_*.a` from `winapi-x86_64-pc-windows-gnu`), found in cargo's
+  registry after a `cargo fetch`. Built on this PC with MinGW (WinLibs):
+  Virgil's unit, desktop audio and loopback tests pass.
+- The ASIO SDK that steinberg.net/asiosdk serves now has a 32-bit `int`
+  for `ASIOInt32`, not `long`, so Virgil's ASIO driver and Virgil
+  Control's ASIO host no longer compiled; they use `ASIOInt32` since
+  (e24cad8). Virgil's own release workflow will meet the same, and its
+  `macos-14` runner is no longer offered.
+- `.github/workflows/tester-build.yml` runs Virgil's packaging that way.
+  Run 50114975907 (library 7a22d79): Windows installer and portable zip,
+  Linux .deb, .rpm and tarball, the Pi's .deb, tarball and one-file
+  installer. Run 50121523514 (library 035d6f1, the same Rust code; on
+  `macos-15-intel`, as GitHub had no Apple-chip Macs free twice): the
+  macOS .pkg and portable zip. In every daemon our library's code, both
+  architectures in the macOS one, and Inferno only in Virgil's own text
+  (its tagline and help messages); the Windows daemon starts. None has
+  been installed on a machine yet; macOS is unsigned and the library's
+  first run on a Mac will be a tester's.
+
 ## M11: Latency (started 2026-12-16)
 
 ### Step 1, first part: the budget
