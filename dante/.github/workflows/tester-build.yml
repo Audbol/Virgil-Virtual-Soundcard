@@ -19,6 +19,9 @@ on:
         type: choice
         options: [all, windows, linux, raspberry-pi, macos]
         default: all
+      macos_runner:
+        description: "Mac runner (macos-15-intel when Apple-chip Macs are busy; both build universal)"
+        default: "macos-15"
 
 env:
   CARGO_TERM_COLOR: always
@@ -104,7 +107,7 @@ jobs:
   macos:
     if: ${{ inputs.platforms == 'all' || inputs.platforms == 'macos' }}
     # Unsigned (ad-hoc signed): the signing secrets are Virgil's, not ours.
-    runs-on: macos-15
+    runs-on: ${{ inputs.macos_runner }}
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
