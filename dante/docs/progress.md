@@ -321,6 +321,24 @@ delay (4 ms or less at a 1 ms tick; not at Windows' default 6 ms);
 power plan and Hyper-V are the owner's to change; High Performance may
 take more of its stalls away.
 
+The shop again with it (Elite1, as below, 2 minutes a setting,
+`captures/owner-shop/elite1-2026-12-16-m13-spin.txt`), against the first
+run:
+
+| Tick, receive, transmit | Gaps | Sends too late | Packets in too late | Older than the receive latency | Worst age | Late ticks | Send wake-ups over 1 ms, worst |
+|---|---|---|---|---|---|---|---|
+| 1 ms, 1 ms, 3.5 ms: before | 2 | 2 | 2 | 794 | 3.8 ms | 6 | 14, 3.4 ms |
+| with the spin | 1 | 1 | 1 | 2,004 | 3.1 ms | 7 | 4, 2.3 ms |
+| 0.5 ms, 1 ms, 2.5 ms: before | 0 | 1 | 1 | 312 | 3.7 ms | 12 | 5, 2.6 ms |
+| with the spin | 3 | 1 | 4 | 861 | 3.1 ms | 7 | 7, 2.5 ms |
+
+The sending thread's lag shrank where it was a matter of the timer, but
+the stalls of 2 to 3 ms that lose audio are still there, in Virgil's
+engine (late ticks; its own `spin_us` is 50 us) as in ours, and more of
+the AVIO's packets were read over 1 ms old on Elite1's four cores. Two
+minutes are too few to tell 0 gaps from 3: no setting below Windows'
+defaults is clean on Elite1 yet. Its power plan is the next thing to try.
+
 ### Step 2, third part: 16 frames a packet
 
 Our chan TXT advertised `fpp=32,2` at every rate, as released Virgil, and
