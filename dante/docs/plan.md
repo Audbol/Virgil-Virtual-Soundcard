@@ -487,7 +487,10 @@ Acceptance:
 
 ### M13: The swap in Virgil
 
-In the Virgil repository, and only when the owner asks.
+In the Virgil repository, and only when the owner asks. Started
+2026-12-16 for latency on branch `m13-latency` (local): the capture
+hand-over one tick shorter, as this library writes packets as they
+arrive (`docs/progress.md`).
 
 - Virgil built against the library on Windows, Linux and the Pi, and on
   macOS with a tester's Mac.

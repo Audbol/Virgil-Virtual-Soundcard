@@ -3,6 +3,50 @@
 One entry per milestone: what was done, the numbers measured, and what needs
 hardware, captures or a machine this session did not have.
 
+## M13: Virgil's side of the latency (started 2026-12-16)
+
+On the owner's word ("Yes, on a branch"), in the Virgil checkout
+(`virgil-src`, sparse: `src/`, `include/`, `tools/`, `tests/`, `docs/`
+and the top `CMakeLists.txt`), branch `m13-latency` from
+`claude/focused-sagan-w3ro3b` (64beaeb), local, not pushed. It is built
+against this library with `tools/build-virgil`; Virgil's own build still
+links its bridge, which lies outside the checkout.
+
+### The capture hand-over one tick shorter (Virgil 22edf1e)
+
+Virgil's engine copied received frames [T-3P, T-P) at tick T and its
+drivers read frame f at f + 3P: one tick for the copy, one for a second
+copy of audio a tick late, and one more that only waited for the bridge's
+writes. This library writes each packet at its stamp + the receive
+latency as soon as it arrives (M11 step 2), so the engine now copies
+[T-2P, T) and drivers read at f + 2P (`Config::rx_latency_frames`, the
+capture lag in Virgil's shared header): one tick less from the network
+to the apps, 1 ms at Virgil's default tick, 0.5 ms at 0.5 ms. Audio may
+then arrive one tick less late before it is lost; a receive latency one
+tick higher buys that back at the latency of before. Virgil's unit tests
+(61, built with g++ from the same objects as `build-gxx.sh`) pass with
+the stall test's frames moved a tick.
+
+Two Virgils on the netns bench, vd_tone A to B (`click` is where the
+second's click lands, the transmit plus the receive latency):
+
+| Tick, receive, transmit | Before: gaps | After: gaps |
+|---|---|---|
+| 1 ms, 4 ms, 4 ms (60 s) | 0 | 0 (a 16 to 22 ms stall of the computer before listening lost 31 ms) |
+| 1 ms, 0.5 ms, 3.5 ms (60 s) | 0 | 0 |
+| 0.5 ms, 0.5 ms, 2.5 ms (60 s) | 1 (a 14 ms stall) | 0 |
+| 0.5 ms, 0.5 ms, 2.5 ms (300 s, twice, in turns) | 4, 1 (stalls to 15.6 ms) | 0, 3 (a 9.5 ms stall: packets 2.2 and 2.9 ms old, too late before as well) |
+
+So on Linux Virgil already holds 0.5 ms tick, 0.5 ms receive and 2.5 ms
+transmit between stalls of the computer; WSL's stalls of 5 to 20 ms are
+what lose audio at that setting, before and after alike.
+
+Left on Virgil's side, settings rather than code: its defaults (transmit
+6 ms on Windows, 4 ms elsewhere; receive 4 ms; tick 1 ms) and the drivers'
+playback lead (two ticks, `tx_lead_us`), which only the drivers, outside
+the checkout, use. Lower defaults want the shop first: Elite1's wake-ups
+on Windows and the AVIOs at our 16 frames.
+
 ## M11: Latency (started 2026-12-16)
 
 ### Step 1, first part: the budget
