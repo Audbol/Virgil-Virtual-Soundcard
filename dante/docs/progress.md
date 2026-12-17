@@ -577,7 +577,81 @@ first 2 minutes at two settings, then 30 minutes
 The Pi at 3 ms is ready but not run: vd-virgil built on the Pi from this
 library and Virgil 22edf1e with `tools/build-virgil/build-gxx.sh` (56 s,
 `capi_smoke` passes), and `tools/pi-loop.sh` (new) runs the same loop under
-the Pi's `virgild` service, putting it back after. It needs one `sudo`
+the Pi's `virgild` service, putting it back after.
+
+### Elite1's stalls, traced (2026-12-17)
+
+Hyper-V, the suspect since 2026-12-02, is not running on Elite1 (no
+hypervisor, no Hyper-V feature, virtualization-based security off), so
+nothing was changed there. Running instead: Dante Via (its helpers about
+12 % of a core all week) and an idle Intel Wi-Fi 6E adapter. Two kernel
+traces (Windows' own `wpr`, then `logman` with DPCs, interrupts and
+context switches, no stacks), each over a 2-minute loop at 0.25 / 1.5 /
+2 ms, read with xperf here:
+
+* **DPCs and interrupts are not it**: the longest in 2 minutes 0.26 to
+  0.51 ms (ndis), almost all under 64 us.
+* **Our threads run at priority 15**, the top of the normal range: the
+  library's audio thread and Virgil's engine both, in all of their about
+  700,000 runs. `Realtime::start` asks MMCSS for "Pro Audio" at critical
+  priority, then sets time-critical (15) itself; MMCSS's lift into the
+  real-time range (16 and up) never shows. Dante Via's helpers run at 31.
+  Ready to running took at most 0.34 ms, those times behind Dante Via.
+* **The 1 to 1.5 ms stalls were Windows' timer firing late for every
+  program at once**: timer expirations come every 0.5 ms (222,091 times
+  in 2 minutes), but 152 times 1 ms or more apart, at most 1.51 ms, with
+  the CPUs idle and the network card's interrupts still served; then
+  Dante Via's, Chrome's, vd_tone's and our threads were all woken in the
+  same 30 us. No priority helps there. The 2.5 ms stalls of the 30-minute
+  run did not come in these 2 minutes.
+
+### The audio threads at priority 26 (2026-12-17)
+
+A thread setting its priority after MMCSS undoes MMCSS's lift
+(`docs/protocol-facts.md` section 5, "Virgil's audio threads on Windows"):
+a small test program reading its own priority, in a high-priority-class
+process as Virgil's daemon, ran at 15 with MMCSS then time-critical (our
+order and Virgil's), at 26 with MMCSS alone or time-critical first, on this
+PC and on Elite1 alike. `Realtime::start` now sets time-critical first, and
+a new test reads the thread's priority (`NtQueryInformationThread`) and
+wants 16 or more where MMCSS answered (not on CI, whose Windows Server may
+answer without lifting); with the old order it read 8 to 15 and failed.
+Virgil's `set_realtime_priority` the same on the local branch (time-critical
+first, and not again on a thread already registered); its 62 unit tests
+pass on Windows and in WSL.
+
+`load 64 60 --fpp 16` on this PC, before and after in turns (each
+second's worst age: median, 99 %; send lag; CPU a device):
+
+| Round | Before | After |
+|---|---|---|
+| 1 | 1.92, 2.42 ms; 0.276 ms; 24.6 % | 1.92, 2.58 ms; 0.277 ms; 24.5 % |
+| 2 | 1.90, 2.54 ms; 0.274 ms; 24.8 % | 1.85, 2.56 ms; 0.263 ms; 25.4 % |
+
+No difference there: only our two threads compete in that bench. On
+Elite1, a 2-minute loop at 0.25 / 1.5 / 2 under the same kernel trace:
+Virgil's engine and our audio thread at 26 in all of about 708,000 runs
+(15 before). The engine no longer waits behind Dante Via; what is left of
+ready to running (at most 0.35 ms, as before) is a CPU leaving idle or a
+system thread the kernel would not interrupt; our audio thread still waits
+behind Dante Via's 31 now and then (at most 0.29 ms).
+
+Then 30 minutes at 0.25 / 1.5 / 2 against the morning's run of the old
+build (`captures/owner-shop/elite1-2026-12-17-m11-priority.txt`):
+
+| 30 minutes, 0.25 / 1.5 / 2 ms | Priority 15 (07:19) | Priority 26 (09:38) |
+|---|---|---|
+| Gaps in the loop | 15 | **9** |
+| Received late, sent late | 4, 2 | 4, 1 |
+| Engine ticks held up (reports) | 1,495 (265) | **964** (266) |
+| Sending thread late over 0.5, 1, 2 ms | 18,528, 43, 2 | **13,531, 30, 1** |
+| Longest stall of the computer | 2.6 ms | 2.9 ms |
+
+The small hold-ups went down by about a third, the gaps from 15 to 9
+(one run each, at different hours). The one late send came in a 2.9 ms
+stall of the whole computer at 10:03, so 2 ms still does not hold 30
+minutes on Elite1: what is left is Windows' timer, not who gets the CPU.
+ It needs one `sudo`
 typed by the owner at the Pi, so it waits for the next visit; the Pi's
 wake-ups (step 1's last part) come from Virgil's report in the same run.
 

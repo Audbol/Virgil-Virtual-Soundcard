@@ -1586,6 +1586,16 @@ Not Dante, but what the thread that replaces Inferno's runs beside:
   period (`timeBeginPeriod(1)`), and undoes the MMCSS registration and the
   period when the thread ends [vsrc] `src/common/platform.cpp`
   (`set_realtime_priority`).
+* The order matters: Virgil set time-critical after MMCSS, and a thread
+  priority set after MMCSS undoes its lift. Measured on two Windows 11
+  PCs (this PC and Elite1, a thread reading its own priority with
+  `NtQueryInformationThread` in a high-priority-class process): MMCSS "Pro
+  Audio" at critical alone, or after time-critical, runs the thread at 26;
+  time-critical after MMCSS at 15. Elite1's kernel traces showed Virgil's
+  engine and our audio thread at 15 in every run, Dante Via's helpers at
+  31 (real-time priority class) [measured, `docs/progress.md` M11]. Ours
+  sets time-critical first since, and so does Virgil's branch
+  `m13-latency` (local).
 * It sleeps on a high-resolution waitable timer
   (`CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`, Windows 10 1803 and later), one
   per thread, then spins the last `spin_us` (50 µs by default) [vsrc]

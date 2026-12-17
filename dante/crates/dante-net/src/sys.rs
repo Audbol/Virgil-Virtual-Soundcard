@@ -185,9 +185,10 @@ impl Realtime {
 
 /// Asks for real-time scheduling for the calling thread, which wakes every
 /// `period_ns`: on Linux `SCHED_FIFO` at `priority` (with the right
-/// privileges); on Windows, as Virgil's own audio threads, MMCSS "Pro
-/// Audio" at critical priority, time-critical thread priority, no power
-/// throttling and a 1 ms timer period; on macOS, as Virgil's, the
+/// privileges); on Windows, as Virgil's own audio threads, time-critical
+/// thread priority and then MMCSS "Pro Audio" at critical priority (which
+/// lifts the thread to 26), no power throttling and a 1 ms timer period;
+/// on macOS, as Virgil's, the
 /// time-constraint policy for `period_ns` (`docs/protocol-facts.md`
 /// section 5, "Virgil's audio threads on Windows" and "on macOS"). Keep the
 /// result for as long as the thread should keep it.
@@ -301,6 +302,51 @@ mod win {
         fn timeEndPeriod(ms: u32) -> u32;
     }
 
+    /// The calling thread's current scheduling priority (1 to 31), for the
+    /// tests: `NtQueryInformationThread`'s basic information.
+    #[cfg(test)]
+    pub fn current_priority() -> Option<i32> {
+        #[repr(C)]
+        struct Basic {
+            exit_status: i32,
+            teb: *mut c_void,
+            client_id: [usize; 2],
+            affinity: usize,
+            priority: i32,
+            base_priority: i32,
+        }
+        #[link(name = "ntdll")]
+        extern "system" {
+            fn NtQueryInformationThread(
+                thread: Handle,
+                class: u32,
+                info: *mut c_void,
+                size: u32,
+                returned: *mut u32,
+            ) -> i32;
+        }
+        let mut basic = Basic {
+            exit_status: 0,
+            teb: std::ptr::null_mut(),
+            client_id: [0; 2],
+            affinity: 0,
+            priority: 0,
+            base_priority: 0,
+        };
+        // SAFETY: class 0 (ThreadBasicInformation) fills `basic`, whose
+        // size is passed; the pseudo-handle names the calling thread.
+        let status = unsafe {
+            NtQueryInformationThread(
+                GetCurrentThread(),
+                0,
+                (&mut basic as *mut Basic).cast(),
+                core::mem::size_of::<Basic>() as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        (status == 0).then_some(basic.priority)
+    }
+
     /// What [`Realtime::start`] was granted, undone when dropped.
     pub struct Realtime {
         mmcss: Handle,
@@ -315,6 +361,12 @@ mod win {
             // arguments; the task name is NUL-terminated UTF-16.
             unsafe {
                 let period = timeBeginPeriod(1) == 0;
+                let thread = GetCurrentThread();
+                // Before MMCSS, never after: a priority set after it undoes
+                // its lift (26 for "Pro Audio" at critical, 15 after;
+                // `docs/progress.md`, M11). Time-critical stays if MMCSS
+                // refuses.
+                SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
                 let task: Vec<u16> = "Pro Audio\0".encode_utf16().collect();
                 let mut index = 0u32;
                 let mmcss = AvSetMmThreadCharacteristicsW(task.as_ptr(), &mut index);
@@ -324,8 +376,6 @@ mod win {
                     AvSetMmThreadPriority(mmcss, AVRT_PRIORITY_CRITICAL);
                     Ok(())
                 };
-                let thread = GetCurrentThread();
-                SetThreadPriority(thread, THREAD_PRIORITY_TIME_CRITICAL);
                 // Never slowed down for power: EcoQoS runs a thread it
                 // throttles on efficiency cores, which wakes it late.
                 let never = Throttling {
@@ -952,6 +1002,25 @@ mod tests {
             let start = mono_ns();
             sleep_until_mono(start + 1_000_000);
             assert!(mono_ns() >= start + 1_000_000);
+        })
+        .join()
+        .unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn mmcss_lifts_the_audio_thread_into_the_real_time_priorities() {
+        // A priority set after MMCSS undoes its lift: the audio thread ran
+        // at 15 that way, below Dante Via's 31 (M11). Not on CI, whose
+        // Windows Server may answer MMCSS without lifting.
+        std::thread::spawn(|| {
+            let before = win::current_priority();
+            let realtime = make_realtime(10, 1_000_000);
+            let after = win::current_priority();
+            if realtime.granted().is_ok() && std::env::var_os("CI").is_none() {
+                assert!(after >= Some(16), "{before:?} to {after:?}");
+            }
+            drop(realtime);
         })
         .join()
         .unwrap();
