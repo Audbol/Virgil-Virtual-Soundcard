@@ -167,6 +167,36 @@ in the first of these runs, and 0 in the first shop run of the day: two
 minutes are too few to tell 0 from 4 at that setting, and a longer run is
 what would.
 
+### 30 minutes at a 0.5 ms tick (2026-12-17, small hours)
+
+That build and released Virgil, 30 minutes a run, one after the other
+(`captures/owner-shop/elite1-2026-12-17-long-runs.txt`):
+
+| Build, tick / receive / transmit | Click | Gaps | Received late | Sends late | Engine held up | Oldest packet | Packets past the receive latency, played |
+|---|---|---|---|---|---|---|---|
+| ours, 0.5 / 1 / 2.5 | 5.08 ms | 18 | 18 | 2 | 496 | 3.3 ms | 4,862 |
+| released, 0.5 / 1 / 2.5 | 5.10 ms | 3 | 4 | 1 | 395 | 3.5 ms | 17,734 |
+| ours, 0.5 / 1.5 / 2.5 | 5.58 ms | 0 | 0 | 0 | 467 | 2.6 ms | 66 |
+
+At the same settings released Virgil lost less, though more of its
+packets came past the receive latency: Virgil's engine there takes a
+received frame until two to three ticks after its place in the ring, ours
+(M13) until one to two (`docs/protocol-facts.md` section 5, "Virgil's
+rings"; M13 above). Most of our 18 were 0.1 ms pieces of packets only 1.6 to 1.9 ms
+old, which released Virgil still played; its 4 were packets 2.1 to 3.5
+ms old and 2 of ours 3.3 ms, Elite1's stalls.
+
+So M13's tick moved, not removed: what an app waits for received audio is
+the receive latency plus the capture hand-over, 1 + 1.5 ms with released
+Virgil at 1 ms and 1.5 + 1 ms with ours at 1.5 ms, the same 2.5 ms, and
+the way out is the same too (both advertise 1 ms there). At that equal
+wait ours held 30 minutes with nothing lost where released Virgil lost
+four pieces; one run each, at different half hours of Elite1. With our
+library the receive latency wants one tick more than released Virgil
+needed for the same steadiness, at no cost to apps. At Windows' defaults
+ours is still 4 ms quicker for apps through a mixer: one tick of
+hand-over and 3 ms of advertised latency, with nothing late either way.
+
 ## M11: Latency (started 2026-12-16)
 
 ### Step 1, first part: the budget
