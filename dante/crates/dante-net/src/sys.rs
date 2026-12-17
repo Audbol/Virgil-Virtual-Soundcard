@@ -428,15 +428,31 @@ mod win {
                 _ => return false,
             }
         }
-        while spin > 0 && super::mono_ns() < deadline {
-            // SAFETY: the caller's event handle; a zero wait only polls.
-            if unsafe { WaitForSingleObject(event, 0) } == 0 {
-                return true;
+        // Looking at the event is a system call, so the busy wait does it
+        // every SPIN_POLL_NS only: 2 to 3 points of a core less than once
+        // a turn, the packets' ages the same (`docs/progress.md`, M13).
+        if spin == 0 {
+            return false;
+        }
+        let mut poll_at = 0;
+        loop {
+            let now = super::mono_ns();
+            if now >= deadline {
+                return false;
+            }
+            if now >= poll_at {
+                // SAFETY: the caller's event handle; a zero wait only polls.
+                if unsafe { WaitForSingleObject(event, 0) } == 0 {
+                    return true;
+                }
+                poll_at = now + SPIN_POLL_NS;
             }
             core::hint::spin_loop();
         }
-        false
     }
+
+    /// How often the busy wait in [`sleep_or_event`] looks at the event.
+    const SPIN_POLL_NS: i64 = 20_000;
 
     /// Sleeps `ns` (more than 0) on the thread's high-resolution timer,
     /// which wakes within a fraction of a millisecond; else as the

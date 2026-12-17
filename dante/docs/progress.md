@@ -121,6 +121,52 @@ apps everywhere. At the lowest setting it is not yet as steady as released
 Virgil on Elite1, and the busy wait at a 0.5 ms tick is the first thing to
 change (spin less, or only where a tick is 1 ms or more).
 
+### The busy wait only at a 1 ms tick (2026-12-16 night)
+
+The same shop run again, 2 minutes a setting
+(`captures/owner-shop/elite1-2026-12-16-spin-rule.txt`). First 0.5 / 1 /
+2.5 three ways: the evening's build with the busy wait off
+(`VIRGIL_DANTE_SPIN_US=0`) and on, then a build whose busy wait looks
+for arrivals every 20 us instead of on every turn (a system call each):
+
+| Build at 0.5 / 1 / 2.5 | Gaps | Engine held up | Received late | Oldest packet |
+|---|---|---|---|---|
+| busy wait off | 4 | 73 | 4 | 2.7 ms |
+| busy wait on | 5 | 4,272 | 6 | 3.6 ms |
+| on, arrivals every 20 us | 3 | 3,636 | 3 | 2.6 ms |
+
+So the system calls were not it (3,636 against 4,151 to 5,383 in the
+three runs with them, the same thousands): the busy CPU itself holds Virgil's engine up at a 0.5 ms tick,
+and the packets come no younger for it. At a 1 ms tick the busy wait
+helps: at 1 / 1 / 3.5 the three runs without it, with it and with it
+again gave 2, 1 and 0 gaps, the sending thread's worst wake-up 3.4, 2.3
+and 1.8 ms late and the oldest packet 3.8, 3.1 and 2.9 ms.
+
+Virgil does not tell the C interface its tick, but its send delay is at
+least two ticks and 0.5 ms (`docs/protocol-facts.md` section 5), so one
+under 2.5 ms means a tick under 1 ms. The C interface now waits busy only
+where it did before *and* the send delay is 2.5 ms or more (at a 1 ms
+tick it is); `VIRGIL_DANTE_SPIN_US` still overrides. The 20 us look stays:
+`load 64 60 --fpp 16 --spin 250` on this PC, before and after in turns,
+gave the same ages (each second's worst: median 1.62 and 1.58 ms before,
+1.54 and 1.62 after; 99 % 2.44 and 2.12, 2.12 and 2.44) and the same send
+lag (0.062 to 0.074 ms) for 2 to 3 points of a core less (63.0 and 60.7 %
+a device before, 60.2 and 58.8 % after).
+
+That build at the shop, then:
+
+| Tick, receive, transmit | Click | Gaps | Engine held up | Received late |
+|---|---|---|---|---|
+| 0.5 ms, 1 ms, 2.5 ms | 5.08 ms | 0 | 43 | 1 |
+| 1 ms, 1 ms, 3.5 ms | 6.10 ms | 0 | 8 | 0 |
+| 1 ms, 4 ms, 6 ms | 11.60 ms | 0 | 0 | 0 |
+
+At 0.5 / 1 / 2.5 that is released Virgil's 0 gaps, 39 and 1 of the
+evening. The same behaviour (no busy wait at a 0.5 ms tick) gave 4 gaps
+in the first of these runs, and 0 in the first shop run of the day: two
+minutes are too few to tell 0 from 4 at that setting, and a longer run is
+what would.
+
 ## M11: Latency (started 2026-12-16)
 
 ### Step 1, first part: the budget

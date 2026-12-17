@@ -208,13 +208,17 @@ fn preferred_leader_is_kept() {
 
 #[test]
 fn the_audio_thread_spins_only_at_low_transmit_latencies() {
-    // Virgil's send delays (`tx_send_delay_for`): 6 ms -> 3.5 ms (its
-    // Windows default), 4 ms -> 2.5 ms, 2.5 ms at a 0.5 ms tick -> 1.5 ms.
+    // Virgil's send delays (`tx_send_delay_for`) at a 1 ms tick: 6 ms ->
+    // 3.5 ms (its Windows default), 4 ms -> 2.5 ms, 3.5 ms -> 2.5 ms.
     assert_eq!(spin_ns(6_000_000, 3_500_000, None), 0);
     assert_eq!(spin_ns(4_000_000, 2_500_000, None), LOW_LATENCY_SPIN_NS);
-    assert_eq!(spin_ns(2_500_000, 1_500_000, None), LOW_LATENCY_SPIN_NS);
+    assert_eq!(spin_ns(3_500_000, 2_500_000, None), LOW_LATENCY_SPIN_NS);
+    // At a 0.5 ms tick: 2.5 ms -> 1.5 ms, 4 ms -> 2.25 ms; no busy wait.
+    assert_eq!(spin_ns(2_500_000, 1_500_000, None), 0);
+    assert_eq!(spin_ns(4_000_000, 2_250_000, None), 0);
     // VIRGIL_DANTE_SPIN_US wins; out of range or not a number, ignored.
     assert_eq!(spin_ns(2_500_000, 1_500_000, Some("0")), 0);
+    assert_eq!(spin_ns(2_500_000, 1_500_000, Some("250")), 250_000);
     assert_eq!(spin_ns(6_000_000, 3_500_000, Some(" 400 ")), 400_000);
     assert_eq!(spin_ns(6_000_000, 3_500_000, Some("5000")), 0);
     assert_eq!(

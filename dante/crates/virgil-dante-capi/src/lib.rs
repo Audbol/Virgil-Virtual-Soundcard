@@ -518,9 +518,16 @@ fn advertised_latency_ns(log: Log) -> u32 {
 /// The audio thread's busy wait before each wake-up on Windows, whose
 /// timers wake it about 0.36 ms late on average: [`LOW_LATENCY_SPIN_NS`]
 /// when the transmit latency leaves the sending thread less than
-/// [`SPIN_BELOW_NS`] after Virgil's send delay, else none; or the
-/// microseconds in `env` (`VIRGIL_DANTE_SPIN_US`, 0 to 1000) for tests and
-/// computers that need otherwise.
+/// [`SPIN_BELOW_NS`] after Virgil's send delay and Virgil's tick is 1 ms,
+/// else none; or the microseconds in `env` (`VIRGIL_DANTE_SPIN_US`, 0 to
+/// 1000) for tests and computers that need otherwise.
+///
+/// Virgil does not pass its tick, but its send delay is at least two ticks
+/// and 0.5 ms (`docs/protocol-facts.md` section 5), so a send delay under
+/// [`SPIN_MIN_SEND_DELAY_NS`] means a tick under 1 ms. At a 0.5 ms tick the
+/// busy wait held Virgil's own engine up thousands of times in 2 minutes
+/// on Elite1, against about 70 without it, and lost more audio, not less;
+/// at a 1 ms tick it helped (`docs/progress.md`, M13).
 fn spin_ns(tx_latency_ns: u32, send_delay_ns: u32, env: Option<&str>) -> i64 {
     if let Some(us) = env
         .and_then(|t| t.trim().parse::<i64>().ok())
@@ -528,7 +535,9 @@ fn spin_ns(tx_latency_ns: u32, send_delay_ns: u32, env: Option<&str>) -> i64 {
     {
         return us * 1000;
     }
-    if i64::from(tx_latency_ns) - i64::from(send_delay_ns) < SPIN_BELOW_NS {
+    let send_delay = i64::from(send_delay_ns);
+    if i64::from(tx_latency_ns) - send_delay < SPIN_BELOW_NS && send_delay >= SPIN_MIN_SEND_DELAY_NS
+    {
         LOW_LATENCY_SPIN_NS
     } else {
         0
@@ -541,6 +550,8 @@ fn spin_ns(tx_latency_ns: u32, send_delay_ns: u32, env: Option<&str>) -> i64 {
 const LOW_LATENCY_SPIN_NS: i64 = 250_000;
 /// See [`spin_ns`].
 const SPIN_BELOW_NS: i64 = 2_000_000;
+/// See [`spin_ns`]: Virgil's send delay at a 1 ms tick is 2.5 ms or more.
+const SPIN_MIN_SEND_DELAY_NS: i64 = 2_500_000;
 
 /// `ns` in frames at `rate`, rounded as Virgil rounds.
 fn frames(ns: u32, rate: u32) -> u64 {

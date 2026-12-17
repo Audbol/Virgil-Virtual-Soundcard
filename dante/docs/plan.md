@@ -454,7 +454,9 @@ Steps (started 2026-12-16):
    each packet's age on Linux, a sixth on Windows, about half again the
    audio path's CPU. A busy wait of 0.25 ms before each wake-up on
    Windows at low transmit latencies, done 2026-12-16: a third of a
-   millisecond off the packets' age for about 40 % of a core.
+   millisecond off the packets' age for about 40 % of a core; only at a
+   1 ms tick since, as at 0.5 ms it held Virgil's engine up (M13 shop
+   runs, `docs/progress.md`).
 3. **The floor on the bench**: the lowest latency two `sine` devices hold
    with no late packet for 10 minutes, on the netns bench and on this PC,
    before and after step 2. Done 2026-12-16 (`docs/progress.md`): on the
