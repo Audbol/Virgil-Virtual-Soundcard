@@ -49,9 +49,12 @@ static std::atomic<long> g_threads{0};  // buffer threads still running (maybe d
 
 namespace {
 
-void to_asio64(int64_t v, unsigned long* hi, unsigned long* lo) {
-  *hi = static_cast<unsigned long>(uint64_t(v) >> 32);
-  *lo = static_cast<unsigned long>(uint64_t(v) & 0xffffffffu);
+// ASIOSamples and ASIOTimeStamp halves: unsigned long in older ASIO SDKs,
+// ASIOUInt32 (32 bits either way on Windows) in newer ones.
+template <class T>
+void to_asio64(int64_t v, T* hi, T* lo) {
+  *hi = static_cast<T>(uint64_t(v) >> 32);
+  *lo = static_cast<T>(uint64_t(v) & 0xffffffffu);
 }
 
 // ASIO system times are timeGetTime() in ns; our clock is mono_ns() (QPC).
@@ -173,7 +176,7 @@ class VirgilAsio : public IASIO {
     return ASIOTrue;
   }
   void getDriverName(char* name) override { std::strcpy(name, "Virgil ASIO"); }
-  long getDriverVersion() override { return 1; }
+  ASIOInt32 getDriverVersion() override { return 1; }
   // The ASIO spec gives the host a 124-byte buffer: never write more.
   void getErrorMessage(char* s) override {
     Lock l(mu_);
@@ -243,7 +246,7 @@ class VirgilAsio : public IASIO {
     return ASE_OK;
   }
 
-  ASIOError getChannels(long* in, long* out) override {
+  ASIOError getChannels(ASIOInt32* in, ASIOInt32* out) override {
     Lock l(mu_);
     if (!client_.is_open()) return ASE_NotPresent;
     *in = in_ch_;
@@ -251,7 +254,7 @@ class VirgilAsio : public IASIO {
     return ASE_OK;
   }
 
-  ASIOError getLatencies(long* in, long* out) override {
+  ASIOError getLatencies(ASIOInt32* in, ASIOInt32* out) override {
     Lock l(mu_);
     if (!client_.is_open()) return ASE_NotPresent;
     const long b = long(session_ ? session_->frames : kPreferred);
@@ -265,7 +268,8 @@ class VirgilAsio : public IASIO {
     return ASE_OK;
   }
 
-  ASIOError getBufferSize(long* minSize, long* maxSize, long* preferred, long* granularity) override {
+  ASIOError getBufferSize(ASIOInt32* minSize, ASIOInt32* maxSize, ASIOInt32* preferred,
+                          ASIOInt32* granularity) override {
     *minSize = kMin;
     *maxSize = kMax;
     *preferred = kPreferred;
@@ -290,7 +294,7 @@ class VirgilAsio : public IASIO {
     return canSampleRate(rate);
   }
 
-  ASIOError getClockSources(ASIOClockSource* clocks, long* num) override {
+  ASIOError getClockSources(ASIOClockSource* clocks, ASIOInt32* num) override {
     if (!clocks || !num || *num < 1) return ASE_InvalidParameter;
     std::memset(clocks, 0, sizeof *clocks);
     clocks->index = 0;
@@ -301,7 +305,7 @@ class VirgilAsio : public IASIO {
     *num = 1;
     return ASE_OK;
   }
-  ASIOError setClockSource(long ref) override { return ref == 0 ? ASE_OK : ASE_InvalidParameter; }
+  ASIOError setClockSource(ASIOInt32 ref) override { return ref == 0 ? ASE_OK : ASE_InvalidParameter; }
 
   // Called from the host's callback on the buffer thread: lock free.
   ASIOError getSamplePosition(ASIOSamples* pos, ASIOTimeStamp* ts) override {
@@ -333,7 +337,7 @@ class VirgilAsio : public IASIO {
     return ASE_OK;
   }
 
-  ASIOError createBuffers(ASIOBufferInfo* infos, long n, long size, ASIOCallbacks* cb) override {
+  ASIOError createBuffers(ASIOBufferInfo* infos, ASIOInt32 n, ASIOInt32 size, ASIOCallbacks* cb) override {
     // Replaces any previous buffers (and stops their stream).
     disposeBuffers();
     if (n < 0 || (n > 0 && !infos)) return ASE_InvalidParameter;
@@ -399,7 +403,7 @@ class VirgilAsio : public IASIO {
     return ASE_OK;
   }
 
-  ASIOError future(long selector, void*) override {
+  ASIOError future(ASIOInt32 selector, void*) override {
     switch (selector) {
       case kAsioCanTimeInfo:
         return ASE_SUCCESS;

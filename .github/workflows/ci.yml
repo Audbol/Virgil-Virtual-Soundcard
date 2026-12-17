@@ -31,7 +31,7 @@ jobs:
           qemu-aarch64 build/tests/virgil_loopback_test
 
   macos:
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4

@@ -29,7 +29,8 @@ static long g_switches = 0;
 static long long g_last_pos = -1;
 static long g_bad_pos = 0, g_skips = 0, g_resyncs = 0;
 
-static ASIOTime* on_switch_ti(ASIOTime* t, long idx, ASIOBool) {
+// ASIOInt32: long in older ASIO SDKs, a 32-bit int in newer ones.
+static ASIOTime* on_switch_ti(ASIOTime* t, ASIOInt32 idx, ASIOBool) {
   if (t) {
     const long long pos = (long long)(((unsigned long long)t->timeInfo.samplePosition.hi << 32) |
                                       t->timeInfo.samplePosition.lo);
@@ -50,9 +51,9 @@ static ASIOTime* on_switch_ti(ASIOTime* t, long idx, ASIOBool) {
   ++g_switches;
   return t;
 }
-static void on_switch(long idx, ASIOBool d) { on_switch_ti(nullptr, idx, d); }
+static void on_switch(ASIOInt32 idx, ASIOBool d) { on_switch_ti(nullptr, idx, d); }
 static void on_rate(ASIOSampleRate) {}
-static long on_message(long sel, long value, void*, double*) {
+static ASIOInt32 on_message(ASIOInt32 sel, ASIOInt32 value, void*, double*) {
   if (sel == kAsioSelectorSupported) return value == kAsioSupportsTimeInfo || value == kAsioResyncRequest;
   if (sel == kAsioSupportsTimeInfo) return 1;
   if (sel == kAsioResyncRequest) return ++g_resyncs, 1;
@@ -81,7 +82,7 @@ int main(int argc, char** argv) {
     if (!std::memchr(msg, 0, 124)) return std::printf("getErrorMessage not terminated\n"), 1;
     return std::printf("init failed: %s\n", msg), 1;
   }
-  long ni, no, mn, mx, pref, gran, li, lo;
+  ASIOInt32 ni, no, mn, mx, pref, gran, li, lo;
   ASIOSampleRate sr;
   a->getChannels(&ni, &no);
   a->getBufferSize(&mn, &mx, &pref, &gran);
@@ -93,7 +94,7 @@ int main(int argc, char** argv) {
   if (a->createBuffers(g_bufs, 2, g_size, &cb) != ASE_OK) return std::printf("createBuffers\n"), 1;
   a->getLatencies(&li, &lo);
   std::printf("channels %ld in / %ld out, %.0f Hz, buffer %ld (min %ld max %ld), latency in %ld "
-              "out %ld frames\n", ni, no, sr, g_size, mn, mx, li, lo);
+              "out %ld frames\n", long(ni), long(no), sr, g_size, long(mn), long(mx), long(li), long(lo));
   a->start();
   Sleep(2000);
   a->stop();
