@@ -265,8 +265,14 @@ and to push `m13-latency` to Virgil's repository (no pull request):
 - The ASIO SDK that steinberg.net/asiosdk serves now has a 32-bit `int`
   for `ASIOInt32`, not `long`, so Virgil's ASIO driver and Virgil
   Control's ASIO host no longer compiled; they use `ASIOInt32` since
-  (e24cad8). Virgil's own release workflow will meet the same, and its
-  `macos-14` runner is no longer offered.
+  (e24cad8). Virgil's own CI and release met the same, and their
+  `macos-14` runner is no longer offered; with the owner's OK the fix
+  went onto Virgil's release branch (`claude/focused-sagan-w3ro3b`,
+  fast-forward to 6b4b95b: `ASIOInt32` also in `tests/asio_host_test.cpp`,
+  `macos-15` in both workflows) after Virgil's CI passed on all four
+  platforms and a build-only release run built every platform (the Mac
+  on a second try; GitHub's Apple-chip Macs were often at capacity that
+  day). Merged into `m13-latency` (ba38948), whose CI passed too.
 - `.github/workflows/tester-build.yml` runs Virgil's packaging that way.
   Run 50114975907 (library 7a22d79): Windows installer and portable zip,
   Linux .deb, .rpm and tarball, the Pi's .deb, tarball and one-file
