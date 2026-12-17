@@ -35,6 +35,7 @@ fn config(tx: Arc<Ring>, rx: Arc<Ring>, send_delay_ns: i64, offsets: (u64, u64))
         tx_ring_offset: offsets.0,
         rx_ring_offset: offsets.1,
         registered_io: None,
+        spin_ns: 0,
     }
 }
 
@@ -50,7 +51,7 @@ fn run_offset(
     send_delay_ns: i64,
     offsets: (u64, u64),
 ) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
-    run_with(rx_latency_ns, send_delay_ns, offsets, false)
+    run_with(rx_latency_ns, send_delay_ns, offsets, false, 0)
 }
 
 /// A socket on 127.0.0.1; with `rio`, one for RIO.
@@ -72,6 +73,7 @@ fn run_with(
     send_delay_ns: i64,
     offsets: (u64, u64),
     rio: bool,
+    spin_ns: i64,
 ) -> (Arc<Ring>, Arc<Ring>, Audio, Audio) {
     let tx_ring = marked(4);
     let quiet = Arc::new(Ring::new(4, FRAMES));
@@ -88,11 +90,13 @@ fn run_with(
             (offsets.0, 0),
         );
         c.registered_io = rio.then_some(n);
+        c.spin_ns = spin_ns;
         c
     };
     let sender = Audio::start(registered(0), tx_sockets, Vec::new()).unwrap();
     let mut c = config(quiet.clone(), rx_ring.clone(), 0, (0, offsets.1));
     c.registered_io = rio.then_some(2);
+    c.spin_ns = spin_ns;
     let receiver = Audio::start(c, Vec::new(), sockets).unwrap();
     receiver.set_plan(Plan {
         tx: Vec::new(),
@@ -177,7 +181,7 @@ fn samples_arrive_where_they_were_sent() {
 #[cfg(windows)]
 #[test]
 fn registered_io_carries_samples_and_keepalives() {
-    let (tx_ring, rx_ring, mut sender, mut receiver) = run_with(60_000_000, 0, (0, 0), true);
+    let (tx_ring, rx_ring, mut sender, mut receiver) = run_with(60_000_000, 0, (0, 0), true, 0);
     std::thread::sleep(Duration::from_millis(300));
     let now = frame_of(sys::tai_ns(), 48_000);
     sender.stop();
@@ -209,6 +213,29 @@ fn registered_io_carries_samples_and_keepalives() {
         let to = unpack(receiver.shared().sources[k].load(Ordering::Relaxed)).unwrap();
         assert_eq!(*from.ip(), Ipv4Addr::LOCALHOST);
         assert_ne!(from, to);
+    }
+}
+
+/// Waiting the last 0.25 ms busy before each wake-up (Windows), both
+/// threads still carry every frame, and the receiver still wakes for
+/// datagrams that arrive while it waits.
+#[cfg(windows)]
+#[test]
+fn spinning_threads_carry_samples_and_wake_for_datagrams() {
+    let (tx_ring, rx_ring, mut sender, mut receiver) =
+        run_with(60_000_000, 0, (0, 0), true, 250_000);
+    std::thread::sleep(Duration::from_millis(300));
+    let now = frame_of(sys::tai_ns(), 48_000);
+    sender.stop();
+    receiver.stop();
+    let rx = &receiver.shared().stats;
+    assert!(Stats::get(&sender.shared().stats.tx_packets) > 500);
+    assert!(Stats::get(&rx.rx_packets) > 500);
+    assert_eq!(Stats::get(&rx.gaps), 0);
+    assert!(Stats::get(&rx.arrivals) > 100);
+    for f in now - 7_200..now - 2_400 {
+        assert_eq!(rx_ring.get(f, 0), tx_ring.get(f, 0), "frame {f}");
+        assert_eq!(rx_ring.get(f, 3), tx_ring.get(f, 2));
     }
 }
 

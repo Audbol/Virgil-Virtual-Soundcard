@@ -92,10 +92,34 @@ pub fn sleep_until_readable(deadline: i64, fds: &mut [libc::pollfd]) -> bool {
 }
 
 /// Sleeps until [`mono_ns`] reaches `deadline`, or less if `event` is
-/// signalled: whether it was.
+/// signalled: whether it was. The last `spin` ns it waits busy, watching
+/// the event (see [`sleep_until_mono_spin`]).
 #[cfg(windows)]
-pub fn sleep_until_signalled(deadline: i64, event: *mut std::ffi::c_void) -> bool {
-    win::sleep_or_event(deadline, event)
+pub fn sleep_until_signalled(deadline: i64, event: *mut std::ffi::c_void, spin: i64) -> bool {
+    win::sleep_or_event(deadline, event, spin)
+}
+
+/// Sleeps until [`mono_ns`] reaches `deadline`, on Windows the last `spin`
+/// ns busy: its timers wake up to about half a millisecond late, so it
+/// sleeps until `spin` before and waits the rest on the clock, using that
+/// much of a CPU at most. Elsewhere `spin` is not needed and not used.
+pub fn sleep_until_mono_spin(deadline: i64, spin: i64) {
+    #[cfg(windows)]
+    if spin > 0 {
+        loop {
+            let left = deadline - mono_ns();
+            if left <= spin {
+                break;
+            }
+            win::sleep_ns(left - spin);
+        }
+        while mono_ns() < deadline {
+            core::hint::spin_loop();
+        }
+        return;
+    }
+    let _ = spin;
+    sleep_until_mono(deadline)
 }
 
 /// Sleeps until [`mono_ns`] reaches `deadline`.
@@ -365,17 +389,19 @@ mod win {
 
     /// Sleeps until [`super::mono_ns`] reaches `deadline` on the thread's
     /// high-resolution timer, or less if `event` is signalled: whether it
-    /// was. Without the timer, waits on the event alone, to the millisecond.
-    pub fn sleep_or_event(deadline: i64, event: Handle) -> bool {
+    /// was; the last `spin` ns busy, watching the event. Without the timer,
+    /// waits on the event alone, to the millisecond.
+    pub fn sleep_or_event(deadline: i64, event: Handle, spin: i64) -> bool {
         let timer = TIMER
             .try_with(|t| t.0.get())
             .unwrap_or(core::ptr::null_mut());
+        let spin = spin.max(0);
         loop {
             let left = deadline - super::mono_ns();
-            if left <= 20_000 {
-                return false;
+            if left <= spin.max(20_000) {
+                break;
             }
-            let due = -(left / 100).max(1);
+            let due = -((left - spin) / 100).max(1);
             // SAFETY: our own timer, no completion routine; the caller's
             // event handle.
             let woke = unsafe {
@@ -402,6 +428,14 @@ mod win {
                 _ => return false,
             }
         }
+        while spin > 0 && super::mono_ns() < deadline {
+            // SAFETY: the caller's event handle; a zero wait only polls.
+            if unsafe { WaitForSingleObject(event, 0) } == 0 {
+                return true;
+            }
+            core::hint::spin_loop();
+        }
+        false
     }
 
     /// Sleeps `ns` (more than 0) on the thread's high-resolution timer,

@@ -6,7 +6,7 @@
 //! flow, each flow on its own socket each way, 32 frames a packet, 48 kHz
 //! 24-bit (`--fpp N` frames instead), a 1 ms tick and real-time scheduling.
 //!
-//!     cargo run --release -p dante-net --example load -- [CH] [SECS] [--latency US] [--fpp N] [--no-realtime] [--no-send] [--no-rio]
+//!     cargo run --release -p dante-net --example load -- [CH] [SECS] [--latency US] [--fpp N] [--spin US] [--no-realtime] [--no-send] [--no-rio]
 //!
 //! CH defaults to 64 and SECS to 30. It prints the CPU time of the whole
 //! process (both threads, user and kernel; one device's share is half) as a
@@ -57,6 +57,13 @@ fn main() {
         }
         _ => LATENCY_NS,
     };
+    let spin_ns = match args.iter().position(|a| a == "--spin") {
+        Some(i) if i + 1 < args.len() => {
+            args.remove(i);
+            args.remove(i).parse::<i64>().expect("--spin: microseconds") * 1000
+        }
+        _ => 0,
+    };
     let fpp = match args.iter().position(|a| a == "--fpp") {
         Some(i) if i + 1 < args.len() => {
             args.remove(i);
@@ -73,8 +80,8 @@ fn main() {
     let flows = channels.div_ceil(SLOTS);
 
     let clock = Arc::new(MediaClock::new());
-    let (mut a, a_rx) = side(channels, flows, &clock, realtime, rio);
-    let (mut b, b_rx) = side(channels, flows, &clock, realtime, rio);
+    let (mut a, a_rx) = side(channels, flows, &clock, realtime, rio, spin_ns);
+    let (mut b, b_rx) = side(channels, flows, &clock, realtime, rio, spin_ns);
     a.set_plan(plan(channels, &b_rx, send, latency_ns, fpp));
     b.set_plan(plan(channels, &a_rx, send, latency_ns, fpp));
     std::thread::sleep(Duration::from_secs(SETTLE_SECS));
@@ -188,6 +195,7 @@ fn side(
     clock: &Arc<MediaClock>,
     realtime: bool,
     rio: bool,
+    spin_ns: i64,
 ) -> (Audio, Vec<SocketAddrV4>) {
     let bind = || socket(rio);
     let tx: Vec<UdpSocket> = (0..flows).map(|_| bind()).collect();
@@ -212,6 +220,7 @@ fn side(
             tx_ring_offset: 0,
             rx_ring_offset: 0,
             registered_io: rio.then_some(flows),
+            spin_ns,
         },
         tx,
         rx,

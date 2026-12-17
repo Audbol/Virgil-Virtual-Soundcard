@@ -452,7 +452,9 @@ Steps (started 2026-12-16):
    Windows. 16 frames a packet at 44.1 and 48 kHz (32 above) advertised
    and asked, as the AVIO, done 2026-12-16: a third of a millisecond off
    each packet's age on Linux, a sixth on Windows, about half again the
-   audio path's CPU.
+   audio path's CPU. A busy wait of 0.25 ms before each wake-up on
+   Windows at low transmit latencies, done 2026-12-16: a third of a
+   millisecond off the packets' age for about 40 % of a core.
 3. **The floor on the bench**: the lowest latency two `sine` devices hold
    with no late packet for 10 minutes, on the netns bench and on this PC,
    before and after step 2. Done 2026-12-16 (`docs/progress.md`): on the

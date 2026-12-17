@@ -388,6 +388,18 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     settings.clock = media.clone();
     settings.tx_ring = Some(tx_ring);
     settings.rx_ring = Some(rx_ring);
+    // Windows: the audio thread's busy wait before each wake-up.
+    let spin_us = std::env::var("VIRGIL_DANTE_SPIN_US").ok();
+    settings.spin_ns = spin_ns(tx_latency, c.tx_send_delay_ns, spin_us.as_deref());
+    if cfg!(windows) && spin_us.is_some() {
+        log.say(
+            WARNING,
+            &format!(
+                "virgil-dante: the audio thread waits busy {} us before each wake-up (VIRGIL_DANTE_SPIN_US)",
+                settings.spin_ns / 1000
+            ),
+        );
+    }
     // Windows: RIO, unless `VIRGIL_DANTE_NO_RIO` is set, a way back to
     // ordinary sockets should a system misbehave with it.
     if std::env::var_os("VIRGIL_DANTE_NO_RIO").is_some() {
@@ -502,6 +514,33 @@ fn advertised_latency_ns(log: Log) -> u32 {
         _ => ADVERTISED_LATENCY_NS,
     }
 }
+
+/// The audio thread's busy wait before each wake-up on Windows, whose
+/// timers wake it about 0.36 ms late on average: [`LOW_LATENCY_SPIN_NS`]
+/// when the transmit latency leaves the sending thread less than
+/// [`SPIN_BELOW_NS`] after Virgil's send delay, else none; or the
+/// microseconds in `env` (`VIRGIL_DANTE_SPIN_US`, 0 to 1000) for tests and
+/// computers that need otherwise.
+fn spin_ns(tx_latency_ns: u32, send_delay_ns: u32, env: Option<&str>) -> i64 {
+    if let Some(us) = env
+        .and_then(|t| t.trim().parse::<i64>().ok())
+        .filter(|us| (0..=1000).contains(us))
+    {
+        return us * 1000;
+    }
+    if i64::from(tx_latency_ns) - i64::from(send_delay_ns) < SPIN_BELOW_NS {
+        LOW_LATENCY_SPIN_NS
+    } else {
+        0
+    }
+}
+
+/// See [`spin_ns`]: halves how late packets go, for about 40 % of a CPU
+/// core with 16 frames a packet (`docs/progress.md`, M11 "Steadier timing
+/// on Windows").
+const LOW_LATENCY_SPIN_NS: i64 = 250_000;
+/// See [`spin_ns`].
+const SPIN_BELOW_NS: i64 = 2_000_000;
 
 /// `ns` in frames at `rate`, rounded as Virgil rounds.
 fn frames(ns: u32, rate: u32) -> u64 {

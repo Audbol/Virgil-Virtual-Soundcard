@@ -115,6 +115,10 @@ pub struct AudioSettings {
     /// ordinary sockets and adds no latency (`docs/progress.md`, "RIO
     /// prototype on Windows"). Ignored elsewhere.
     pub registered_io: bool,
+    /// Windows: how long before each wake-up the audio thread waits busy
+    /// instead of sleeping, ns ([`crate::audio::Config::spin_ns`]); 0, none,
+    /// by default (`docs/progress.md`, M11 "Steadier timing on Windows").
+    pub spin_ns: i64,
 }
 
 impl Default for AudioSettings {
@@ -135,6 +139,7 @@ impl Default for AudioSettings {
             rx_ring_offset: 0,
             rx_ring_follows_latency: false,
             registered_io: true,
+            spin_ns: 0,
         }
     }
 }
@@ -925,6 +930,7 @@ impl Device {
                 tx_ring_offset: settings.tx_ring_offset,
                 rx_ring_offset: rx_ring_offset(settings, control.rx_latency_ns),
                 registered_io: rio_rx,
+                spin_ns: settings.spin_ns,
             },
             tx_sockets,
             rx_sockets,

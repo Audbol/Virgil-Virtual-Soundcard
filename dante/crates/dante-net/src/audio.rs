@@ -219,6 +219,11 @@ pub struct Config {
     /// back to the transmit sockets ([`Shared::keepalives`]). `None` for
     /// ordinary sockets only.
     pub registered_io: Option<usize>,
+    /// How long before each wake-up the thread stops sleeping and waits
+    /// busy, ns: on Windows, whose timers wake up to about half a
+    /// millisecond late, packets then go closer to when they are due, for
+    /// up to that much CPU a wake-up. 0: none. Elsewhere not used.
+    pub spin_ns: i64,
 }
 
 /// Counters, as `VgDanteRxStats` and `VgDanteTxStats` have them, updated
@@ -276,6 +281,8 @@ pub struct Stats {
     pub running_wakeups: AtomicU64,
     /// Wake-ups.
     pub wakeups: AtomicU64,
+    /// How late those were, ns, summed: over `wakeups`, the mean.
+    pub wakeup_lag_ns: AtomicU64,
     /// Wake-ups for a datagram that arrived before the next one due, not
     /// counted in `wakeups`.
     pub arrivals: AtomicU64,
@@ -812,6 +819,7 @@ struct Local {
     lag_over: [u64; 4],
     running: u64,
     wakeups: u64,
+    wakeup_lag_ns: u64,
     arrivals: u64,
 }
 
@@ -956,7 +964,7 @@ impl State {
         #[cfg(windows)]
         if self.listen && !self.plan.rx.is_empty() {
             if let Some(event) = self.rio.as_mut().and_then(|r| r.queues.arm()) {
-                return sys::sleep_until_signalled(deadline, event);
+                return sys::sleep_until_signalled(deadline, event, self.config.spin_ns);
             }
         }
         #[cfg(target_os = "linux")]
@@ -983,13 +991,14 @@ impl State {
                 return sys::sleep_until_readable(deadline, &mut fds[..n]);
             }
         }
-        sys::sleep_until_mono(deadline);
+        sys::sleep_until_mono_spin(deadline, self.config.spin_ns);
         false
     }
 
     fn note_wakeup(&mut self, lag_ns: i64) {
         let l = &mut self.local;
         l.wakeups += 1;
+        l.wakeup_lag_ns += lag_ns.max(0) as u64;
         let lag = frame_of(lag_ns, self.config.sample_rate);
         l.max_lag = l.max_lag.max(lag);
         for (i, limit) in [500_000, 1_000_000, 2_000_000, 4_000_000]
@@ -1367,6 +1376,7 @@ impl State {
         add(&s.send_errors, &mut l.send_errors);
         add(&s.running_wakeups, &mut l.running);
         add(&s.wakeups, &mut l.wakeups);
+        add(&s.wakeup_lag_ns, &mut l.wakeup_lag_ns);
         add(&s.arrivals, &mut l.arrivals);
         add(&s.send_lag_samples, &mut l.send_lag);
         for i in 0..4 {

@@ -276,6 +276,51 @@ Windows, this PC, `load 64 120`, in turns, two rounds each:
 What is left on Windows is mostly the sender's timer grain: a packet
 goes up to 0.5 ms after it is due.
 
+### Steadier timing on Windows (2026-12-16)
+
+At the shop (M13 below) Elite1 woke the threads up to 3.4 ms late now and
+then, which the lowest settings did not always cover. Windows wakes a
+thread on its high-resolution timer about 0.36 ms late on average (this
+PC), whatever the system's timer resolution: asking for its finest, 0.5
+ms, changed nothing. `wakeups` now prints the mean lag and the process's
+CPU time and takes `--spin US` and `--cpu N`; `audio::Stats` sums the
+wake-up lag (`wakeup_lag_ns`).
+
+`audio::Config::spin_ns` (Windows): the thread sleeps until that long
+before each wake-up and waits the rest busy, still watching the RIO
+event, so packets go closer to when they are due. The thread alone, due
+every 0.333 ms (16 frames), 15 s, this PC:
+
+| Spin | Mean lag | Worst | Over 1 ms | CPU |
+|---|---|---|---|---|
+| none | 0.365 ms | 1.40 to 1.44 ms | 117 to 169 | 1.2 % |
+| 0.25 ms | 0.170 ms | 1.12 to 1.17 ms | 45 to 63 | 16 % |
+| 0.5 ms | 0.001 ms | 0.79 ms | 0 | 98 % |
+
+Elite1 (i5-6500, 4 cores, Windows' Balanced power plan, Hyper-V's switch
+on), 30 s each: any CPU 0.52 ms mean, 595 over 1 ms, worst 1.58 ms; kept
+on one CPU (each of the four) 0.54 to 0.57 ms, 542 to 2,438 over 1 ms and
+stalls of 12.6 to 15.9 ms, so no CPU is free of them and pinning only
+traps the thread; with 0.25 ms of spin 0.26 ms mean, 70 over 1 ms, worst
+2.17 ms, 15.5 % of a core.
+
+`load 64 90 --fpp 16`, this PC, in turns:
+
+| Spin | Send lag (mean) | Each second's worst age: median, 99 % | Seconds over 2 ms of 90 | CPU a device |
+|---|---|---|---|---|
+| none | 0.273, 0.276 ms | 1.90, 1.88 ms; 2.44, 2.50 ms | 17, 18 | 24.9, 24.5 % |
+| 0.1 ms | 0.227 ms | 1.81 ms; 2.65 ms | 8 | 27.6 % |
+| 0.25 ms | 0.060, 0.059 ms | 1.52, 1.52 ms; 1.90, 2.40 ms | 1, 2 | 62.5, 62.9 % |
+
+So 0.25 ms of spin takes about 0.37 ms off the packets' age and most of
+the seconds over 2 ms, for about 38 points of a core; 0.1 ms does little.
+The C interface spins 0.25 ms only where it counts: when Virgil's
+transmit latency leaves the sending thread less than 2 ms after its send
+delay (4 ms or less at a 1 ms tick; not at Windows' default 6 ms);
+`VIRGIL_DANTE_SPIN_US` (0 to 1000) sets it otherwise. Elite1's Balanced
+power plan and Hyper-V are the owner's to change; High Performance may
+take more of its stalls away.
+
 ### Step 2, third part: 16 frames a packet
 
 Our chan TXT advertised `fpp=32,2` at every rate, as released Virgil, and
