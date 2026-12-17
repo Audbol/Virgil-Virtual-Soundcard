@@ -651,6 +651,30 @@ The small hold-ups went down by about a third, the gaps from 15 to 9
 (one run each, at different hours). The one late send came in a 2.9 ms
 stall of the whole computer at 10:03, so 2 ms still does not hold 30
 minutes on Elite1: what is left is Windows' timer, not who gets the CPU.
+
+### Elite1's processor idle states (2026-12-17)
+
+Elite1's power plan, read only: Balanced, processor idle allowed with no
+limit on its depth ("Processor idle state maximum" 0), minimum processor
+state 5 %, the processor choosing its own speed, core parking and PCIe
+link power saving off; Windows' default boot timer options (dynamic tick
+on); the timer at 1 ms, asked for by Virgil, Virgil Control and Dante Via's
+helpers (`powercfg /energy`). An HP EliteDesk 800 G3 Mini, Core i5-6500.
+
+With the owner's OK, "Processor idle state maximum" set to 1 (plugged in)
+for one 2-minute loop at 0.25 / 1.5 / 2 under the kernel trace, then back
+to 0 for another. While Virgil ran:
+
+| | Idle limit 1 | No limit (default) |
+|---|---|---|
+| CPUs leaving idle state 2, 1, 0 | 2,118,670; 6,214; 20,607 | 2,132,807; 13,212; 19,739 |
+| Timer gaps 1 to 1.5 ms, longer | 166, 2 (longest 3.4 ms) | 206, 1 (longest 1.5 ms) |
+| Late sends, gaps in the loop | 2, 1 | 1, 1 |
+
+The CPUs kept going to the same idle state, so Windows did not apply the
+limit on this machine, and the late timer stayed. No 30-minute run; the
+setting is back at 0. Left to try: processor idle off altogether, then
+dynamic tick off (a restart each way), both the owner's call.
  It needs one `sudo`
 typed by the owner at the Pi, so it waits for the next visit; the Pi's
 wake-ups (step 1's last part) come from Virgil's report in the same run.
