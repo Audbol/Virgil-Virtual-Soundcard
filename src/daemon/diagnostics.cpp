@@ -533,13 +533,17 @@ std::vector<std::string> Diagnostics::hints_locked(int64_t now) const {
                     "Receive latency in Settings.",
                     rx_latency_ms_));
   if (net_late && age > 0) {
-    static const double steps[] = {1, 2, 4, 5, 10, 20, 40, 50, 100, 150, 200};
+    // The engine copies a received frame until one to two ticks after its
+    // place (the receive latency), so a packet `age` old plays from a
+    // receive latency of age - one tick; half a millisecond more for the
+    // next one. The panel's 0.5 ms steps up to 10 ms, then coarser.
+    const double need = age - period_ms_ + 0.5;
+    static const double coarse[] = {20, 40, 50, 100, 150, 200};
     double want = 0;
-    for (double s : steps)
-      if (s > rx_latency_ms_ && s >= age * 1.2 + 0.5) {
-        want = s;
-        break;
-      }
+    for (int i = 1; i <= 20 && want == 0; ++i)
+      if (i * 0.5 > rx_latency_ms_ && i * 0.5 >= need) want = i * 0.5;
+    for (double s : coarse)
+      if (want == 0 && s > rx_latency_ms_ && s >= need) want = s;
     if (want > 40)
       h.push_back(fmt("Audio from the network arrived too late and was lost (packets up to %.1f ms old; receive "
                       "latency %.1f ms). Packets that late come from Wi-Fi or an overloaded network path: use "

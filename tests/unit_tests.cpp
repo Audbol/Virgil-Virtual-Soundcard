@@ -524,7 +524,7 @@ TEST(diagnostics_events_and_hints) {
   std::string j = d.json(t);
   CHECK(j.find("3.0 ms of audio from the network arrived too late and was lost (packets up to 5.0 ms old") !=
         std::string::npos);
-  CHECK(j.find("Raise Receive latency to 10 ms") != std::string::npos);
+  CHECK(j.find("Raise Receive latency to 4.5 ms") != std::string::npos);
   // An app that missed its deadline; lost network audio; a lost clock leader.
   c.apps[0].underrun_ticks += 3;
   c.rx_gaps += 2;
@@ -930,6 +930,37 @@ TEST(control_no_clock_leader_notice) {
   }
 }
 
+TEST(diagnostics_receive_latency_hint_follows_the_tick) {
+  // The engine copies a received frame until one to two ticks after its
+  // place, so the hint asks for the age - one tick + 0.5 ms, in 0.5 ms steps
+  // (Elite1 at a 0.5 ms tick lost packets 1.6 to 1.9 ms old at 1 ms and
+  // none in 30 minutes at 1.5 ms).
+  auto hint = [](uint32_t tick_us, uint32_t latency_us, uint64_t age_samples) {
+    Config cfg;
+    cfg.tick_us = tick_us;
+    cfg.latency_us = latency_us;
+    cfg.tx_latency_us = 6000;
+    std::string err;
+    CHECK(validate_config(&cfg, &err));
+    Diagnostics d;
+    int64_t t = 1700000000000LL;
+    d.engine_started(cfg, t);
+    EngineCounters c;
+    c.state = kStatePtpLocked;
+    c.grandmaster = "00:1d:c1:aa:bb:cc";
+    for (int i = 0; i < 5; ++i) d.sample(c, cfg, t += 1000);
+    c.rx_late_packets += 1;
+    c.rx_lost_late_samples += 5;
+    c.rx_max_age_samples = age_samples;
+    d.sample(c, cfg, t += 1000);
+    return d.json(t);
+  };
+  CHECK(hint(500, 1000, 91).find("Raise Receive latency to 2 ms") != std::string::npos);     // 1.9 ms old
+  CHECK(hint(500, 1000, 158).find("Raise Receive latency to 3.5 ms") != std::string::npos);  // 3.3 ms old
+  CHECK(hint(1000, 4000, 48 * 12).find("Raise Receive latency to 20 ms") != std::string::npos);
+  CHECK(hint(1000, 4000, 48 * 60).find("raise Receive latency to 100 ms") != std::string::npos);
+}
+
 TEST(diagnostics_near_late_packets_and_lost_late_audio) {
   Config cfg;
   std::string err;
@@ -960,7 +991,7 @@ TEST(diagnostics_near_late_packets_and_lost_late_audio) {
   j = d.json(t);
   CHECK(j.find("0.5 ms of audio from the network arrived too late and was lost (receive latency") !=
         std::string::npos);
-  CHECK(j.find("Raise Receive latency to 10 ms") != std::string::npos);
+  CHECK(j.find("Raise Receive latency to 4.5 ms") != std::string::npos);
   // Sending thread near misses: in the report and JSON, not dropouts.
   c.tx_max_wakeup_lag_samples = 48 * 3;
   c.tx_lag_over[0] += 5;
