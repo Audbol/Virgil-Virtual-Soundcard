@@ -153,6 +153,12 @@ bool set_realtime_priority(int, int64_t) {
   };
   thread_local RtState rt;
   if (!rt.period) rt.period = timeBeginPeriod(1) == TIMERR_NOERROR;
+  // Time-critical before MMCSS, never after: a priority set after it undoes
+  // MMCSS's lift into the real-time priorities (26 for "Pro Audio" at
+  // critical; 15 when set after). It stays if MMCSS refuses.
+  if (!rt.mmcss && !SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL))
+    sched_warn(&g_sched_warned_prio,
+               "time-critical thread priority refused (error " + std::to_string(GetLastError()) + ")");
   DWORD task_index = 0;
   HANDLE h = rt.mmcss ? rt.mmcss : AvSetMmThreadCharacteristicsW(L"Pro Audio", &task_index);
   rt.mmcss = h;
@@ -160,9 +166,6 @@ bool set_realtime_priority(int, int64_t) {
   else
     sched_warn(&g_sched_warned_mmcss, "MMCSS \"Pro Audio\" scheduling refused (error " +
                                           std::to_string(GetLastError()) + ")");
-  if (!SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_TIME_CRITICAL))
-    sched_warn(&g_sched_warned_prio,
-               "time-critical thread priority refused (error " + std::to_string(GetLastError()) + ")");
   if (!opt_out_of_thread_throttling())
     sched_warn(&g_sched_warned_throttle, "could not opt an audio thread out of power throttling (error " +
                                              std::to_string(GetLastError()) + ")");
