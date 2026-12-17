@@ -51,7 +51,15 @@ add_library(virgil_net STATIC
   src/common/ptp.cpp
   src/common/config.cpp
   src/daemon/engine.cpp)
-include(cmake/rust_bridge.cmake)
+# VIRGIL_DANTE_SOURCE_DIR (or the environment variable): build the Dante
+# library from that virgil-dante checkout instead of the bridge.
+set(VIRGIL_DANTE_SOURCE_DIR "$ENV{VIRGIL_DANTE_SOURCE_DIR}" CACHE PATH
+    "A virgil-dante checkout to build the Dante library from, instead of the bridge")
+if(VIRGIL_DANTE_SOURCE_DIR)
+  include(cmake/virgil_dante_library.cmake)
+else()
+  include(cmake/rust_bridge.cmake)
+endif()
 target_link_libraries(virgil_net PUBLIC virgil_client virgil_dante)
 if(WIN32)
   target_link_libraries(virgil_net PUBLIC ws2_32 iphlpapi)
