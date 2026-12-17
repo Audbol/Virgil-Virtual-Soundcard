@@ -141,17 +141,18 @@ std::wstring driver_message(IASIO* d) {
 }
 
 // ---- the C callbacks (no user pointer: g_active) ----
-void cb_switch(long index, ASIOBool) {
+// ASIOInt32: long in older ASIO SDKs, a 32-bit int in newer ones.
+void cb_switch(ASIOInt32 index, ASIOBool) {
   if (Host* h = g_active.load(std::memory_order_acquire)) h->on_buffer(index, nullptr);
 }
-ASIOTime* cb_switch_ti(ASIOTime* t, long index, ASIOBool) {
+ASIOTime* cb_switch_ti(ASIOTime* t, ASIOInt32 index, ASIOBool) {
   if (Host* h = g_active.load(std::memory_order_acquire)) h->on_buffer(index, t);
   return t;
 }
 void cb_rate(ASIOSampleRate) {
   if (Host* h = g_active.load(std::memory_order_acquire)) h->on_reset();
 }
-long cb_message(long selector, long value, void*, double*) {
+ASIOInt32 cb_message(ASIOInt32 selector, ASIOInt32 value, void*, double*) {
   Host* h = g_active.load(std::memory_order_acquire);
   switch (selector) {
     case kAsioSelectorSupported:
@@ -222,10 +223,10 @@ IASIO* load_driver(const std::wstring& name, HWND wnd, std::wstring* error) {
 }
 
 void read_details(IASIO* d, Probe* p) {
-  long ni = 0, no = 0;
+  ASIOInt32 ni = 0, no = 0;
   if (d->getChannels(&ni, &no) != ASE_OK) ni = no = 0;
-  p->inputs = unsigned(std::max(0L, ni));
-  p->outputs = unsigned(std::max(0L, no));
+  p->inputs = unsigned(std::max<long>(0L, ni));
+  p->outputs = unsigned(std::max<long>(0L, no));
   for (int dir = 0; dir < 2; ++dir) {
     const long n = dir == 0 ? ni : no;
     auto& names = dir == 0 ? p->input_names : p->output_names;
@@ -243,7 +244,7 @@ void read_details(IASIO* d, Probe* p) {
       }
     }
   }
-  long mn = 0, mx = 0, pr = 0, gr = 0;
+  ASIOInt32 mn = 0, mx = 0, pr = 0, gr = 0;
   if (d->getBufferSize(&mn, &mx, &pr, &gr) == ASE_OK) {
     p->min_buffer = mn;
     p->max_buffer = mx;

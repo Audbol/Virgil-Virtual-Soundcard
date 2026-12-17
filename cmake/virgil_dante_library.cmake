@@ -37,7 +37,10 @@ set(_vd_env ${CMAKE_COMMAND} -E env)
 if(MSVC AND CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "^MultiThreaded(Debug)?$")
   list(APPEND _vd_env "RUSTFLAGS=-Ctarget-feature=+crt-static")
 endif()
-set(_vd_cargo cargo build --release --locked -p virgil-dante-capi --target-dir "${_vd_cargo_dir}")
+# Only the static library: the crate's cdylib would need a linker for the
+# target, which a cross build may not have.
+set(_vd_cargo cargo rustc --release --locked -p virgil-dante-capi --crate-type staticlib
+    --target-dir "${_vd_cargo_dir}")
 set(_vd_commands "")
 set(_vd_libs "")
 if(MSVC)
