@@ -502,7 +502,10 @@ arrive (`docs/progress.md`).
 - Virgil built against the library on Windows, Linux and the Pi, and on
   macOS with a tester's Mac.
 - Virgil's diagnostics count the packets the library drops as too late as
-  lost (open since check 6d).
+  lost (open since check 6d). Done 2026-12-17: late packets are written
+  and counted by Virgil's engine, and one half a ring late shows as a gap
+  (`docs/progress.md`, M13); its receive latency hint follows the M13
+  engine (Virgil c7c996d, local).
 - A beta for testers next to released Virgil, then the default.
 - Then `bridge/` and `third_party/` deleted, and this repository merged
   into Virgil's with its history.

@@ -197,6 +197,28 @@ needed for the same steadiness, at no cost to apps. At Windows' defaults
 ours is still 4 ms quicker for apps through a mixer: one tick of
 hand-over and 3 ms of advertised latency, with nothing late either way.
 
+### The receive latency hint, and late packets as lost (2026-12-17)
+
+Two things on Virgil's side after the shop runs, on the local branch:
+
+* **The receive latency hint** (Virgil c7c996d). After network audio was
+  lost, Virgil's diagnostics asked for 1.2 times the oldest packet's age
+  + 0.5 ms from steps of 1, 2, 4, 5 and 10 ms: 4 ms for the 1.9 ms
+  packets Elite1 lost at 1 ms, where 1.5 ms held 30 minutes. The M13
+  engine copies a received frame until one to two ticks after its place,
+  so the hint now asks for the age less one tick, plus 0.5 ms, in the
+  panel's 0.5 ms steps: 2 ms there, and 4.5 ms instead of 10 ms for a
+  5 ms packet at a 1 ms tick and 4 ms. Virgil's unit tests pass (62, one
+  new) against the library in WSL; not rebuilt on Windows.
+* **Late packets counted as lost** (open since check 6d): nothing left.
+  Since ed1d198 the library writes a late packet unless it is half a ring
+  late, and Virgil's engine counts the frames written after its last copy
+  as lost (`rx_lost_late_samples`): 18 counted against 18 gaps in the
+  tone in the 30-minute run above. A packet half a ring late is dropped
+  before the stream's next expected frame moves on, so the next packet
+  counts it as a gap (`audio.rs`), which Virgil reports as lost network
+  audio.
+
 ## M11: Latency (started 2026-12-16)
 
 ### Step 1, first part: the budget
