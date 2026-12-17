@@ -1,0 +1,67 @@
+Elite1, 2026-12-16 19:24-19:34: vd-virgil = Virgil branch m13-latency (22edf1e) on virgil-dante 0f13e6f,
+48 kHz, tone out to AVIO-DAO2 (192.168.8.206) CH1, cabled to AVIO-DAI2 (192.168.8.181) CH1, routed to vd-virgil RX 1.
+Settings tick/receive/transmit in us. Per setting: vd_tone listen 120 s, Virgil's diagnostics, 5 s of UDP (pktmon).
+
+== 1000-4000-6000
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +556 frames (11.58 ms) varies  120/120 s steady  0 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 4.0 ms, transmit latency 6.0 ms
+  worst network packet age 0.0 ms (receive latency 4.0 ms)
+  audio engine work per tick: mean 0.00 ms, worst 0.33 ms (tick 1.0 ms; the rest of a late tick is the computer)
+  sending thread woke up late (not dropouts while under the transmit latency of 6.0 ms): worst 2.3 ms; over 0.5 ms 5176, over 1 ms 135, over 2 ms 1, over 4 ms 0
+  2026-12-16 19:24:26  [service] Audio engine started: 48.0 kHz, 8 out / 8 in, receive latency 4.0 ms, transmit latency 6.0 ms
+latency_us = 4000
+tx_latency_us = 6000
+  19:24:26 [info] ptp: hearing 192.168.8.181 (clock 00:1d:c1:61:b6:ac, subdomain _DFLT, message 0, 124 bytes)
+  19:24:26 [info] "vd-virgil" up on 192.168.8.227: 48000 Hz, 8 transmit / 8 receive channels, latency rx 4.0 ms tx 6.0 ms
+  19:24:26 [info] ptp: hearing 192.168.8.245 (clock dc:a6:32:51:d9:7d, subdomain _DFLT, message 1, 124 bytes)
+-- UDP in 5 s: count src dst dstport udp.length
+  15057 192.168.8.227	192.168.8.206	14339	113
+  15056 192.168.8.181	192.168.8.227	60663	65
+
+== 1000-1000-3500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +293 frames (6.10 ms)       120/120 s steady  2 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 3.5 ms
+  network-late      2
+  engine-late       6
+  network-send-late 2
+  worst network packet age 3.8 ms (receive latency 1.0 ms)
+  794 network packets older than the receive latency, still played (close to the limit)
+  audio engine work per tick: mean 0.00 ms, worst 0.28 ms (tick 1.0 ms; the rest of a late tick is the computer)
+  sending thread woke up late (not dropouts while under the transmit latency of 3.5 ms): worst 3.4 ms; over 0.5 ms 1304, over 1 ms 14, over 2 ms 2, over 4 ms 0
+  worst late send 3.7 ms (transmit latency 3.5 ms)
+  2026-12-16 19:26:51  [service] Audio engine started: 48.0 kHz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 3.5 ms
+-- UDP in 5 s: count src dst dstport udp.length
+  15056 192.168.8.227	192.168.8.206	14341	113
+  15055 192.168.8.181	192.168.8.227	49230	65
+
+== 500-1000-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +245 frames (5.10 ms)       120/120 s steady  0 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 2.5 ms
+  network-late      1
+  engine-late       12
+  network-send-late 1
+  worst network packet age 3.7 ms (receive latency 1.0 ms)
+  312 network packets older than the receive latency, still played (close to the limit)
+  audio engine work per tick: mean 0.00 ms, worst 0.15 ms (tick 0.5 ms; the rest of a late tick is the computer)
+  sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 2.6 ms; over 0.5 ms 851, over 1 ms 5, over 2 ms 1, over 4 ms 0
+  worst late send 2.9 ms (transmit latency 2.5 ms)
+  2026-12-16 19:29:16  [service] Audio engine started: 48.0 kHz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 2.5 ms, mixing tick 0.5 ms
+-- UDP in 5 s: count src dst dstport udp.length
+  15056 192.168.8.181	192.168.8.227	51130	65
+  15048 192.168.8.227	192.168.8.206	14343	113
+
+== 500-500-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +221 frames (4.60 ms)       120/120 s steady  38 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 0.5 ms, transmit latency 2.5 ms
+  network-late      22
+  app-late          1
+  engine-late       14
+  worst network packet age 2.7 ms (receive latency 0.5 ms)
+  11782 network packets older than the receive latency, still played (close to the limit)
+  audio engine work per tick: mean 0.00 ms, worst 0.09 ms (tick 0.5 ms; the rest of a late tick is the computer)
+  sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.2 ms; over 0.5 ms 948, over 1 ms 2, over 2 ms 0, over 4 ms 0
+  2026-12-16 19:31:47  [service] Audio engine started: 48.0 kHz, 8 out / 8 in, receive latency 0.5 ms, transmit latency 2.5 ms, mixing tick 0.5 ms
+  2026-12-16 19:31:51  [app-late] vd_tone delivered 12.0 ms of audio too late for the network; it was dropped
+-- UDP in 5 s: count src dst dstport udp.length
+  15053 192.168.8.227	192.168.8.206	14345	113
+  15053 192.168.8.181	192.168.8.227	60335	65

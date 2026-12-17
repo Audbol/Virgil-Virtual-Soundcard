@@ -1177,8 +1177,12 @@ and n slots:
   advertises get packets of about a third of a millisecond, as from the
   AVIO; our receiver asks the same of transmitters that advertise none.
   Before, `32,2` at every rate, as released Virgil; the AVIOs then asked
-  for 32 (above). Whether they ask for 16 when we advertise it is still to
-  see at the shop (M11 step 4).
+  for 32 (above). With `16,2` advertised, AVIO-DAO2's flow from vd-virgil
+  (2 channels, 24-bit) came 3,001 packets a second, 0.333 ms apart, of 105
+  bytes of UDP payload (the 9-byte header and 16 frames of 2 slots of 3
+  bytes) [cap] `captures/owner-shop/elite1-2026-12-16-m13-latency.txt`:
+  it asked for 16. AVIO-DAI2's to vd-virgil, 1 channel: 57 bytes, 16
+  frames, as always.
 
 ### Allocate reply
 

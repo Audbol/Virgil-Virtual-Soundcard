@@ -41,6 +41,32 @@ So on Linux Virgil already holds 0.5 ms tick, 0.5 ms receive and 2.5 ms
 transmit between stalls of the computer; WSL's stalls of 5 to 20 ms are
 what lose audio at that setting, before and after alike.
 
+### At the shop (Elite1, 2026-12-16)
+
+The branch built for Windows (`tools/build-virgil`, static runtime; its
+unit tests pass there too) ran as vd-virgil on Elite1 over SSH at four
+settings in turn, 2 minutes each, the installed Virgil stopped meanwhile
+and started again after: vd_tone's tone out to AVIO-DAO2 CH1, cabled into
+AVIO-DAI2 CH1 and routed back to vd-virgil RX 1, as in check 6d
+(`captures/owner-shop/elite1-2026-12-16-m13-latency.txt`):
+
+| Tick, receive, transmit | Click back (round trip) | Gaps in 120 s | Virgil counted |
+|---|---|---|---|
+| 1 ms, 4 ms, 6 ms (Windows defaults) | 11.58 ms | 0 | nothing late; send wake-ups to 2.3 ms late |
+| 1 ms, 1 ms, 3.5 ms | 6.10 ms | 2 | 2 packets in too late, 2 sends too late (wake-ups to 3.4 ms), 6 late ticks |
+| 0.5 ms, 1 ms, 2.5 ms | 5.10 ms | 0 | 1 packet in too late, 1 send too late, 12 late ticks |
+| 0.5 ms, 0.5 ms, 2.5 ms | 4.60 ms | 38 | 22 packets in too late (ages to 2.7 ms), 14 late ticks |
+
+The click is the transmit latency + what AVIO-DAO2 plays at (1 ms) + the
+receive latency + 0.58 ms through the AVIOs; an app's own round trip adds
+Virgil's playback lead (two ticks) and capture hand-over (now two ticks)
+and its own buffers. AVIO-DAO2 asked for 16 frames a packet (M11 step 2).
+So Elite1 halves the round trip at a 1 ms receive latency, but its
+threads wake up to 3.4 ms late now and then, which a 2.5 to 3.5 ms
+transmit latency does not always cover; a 0.5 ms receive latency is too
+little for the AVIO's packets there. Two minutes a setting is short: the
+lowest setting Elite1 holds cleanly over a longer run is still to find.
+
 Left on Virgil's side, settings rather than code: its defaults (transmit
 6 ms on Windows, 4 ms elsewhere; receive 4 ms; tick 1 ms) and the drivers'
 playback lead (two ticks, `tx_lead_us`), which only the drivers, outside
