@@ -469,7 +469,8 @@ Steps (started 2026-12-16):
    AVIO loop at 2 ms for 30 minutes from Windows and Linux, and from the
    Pi at 3 ms. Elite1 done 2026-12-17 (`docs/progress.md`): 2 ms (Virgil's
    0.25 ms tick) lost to two stalls of Elite1 (2.5 and 2.6 ms) in 30
-   minutes; its floor stays 2.5 ms. The Pi's run (`tools/pi-loop.sh`)
+   minutes; its floor stays 2.5 ms (2026-12-18: not over 24 hours, and
+   those two stalls came with errors of Elite1's SSD, M12). The Pi's run (`tools/pi-loop.sh`)
    needs the owner's `sudo` there.
 
 Acceptance:
@@ -492,6 +493,11 @@ flows unicast, from 11:57 on Elite1 (`tools/shop-soak.ps1`: gaps and
 Virgil's diagnostics every hour, the daemon's memory, handles and threads
 every minute); multicast in a run of its own after. The fuzz targets in
 `.github/workflows/fuzz.yml`, started by hand.
+
+Done 2026-12-18 (`docs/progress.md`): memory and handles flat, but 130 gaps.
+Most came with corrected PCI Express errors of Elite1's SSD, about five an
+hour, each beside a stall of the whole PC of 2 to 4 ms. Next: the SSD seen to at
+the shop, or the run again at 4 ms each way; then multicast.
 
 Acceptance:
 

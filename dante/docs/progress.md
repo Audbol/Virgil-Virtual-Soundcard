@@ -15,9 +15,47 @@ every minute. A 3-minute trial at 0.5 / 1.5 / 2.5 ms: 0 gaps in two
 90-second chunks, 16.8 to 16.9 MB working set, 279 to 282 handles. The
 24-hour run started 2026-12-17 11:57 on Elite1 with the build of the
 priority fix (`virgild-prio.exe`), at 0.5 / 1.5 / 2.5 ms, started through
-`Win32_Process` so that it outlives the SSH session. Elite1 has a Windows
-Update restart pending and active hours 9 to 0, so a restart in the night
-may end it early.
+`Win32_Process` so that it outlives the SSH session.
+
+It ran its 24 hours, to 2026-12-18 11:57
+(`captures/owner-shop/elite1-2026-12-18-m12-soak.txt`):
+
+| | 24 hours |
+|---|---|
+| Click | 5.58 to 5.60 ms throughout |
+| Gaps in the loop | **130**, 5.4 an hour |
+| Received late, sent late | 100, 112 |
+| Oldest packet, worst wake-up of the sending thread | 4.9 ms, 4.4 ms |
+| Working set, private bytes | 17.5 MB and 8.3 to 8.5 MB from the second hour to the end |
+| Handles, threads | 263 to 267, 12 to 16 |
+| CPU | 6.9 % of one core |
+
+* **Memory and handles are flat, and the clock held** (one jump, the first
+  lock). That half of the acceptance passes.
+* **The gaps fail it at this setting.** Elite1 does not hold 0.5 / 1.5 /
+  2.5 ms: the 30 minutes without a gap (M13 below) were a lucky half hour.
+* **The long stalls come with errors of Elite1's SSD.** Windows logged 113
+  corrected PCI Express errors of its WD_BLACK SN770 in the run (WHEA-Logger
+  17, correctable status 0x1, a receiver error), beside 112 late sends:
+  the same number in 23 of the 24 hours, and all 83 late sends whose times
+  Virgil's reports kept are within a second of one (by chance: 0.3). Each
+  is 2.2 to 3.5 ms of nothing running, once 4.4 ms. The earlier runs agree: an
+  error at every stall over 2.3 ms, and none logged in the half hour
+  without a gap. How the error stops the PC is not known (inferred: the
+  link's recovery, or the firmware's handling of the error).
+* About 28 gaps are not the SSD's: they fall in three hours (2, 5 and 9) in
+  which vd_tone itself was held up, once for 0.5 s while Windows installed
+  Store updates. In hour 9 (24 gaps, 4 SSD errors) the Claude app updated
+  itself at 20:10; the reports no longer held those minutes, so that cause
+  is a guess.
+* The 1 to 1.5 ms stalls (9,934 reports) are the late Windows timer found
+  before (M11), another matter.
+
+What would help: the SSD, by hand at the shop (reseat it, its firmware,
+PCIe Gen 2 for its slot in the BIOS if it offers that, or another SSD; the
+link's power saving is already off in Windows). Or latency: of the stalls
+listed, none passed 4 ms of packet age or 3.5 ms of wake-up, so 4 ms each
+way (9.58 ms) would have lost only the one of 4.4 ms (worked out, not run).
 
 ### The fuzz targets
 
@@ -218,7 +256,10 @@ the receive latency plus the capture hand-over, 1 + 1.5 ms with released
 Virgil at 1 ms and 1.5 + 1 ms with ours at 1.5 ms, the same 2.5 ms, and
 the way out is the same too (both advertise 1 ms there). At that equal
 wait ours held 30 minutes with nothing lost where released Virgil lost
-four pieces; one run each, at different half hours of Elite1. With our
+four pieces; one run each, at different half hours of Elite1. (2026-12-18:
+not a difference between the two. Elite1's SSD logged three errors in
+released Virgil's half hour, at three of its four, and none in ours; over
+24 hours ours had 5.4 gaps an hour there, M12.) With our
 library the receive latency wants one tick more than released Virgil
 needed for the same steadiness, at no cost to apps. At Windows' defaults
 ours is still 4 ms quicker for apps through a mixer: one tick of
@@ -635,7 +676,8 @@ first 2 minutes at two settings, then 30 minutes
   both: the 0.5 ms off the transmit latency went back on the receive
   latency). So on Elite1 the 0.25 ms tick buys nothing over 0.5 ms but
   gaps; its 30-minute floor stays 0.5 / 1.5 / 2.5 ms (5.58 ms, nothing
-  lost, M13 above). 2 ms wants a computer whose stalls stay under about
+  lost, M13 above; 24 hours there had 130 gaps, and both stalls above
+  came with an error of Elite1's SSD, M12). 2 ms wants a computer whose stalls stay under about
   1.5 ms: Elite1 without Hyper-V or another PC (the owner's call); this PC
   stalls longer (step 3).
 
