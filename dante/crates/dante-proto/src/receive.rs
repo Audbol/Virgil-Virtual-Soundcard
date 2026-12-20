@@ -56,6 +56,20 @@ pub mod subscription {
     pub const NO_RX: u16 = 0x0012;
     /// The transmitter refused the flow.
     pub const TX_FAIL: u16 = 0x0015;
+    /// The transmitter's access control does not allow this receiver: what
+    /// an Audinate receiver shows when Dante Via answers
+    /// [`crate::flow::status::ACCESS_DENIED`] (`docs/protocol-facts.md`
+    /// section 4, "Dante Via's access control").
+    pub const TX_ACCESS_CONTROL_DENIED: u16 = 0x0060;
+
+    /// The status a receive channel shows when the transmitter answers its
+    /// flow request with result `code`, a failure.
+    pub const fn refused(code: u16) -> u16 {
+        match code {
+            crate::flow::status::ACCESS_DENIED => TX_ACCESS_CONTROL_DENIED,
+            _ => TX_FAIL,
+        }
+    }
 
     /// How a controller shows a subscription status
     /// (`docs/protocol-facts.md` section 3, the table after "Subscription
@@ -304,7 +318,26 @@ pub struct Flow {
     pub name: String,
     /// Where it is.
     pub state: State,
+    /// The result code of the transmitter's last refusal, until it sets the
+    /// flow up: a new code is reported once ([`Receiver::pop_refusal`]).
+    pub refused: Option<u16>,
 }
+
+/// A transmitter refused a flow ([`Receiver::pop_refusal`]).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Refusal {
+    /// The transmitting device.
+    pub device: String,
+    /// Its address.
+    pub address: [u8; 4],
+    /// Our receive channels (1-based) the flow was for.
+    pub rx: Vec<u16>,
+    /// The transmitter's result code ([`crate::flow::status`]).
+    pub code: u16,
+}
+
+/// Refusals kept for [`Receiver::pop_refusal`]; the oldest go first.
+const REFUSALS: usize = 16;
 
 /// The flows this device receives.
 #[derive(Clone, Debug)]
@@ -336,6 +369,7 @@ pub struct Receiver {
     /// flow: its port, its packet count, and since when that count has not
     /// moved. A flow starts again with no entry when it starts running.
     heard: Vec<(u16, u64, u64)>,
+    refusals: VecDeque<Refusal>,
 }
 
 fn same(a: &str, b: &str) -> bool {
@@ -362,6 +396,7 @@ impl Receiver {
             out: VecDeque::new(),
             changed: false,
             heard: Vec::new(),
+            refusals: VecDeque::new(),
         }
     }
 
@@ -577,6 +612,7 @@ impl Receiver {
                         frames_per_packet: m.frames_per_packet,
                         name: String::new(),
                         state: State::Joined,
+                        refused: None,
                     });
                     wanted.len() - 1
                 }
@@ -643,6 +679,7 @@ impl Receiver {
                     frames_per_packet: self.frames_per_packet(location.frames_per_packet),
                     name: String::new(),
                     state: State::Waiting(now),
+                    refused: None,
                 }),
             }
         }
@@ -829,17 +866,38 @@ impl Receiver {
         match reply.handle {
             Some((id, generation)) => {
                 self.flows[i].state = State::Running(id, generation);
+                self.flows[i].refused = None;
                 let port = self.flows[i].port;
                 self.heard.retain(|h| h.0 != port);
                 self.set_status(i, subscription::DYNAMIC);
             }
             None => {
-                self.flows[i].state = State::Waiting(now + RETRY);
-                self.set_status(i, subscription::TX_FAIL);
+                let code = reply.header.status;
+                let flow = &mut self.flows[i];
+                flow.state = State::Waiting(now + RETRY);
+                if flow.refused != Some(code) {
+                    flow.refused = Some(code);
+                    if self.refusals.len() == REFUSALS {
+                        self.refusals.pop_front();
+                    }
+                    self.refusals.push_back(Refusal {
+                        device: flow.device.clone(),
+                        address: flow.address,
+                        rx: flow.rx.iter().copied().filter(|&n| n != 0).collect(),
+                        code,
+                    });
+                }
+                self.set_status(i, subscription::refused(code));
             }
         }
         self.changed = true;
         true
+    }
+
+    /// The next refusal not yet taken: each flow's once per result code, so
+    /// a transmitter that keeps refusing is reported once (for the log).
+    pub fn pop_refusal(&mut self) -> Option<Refusal> {
+        self.refusals.pop_front()
     }
 
     /// Stops every flow (on shutdown).

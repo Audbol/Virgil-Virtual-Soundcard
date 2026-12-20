@@ -49,6 +49,10 @@ pub mod status {
     pub const INVALID_DESTINATION: u16 = 0x0321;
     /// Resource unavailable.
     pub const RESOURCE_UNAVAILABLE: u16 = 0x03F0;
+    /// Not in netaudio: Dante Via's answer to a receiver its access control
+    /// does not allow (`docs/protocol-facts.md` section 4, "Dante Via's
+    /// access control").
+    pub const ACCESS_DENIED: u16 = 0x0341;
     /// Success with a warning: a slot named an unknown channel.
     pub const UNKNOWN_CHANNEL: u16 = 0x8301;
 }

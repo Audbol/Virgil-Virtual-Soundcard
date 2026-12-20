@@ -1274,6 +1274,7 @@ Flow-control result codes [na] `source.rs`:
 | 0x03F0 | resource unavailable (no free flow, wrong rate or bits, too many slots, frames per packet out of range) |
 | 0x8301 | success with a warning: a slot named an unknown channel (that slot becomes empty) |
 | 0x0314 | not in netaudio; the Tesira FORTÉ DAN answered every request with it, below |
+| 0x0341 | not in netaudio; Dante Via answers it to a receiver its access control does not allow, and to 16 frames per packet, below |
 
 **The Tesira FORTÉ DAN refused every flow** (shop check 11, M10 step 6)
 [cap] `captures/owner-shop/elite1-2026-12-15-check-11-probe.txt`: routed
@@ -1289,6 +1290,37 @@ Tesira's. Its chan TXT differs from the AVIOs' in `dbcp1=0x1200` (theirs
 cause is the Tesira's own state (likely its configuration), not our
 requests; **NEEDS CAPTURE**: the Tesira routed with an AVIO once its owner
 has it passing audio.
+
+**Dante Via's access control** [cap]
+`captures/owner-shop/elite1-2026-12-20-via-access.txt` (Dante Via 1.4.1.2
+on Elite1, 2026-12-19 and 20):
+
+* With access control on (its `dante-via-remote-access.json`: `enabled`,
+  and a `device_allowlist` of receiver names with the Via channels each may
+  take), Via answers a 0x0100 from a receiver not on the list header-only
+  with result **0x0341**, whatever its frames per packet, slots, bits,
+  header revision (0x1102 or 0x1200), block length (10, 14 or 18 words),
+  name or media address. Its log says
+  `apec_txflow_action_check_access_control ... Policy failure`.
+* An Audinate receiver refused so shows subscription status **0x0060**
+  (TX_ACCESS_CONTROL_DENIED): AVIO-DAO2 routed from Via, same log lines.
+  Our receiver showed 0x0015 (TX_FAIL), as it did for any refusal; that is
+  what a tester's Dante Controller showed as "Transmitter setup failed".
+* Once the name is allowed, Via accepts 32, 48 and 64 frames per packet
+  (one or two slots, 24 or 32 bits) and still answers **0x0341 to 16**,
+  while its chan TXT advertises `fpp=48,1`. Our receiver asks for the
+  advertised 48 and got its flow (0x0009 on both channels). Via applied an
+  allow-list change some minutes after it was saved, not at once.
+* Via's chan TXT: `dbcp1=0x1200` (the AVIOs' is 0x1102; a request with
+  revision 0x1102 is answered with 0x1102), `id` 43265 and 43266 for its two
+  channels where its ARC 0x2000 page numbers them 1 and 2 (the TXT `id` is
+  what a 0x0100 must name; 1 gets 0x0301), `gid=3`, `latency_ns=10000000`,
+  `nchan=2`, `at2`.
+* Via joins the Dante network only on a chosen network interface; with none
+  it runs on 127.0.0.1 (`--noadvert`), advertises no channels and answers
+  every 0x0100 with 0x0301. Its `ptp.exe` binds UDP 319 and 320 without
+  sharing them, so on one PC it and a virgild that binds them with
+  SO_REUSEADDR take the ports from each other.
 
 **A flow at another sample rate** is refused at both ends:
 

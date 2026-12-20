@@ -5,6 +5,25 @@ hardware, captures or a machine this session did not have.
 
 ## M12: Long runs and failures (started 2026-12-17)
 
+### A tester's Dante Via refused the test build (2026-12-19 and 20)
+
+A tester's Dante Via would not send to the 0.8.8 test build on a Pi: Dante
+Controller showed "Transmitter setup failed" (0x0015). Reproduced with Dante
+Via on Elite1 [cap] `captures/owner-shop/elite1-2026-12-20-via-access.txt`:
+Via's access control answers a receiver missing from its allow list with
+0x0341 (an AVIO shows that as 0x0060, "access control denied"); with the
+name allowed, our receiver (the M13 kit's virgild) got its flow, 0x0009,
+asking for Via's advertised 48 frames per packet. Via also refuses 16
+frames per packet to anyone. The fix for the tester is to allow the Pi's
+Virgil in Via.
+
+Our receiver now shows 0x0341 as 0x0060 (`subscription::refused`), and
+keeps each flow's refusals, once per result code, for the log
+(`Receiver::pop_refusal`, `Device::pop_refusal`); Virgil's log gets one
+warning naming the transmitter, the receive channels, the code and, for
+0x0341, the name to allow. Flow control only: the audio path is unchanged,
+so there is no bench number.
+
 ### 24 hours on Elite1, unicast
 
 `tools/shop-soak.ps1` runs the M13 loop (vd_tone out of vd-virgil TX 1 to

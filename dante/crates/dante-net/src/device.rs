@@ -1212,6 +1212,12 @@ impl Device {
         self.receiver.flows()
     }
 
+    /// The next refusal of a flow this device asked for, for the log: once
+    /// per flow and result code ([`receive::Receiver::pop_refusal`]).
+    pub fn pop_refusal(&mut self) -> Option<receive::Refusal> {
+        self.receiver.pop_refusal()
+    }
+
     /// Hands the audio thread the current flows, and 0x3200 those
     /// running (released Virgil lists a flow once it runs [cap]).
     fn update_plan(&mut self) {

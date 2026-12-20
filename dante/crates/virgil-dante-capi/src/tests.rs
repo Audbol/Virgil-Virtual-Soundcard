@@ -226,3 +226,26 @@ fn the_audio_thread_spins_only_at_low_transmit_latencies() {
         LOW_LATENCY_SPIN_NS
     );
 }
+
+#[test]
+fn a_refusal_says_who_refused_and_why() {
+    let via = Refusal {
+        device: "Elite1".into(),
+        address: [192, 168, 8, 227],
+        rx: vec![1, 2],
+        code: status::ACCESS_DENIED,
+    };
+    assert_eq!(
+        refusal_message("Virgil-Pi", &via),
+        "virgil-dante: Elite1 (192.168.8.227) refused to send to receive channel(s) 1, 2, code 0x0341: its access control does not allow Virgil-Pi (in Dante Via: allow Virgil-Pi under access control)"
+    );
+    let other = Refusal {
+        rx: vec![3],
+        code: 0x0314,
+        ..via
+    };
+    assert_eq!(
+        refusal_message("Virgil-Pi", &other),
+        "virgil-dante: Elite1 (192.168.8.227) refused to send to receive channel(s) 3, code 0x0314"
+    );
+}

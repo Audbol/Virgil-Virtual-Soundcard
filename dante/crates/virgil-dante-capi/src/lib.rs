@@ -37,7 +37,9 @@ use dante_net::clock::MediaClock;
 use dante_net::dante_proto::conmon::{self, Identity};
 use dante_net::dante_proto::control::{valid_channel_name, Event, LatencyLimits};
 use dante_net::dante_proto::external_clock::ExternalLock;
+use dante_net::dante_proto::flow::status;
 use dante_net::dante_proto::ptp::Clock;
+use dante_net::dante_proto::receive::Refusal;
 use dante_net::dante_proto::routes::Latency;
 use dante_net::device::{Config, Device};
 use dante_net::sys;
@@ -884,6 +886,9 @@ fn drive(mut device: Device, live: &Live, mut kept: Option<Kept>, log: Log) {
             }
             renamed(&mut device, live, event);
         }
+        while let Some(refusal) = device.pop_refusal() {
+            log.say(WARNING, &refusal_message(device.control.name(), &refusal));
+        }
         if let Some(kept) = &mut kept {
             if latency {
                 kept.latency = Some(Latency {
@@ -985,6 +990,27 @@ fn latency_message(device: &Device) -> String {
         "virgil-dante: a controller set the latency to {} us: received audio now goes into Virgil's ring that long after its stamps ({} frames), and our channels ask their receivers for it",
         device.control.rx_latency_ns / 1000,
         device.rx_ring_offset()
+    )
+}
+
+/// What the log says when a transmitter refuses a flow we asked for:
+/// `name` is our device name, the one the transmitter checks.
+fn refusal_message(name: &str, r: &Refusal) -> String {
+    let [a, b, c, d] = r.address;
+    let channels: Vec<String> = r.rx.iter().map(u16::to_string).collect();
+    let why = match r.code {
+        status::ACCESS_DENIED => format!(
+            ": its access control does not allow {name} (in Dante Via: allow {name} under access control)"
+        ),
+        status::NO_CHANNEL => ": it has no such channel, or runs at another sample rate".to_string(),
+        status::RESOURCE_UNAVAILABLE => ": it has no flow free, or does not take this format".to_string(),
+        _ => String::new(),
+    };
+    format!(
+        "virgil-dante: {} ({a}.{b}.{c}.{d}) refused to send to receive channel(s) {}, code {:#06x}{why}",
+        r.device,
+        channels.join(", "),
+        r.code
     )
 }
 

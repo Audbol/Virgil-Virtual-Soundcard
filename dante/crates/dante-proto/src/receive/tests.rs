@@ -670,3 +670,101 @@ fn multicast_flows_this_device_cannot_take_are_asked_for_by_unicast() {
     rx.locate("CH1", "avio", in_flow(1, 2, 1, 1, g(1)));
     assert_eq!(unicast(&mut rx), (0, 1));
 }
+
+/// Replies to `request` with result `code` only, as a refusing transmitter
+/// does.
+fn refuse(request: &[u8], code: u16) -> Vec<u8> {
+    let mut out = [0u8; 16];
+    let n = flow::encode_status(&mut out, &parse_header(request).unwrap(), code).unwrap();
+    out[..n].to_vec()
+}
+
+#[test]
+fn a_refusal_is_reported_once_per_code() {
+    let mut rx = Receiver::new(config(2, &[5000]));
+    rx.set_route(1, Some(("Left", "Elite1")));
+    rx.set_route(2, Some(("Right", "Elite1")));
+    rx.locate("Left", "Elite1", at(B, 43265));
+    rx.locate("Right", "Elite1", at(B, 43266));
+    let mut t = settle(&mut rx, 0);
+    let ask = sent(&mut rx).remove(0).2;
+    assert_eq!(rx.pop_refusal(), None);
+
+    // Dante Via's access control: 0x0060, as an Audinate receiver shows.
+    assert!(rx.on_reply(t, B, &refuse(&ask, status::ACCESS_DENIED)));
+    assert_eq!(rx.status(1), subscription::TX_ACCESS_CONTROL_DENIED);
+    assert_eq!(rx.status(2), subscription::TX_ACCESS_CONTROL_DENIED);
+    assert_eq!(
+        rx.pop_refusal(),
+        Some(Refusal {
+            device: "Elite1".into(),
+            address: B,
+            rx: alloc::vec![1, 2],
+            code: status::ACCESS_DENIED,
+        })
+    );
+    assert_eq!(rx.pop_refusal(), None);
+
+    // Refused the same way again after RETRY: not reported again.
+    t += RETRY;
+    rx.poll(t);
+    let again = sent(&mut rx).remove(0).2;
+    assert!(rx.on_reply(t, B, &refuse(&again, status::ACCESS_DENIED)));
+    assert_eq!(rx.pop_refusal(), None);
+
+    // Another code is: any other refusal shows TX_FAIL.
+    t += RETRY;
+    rx.poll(t);
+    let again = sent(&mut rx).remove(0).2;
+    assert!(rx.on_reply(t, B, &refuse(&again, status::RESOURCE_UNAVAILABLE)));
+    assert_eq!(rx.status(1), subscription::TX_FAIL);
+    assert_eq!(
+        rx.pop_refusal().map(|r| r.code),
+        Some(status::RESOURCE_UNAVAILABLE)
+    );
+
+    // Set up at last; a later refusal is new again.
+    t += RETRY;
+    rx.poll(t);
+    let again = sent(&mut rx).remove(0).2;
+    let request = AllocateRequest::parse(&again).unwrap();
+    assert_eq!(request.slots().collect::<Vec<_>>(), [43265, 43266]);
+    assert_eq!(
+        subscription::refused(status::NO_CHANNEL),
+        subscription::TX_FAIL
+    );
+    assert_eq!(rx.flows()[0].refused, Some(status::RESOURCE_UNAVAILABLE));
+    let mut ok = [0u8; 64];
+    let n = flow::encode_allocate_reply(
+        &mut ok,
+        &parse_header(&again).unwrap(),
+        status::SUCCESS,
+        1,
+        7,
+        &[1],
+    )
+    .unwrap();
+    assert!(rx.on_reply(t, B, &ok[..n]));
+    assert_eq!(rx.status(1), subscription::DYNAMIC);
+    assert_eq!(rx.flows()[0].refused, None);
+}
+
+/// At most REFUSALS wait; the oldest go first.
+#[test]
+fn refusals_not_taken_are_bounded() {
+    let mut rx = Receiver::new(config(1, &[5000]));
+    rx.set_route(1, Some(("01", "vd-b")));
+    rx.locate("01", "vd-b", at(B, 1));
+    let mut t = settle(&mut rx, 0);
+    for code in 0..REFUSALS as u16 + 3 {
+        let ask = sent(&mut rx).remove(0).2;
+        assert!(rx.on_reply(t, B, &refuse(&ask, 0x0400 + code)));
+        t += RETRY;
+        rx.poll(t);
+    }
+    let codes: Vec<u16> = core::iter::from_fn(|| rx.pop_refusal())
+        .map(|r| r.code)
+        .collect();
+    assert_eq!(codes.len(), REFUSALS);
+    assert_eq!(codes[0], 0x0403);
+}

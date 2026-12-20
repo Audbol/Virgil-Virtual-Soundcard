@@ -1,0 +1,100 @@
+Dante Via's access control, Elite1, 2026-12-19 and 2026-12-20
+
+Why: a tester's Dante Via (on a laptop) would not send to our test build
+(0.8.8, dante-beta) on a Raspberry Pi; Dante Controller showed "Transmitter
+setup failed" (0x0015) on the Pi's receive channels, while a Yamaha Tio
+worked both ways. Reproduced here with Dante Via on Elite1.
+
+Setup
+- Elite1 (Windows 11, 192.168.8.227): Dante Via 1.4.1.2 (apec 4.4.0, ptp,
+  conmon 4.2.0), device name "Elite1", model ViaWin, ARC port 24440,
+  flow-control (dbc) port 24455. Released Virgil 0.8.7 runs there as a
+  service ("Virgil-Elite1").
+- The owner switched on one Via source, "Dante USB Receive (Dante USB I/O
+  Module)", two channels, and later chose the network "Ethernet"
+  (192.168.8.227) in Via's settings: until then Via ran on 127.0.0.1 only
+  (apec3.exe `-a 127.0.0.1 --noadvert`, no ptp.exe, an empty
+  dante-via-interfaces.json) and every request got 0x0301.
+- Via's ptp.exe binds UDP 319 and 320 without sharing; virgild (released or
+  ours) binds them with SO_REUSEADDR and takes them back when it starts.
+  For the tests below the Virgil service was stopped for under a minute each
+  time and started again.
+- Tools: a Python script (viatest.py, not kept) sending 0x0100 to Via's
+  flow-control port, laid out as in docs/protocol-facts.md section 4, and
+  stopping (0x0101) every flow it got; route.exe and virgild.exe from the
+  M13 kit (our library); a raw-socket sniffer (SIO_RCVALL on 192.168.8.227)
+  for the flow-control packets, which never leave the PC.
+
+Via's chan TXT for its two channels (mDNS, once on the network):
+  Dante(DanteUSBReceive):Left@Elite1  SRV port 24455
+    txtvers=2 dbcp1=0x1200 id=43265 dbcp=0x1004 rate=48000 en=24 pcm=3 e
+    enc=24 gid=3 latency_ns=10000000 fpp=48,1 nchan=2 at2
+  Dante(DanteUSBReceive):Right@Elite1  the same with id=43266
+Its ARC 0x2000 page numbers them 1 and 2 (flags 0x0107); a 0x0100 naming
+1 or 2 gets 0x0301, naming 43265 or 43266 is what works.
+
+1. Access control on, nothing allowed (2026-12-20 17:04-17:09)
+Every 0x0100 was answered header-only, result 0x0341, in under 1 ms:
+2 slots at 16, 32, 48 and 64 frames per packet; 1 slot at 16 and 48;
+8 slots (6 empty) at 16; 32 bits; a second flow; header revision 0x1102
+and 0x1200; a flow-parameter block of 10, 14 and 18 words (0x0003 at 24 in
+the longer two, as the AVIO and DVS send); receiver names vd-virgil,
+Virgil-Elite1, Virgil-CSL-PI4; media address Elite1's own or a Pi's.
+Via's apec.log, for each:
+  Error: apec_txflow_action_check_access_control: finished (error=-65494)
+  Warning apec_txflow_configure(1): finished, sanitise failed
+  Error: handle_create_bundle: error configuring flow: -65494 (PROTO_POLICY_WARN) Policy failure (warning)
+Routed from Via (route.exe, ARC 0x3010), AVIOAO2-2fc3a0's receive channel 2
+showed subscription status 0x0060 (TX_ACCESS_CONTROL_DENIED) and Via logged
+the same three lines; the route was cleared again.
+
+2. The owner allowed devices in Via (17:10-17:14)
+C:\ProgramData\Audinate\Dante Via\dante-via-remote-access.json afterwards:
+  "enabled": true, "locked": false, empty block lists, and a
+  "device_allowlist" of entries {"device": {"address": 0, "name": ...},
+  "direction": "tx", "channels": [{"id": "soundcard.{0.0.1.00000000}.
+  {7e8fb34d-...}.0"}, {... .1}]} for vd-virgil, Virgil-Elite1,
+  Virgil-CSL-PI4, AVIOAO2-2fc3a0, later also Virgil-ViaTest and Elite1.
+Then, as vd-virgil, Virgil-Elite1 or AVIOAO2-2fc3a0 (17:14-17:17):
+  2 slots, 16 frames   0x0341
+  2 slots, 32 frames   0x0001, 1203 packets of 201 bytes in 0.8 s
+  2 slots, 48 frames   0x0001,  801 packets of 297 bytes
+  2 slots, 64 frames   0x0001,  600 packets of 393 bytes
+  1 slot, 16 frames    0x0341
+  1 slot, 48 frames    0x0001,  802 packets of 153 bytes
+  8 slots (6 empty),16 0x0341
+  32 bits, 48 frames   0x0001,  802 packets of 393 bytes
+  a second flow        0x0001
+  (each flow stopped with 0x0101, answered 0x0001)
+As Virgil-ViaTest (not yet allowed) and as Elite1: 0x0341.
+So 16 frames per packet is refused even for an allowed receiver, with the
+same 0x0341.
+
+3. Our library from Via (virgild.exe of the M13 kit as "Virgil-ViaTest",
+8 in / 8 out, routed with route.exe to Via's Left and Right)
+- 17:16, not allowed: receive channels 1 and 2 at 0x0015; Via logged the
+  access-control failure.
+- 17:23, "Virgil-ViaTest" already in the json: still 0x0015 and the same
+  log lines. By 17:26 a request named Virgil-ViaTest was accepted, so Via
+  applies an allow-list change some time after it is saved.
+- 17:27: 0x0009 on both channels. Its request, sniffed (80 bytes, from
+  192.168.8.227:4455 to :24455):
+  1102005000010100000000340000bb8000000018000100020048a901a902
+  00200a0000020030004300000000000000000000000056697267696c2d5669
+  615465737400315f3000000802f466c0a808e3
+  that is 48000 Hz, 24 bits, 1 interface, 2 slots (43265, 43266), a
+  10-word block with 48 frames per packet (Via's advertised fpp), host
+  "Virgil-ViaTest", flow "1_0", media to port 62566 on 192.168.8.227.
+  Via's answer (24 bytes): 11020018000101000001000100001b27000100010000
+  0000, result 0x0001, flow id 1, generation 0x00001b27.
+  dante-proto's Receiver of today, given Via's chan TXT, builds the same
+  bytes but for the media port (checked off the machine).
+
+Conclusion: a receiver missing from Via's access-control allow list gets
+0x0341 to its 0x0100; an Audinate receiver shows that as 0x0060
+TX_ACCESS_CONTROL_DENIED, our library showed 0x0015 TX_FAIL. Allowed, our
+receiver gets its flow.
+
+Put back: the AVIO's route cleared; the Virgil service running with 319 and
+320; the scripts deleted from Elite1. Via's network and source, and the
+allow-list entries, are the owner's to set back.

@@ -9,7 +9,7 @@ use dante_proto::media::Encoding;
 use dante_proto::receive::{subscription, Config, Location, Multicast, Receiver, SETTLE};
 use libfuzzer_sys::fuzz_target;
 
-const KNOWN: [u16; 9] = [
+const KNOWN: [u16; 10] = [
     subscription::NONE,
     subscription::UNRESOLVED,
     subscription::IN_PROGRESS,
@@ -18,6 +18,7 @@ const KNOWN: [u16; 9] = [
     subscription::NO_CONNECTION,
     subscription::NO_RX,
     subscription::TX_FAIL,
+    subscription::TX_ACCESS_CONTROL_DENIED,
     subscription::CHANNEL_FORMAT,
 ];
 
@@ -97,6 +98,9 @@ fuzz_target!(|data: &[u8]| {
             rx.on_reply(now, address, datagram);
         }
         assert!((1..=8).all(|n| KNOWN.contains(&rx.status(n))));
+        while let Some(refusal) = rx.pop_refusal() {
+            assert!(!refusal.rx.is_empty() && refusal.rx.iter().all(|n| (1..=8).contains(n)));
+        }
         for flow in rx.flows() {
             let device = usize::from(flow.device == "c");
             assert!(flow.slots.iter().all(|&c| !other_rate.contains(&(c, device))));
