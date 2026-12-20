@@ -1,0 +1,84 @@
+# virgil-dante device --trace on the owner's Windows PC MAIN (192.168.1.65), 2026-12-09.
+# Dante Controller 4.16.1.5 running on the same PC, WSL's vEthernet adapter disabled,
+# Virgil's service stopped. Device vd-id, id 0276640001410000 (second start under
+# that id), ARC 4440, cmc 24440, control 24441. First request of each kind, with our
+# answer's result and the request bytes; mDNS lines left out.
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x1000, 10 bytes, answered 0x0001, 44 bytes
+           27 29 00 0a 00 16 10 00 00 00
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x1102, 10 bytes, answered 0x0001, 12 bytes
+           27 29 00 0a 00 17 11 02 00 00
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x1002, 10 bytes, answered 0x0001, 16 bytes
+           27 29 00 0a 00 18 10 02 00 00
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x2000, 16 bytes, answered 0x0001, 75 bytes
+           27 29 00 10 00 19 20 00 00 00 00 01 00 01 00 00
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x3000, 16 bytes, answered 0x0001, 123 bytes
+           27 29 00 10 00 1a 30 00 00 00 00 01 00 01 00 00
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x2010, 16 bytes, answered 0x0001, 59 bytes
+           27 29 00 10 00 1b 20 10 00 00 00 01 00 01 00 08
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x2200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 1c 22 00 00 00 00 01 00 01 00 00
+   0.25 s  control from 192.168.1.65:8700: protocol 0xffff opcode 0x0000, 32 bytes, no answer
+           ff ff 00 20 00 a6 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 c1 00 00 00 00
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x3200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 1d 32 00 00 00 00 01 00 01 00 00
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x1100, 58 bytes, answered 0x0001, 112 bytes
+           27 29 00 3a 00 1e 11 00 00 00 00 17 02 01 82 04 82 05 02 10 02 11 82 18 82 19 83 01 83 02 83 06 03 10 03 11 03 03 80 21 00 f0 80 60 00 22 00 63 00 64 00 65 02 22 02 12 83 21
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x3300, 10 bytes, answered 0x0030, 10 bytes
+           27 29 00 0a 00 1f 33 00 00 00
+   0.25 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x2320, 10 bytes, answered 0x0030, 10 bytes
+           27 29 00 0a 00 20 23 20 00 00
+# control-port datagrams from 192.168.1.65:8700 in the first 115 s: 9, at:
+0.25 2.18 5.25 10.02 10.02 12.03 12.03 15.04 15.04 
+
+# Same PC, minutes later: device vd-new, a new id 0276640001430000 (first start under it).
+# First request of each kind, then the control-port datagrams' bytes 4-7 (sequence, then
+# 0000 or 2c6c) with their times; the other 24 bytes were the same in all of them:
+#   ff ff 00 20 00 af 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   1.32 s  cmc from 192.168.1.65:8800: protocol 0x1200 opcode 0x1001, 20 bytes, answered 0x0001, 32 bytes
+           12 00 00 14 00 04 10 01 00 00 00 00 e0 d5 5e e2 39 1b 00 00
+ 176.72 s  arc from 192.168.1.65:53633: protocol 0x2729 opcode 0x1000, 10 bytes, answered 0x0001, 44 bytes
+           27 29 00 0a 00 01 10 00 00 00
+ 176.72 s  arc from 192.168.1.65:53633: protocol 0x2729 opcode 0x1002, 10 bytes, answered 0x0001, 17 bytes
+           27 29 00 0a 00 03 10 02 00 00
+ 176.97 s  arc from 192.168.1.65:53633: protocol 0x2729 opcode 0x1102, 10 bytes, answered 0x0001, 12 bytes
+           27 29 00 0a 00 05 11 02 00 00
+ 176.97 s  arc from 192.168.1.65:53633: protocol 0x2729 opcode 0x2000, 16 bytes, answered 0x0001, 75 bytes
+           27 29 00 10 00 07 20 00 00 00 00 01 00 01 00 04
+ 176.97 s  arc from 192.168.1.65:53633: protocol 0x2729 opcode 0x2010, 16 bytes, answered 0x0001, 59 bytes
+           27 29 00 10 00 09 20 10 00 00 00 01 00 01 00 08
+ 177.72 s  arc from 192.168.1.65:53633: protocol 0x2729 opcode 0x2200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 14 22 00 00 00 00 01 00 01 00 40
+ 177.72 s  arc from 192.168.1.65:53633: protocol 0x2729 opcode 0x3000, 16 bytes, answered 0x0001, 123 bytes
+           27 29 00 10 00 15 30 00 00 00 00 01 00 01 00 04
+ 177.97 s  arc from 192.168.1.65:53633: protocol 0x2729 opcode 0x3200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 16 32 00 00 00 00 01 00 01 00 40
+ 177.97 s  arc from 192.168.1.65:53633: protocol 0x2729 opcode 0x1100, 10 bytes, answered 0x0001, 120 bytes
+           27 29 00 0a 00 17 11 00 00 00
+# 1.32 00af 0000 3.33 00b0 0000 6.35 00b1 0000 16.39 00b2 0000 18.39 00b3 0000 21.40 00b4 0000 
+# 31.44 00b5 0000 33.45 00b6 0000 36.46 00b7 0000 46.24 00b8 0000 48.25 00b9 0000 51.26 00ba 0000 
+# 61.30 00bb 0000 63.30 00bc 0000 66.32 00bd 0000 76.36 00be 0000 78.36 00bf 0000 81.38 00c0 0000 
+# 91.42 00c1 0000 93.42 00c2 0000 96.44 00c3 0000 106.47 00c4 0000 108.48 00c5 0000 111.49 00c6 
+# 0000 121.28 00c7 0000 123.29 00c8 0000 126.30 00c9 0000 136.33 00ca 0000 138.34 00cb 0000 
+# 141.35 00cc 0000 151.38 00cd 0000 153.39 00ce 0000 156.40 00cf 0000 166.43 00d0 0000 168.44 
+# 00d1 0000 171.45 00d2 0000 177.22 0001 2c6c 178.23 000d 2c6c 179.48 000f 2c6c 180.49 0011 2c6c 
+# 181.50 00d3 0000 181.50 0013 2c6c 183.51 00d4 0000 186.52 00d5 0000 196.30 00d6 0000 198.31 
+# 00d7 0000
+# mDNS just before the first ARC request: browses for _netaudio-web._tcp from 192.168.1.65:5353
+# at 165.93, 166.94 and 169.95 s, then at 176.47 s one query for the SRV (type 33) of every
+# _netaudio-arc._udp instance, ours included.
+
+# Same PC, later that morning: device vd-id again (id 0276640001410000, --speed 1000),
+# now answering status queries on the control port (0x0061 with 0x0060, 0x00C1 with
+# 0x00C0 at once; 0x0013 with 0x0011 100 ms later; all to 224.0.0.231:8702).
+# Status queries from 192.168.1.65:8700, all process 0000, revision 073a:
+# length, sequence, operation, the time our trace printed them (250 ms steps):
+#   0020 0225 0061 1.26   0020 0226 0061 1.26   0020 0227 00c1 1.26   0020 0228 00c1 1.26
+#   0028 0229 0013 1.26   0028 022a 0013 1.26   005c 022b 0021 1.26   005c 022c 0021 1.26
+#   005c 022d 0021 3.26   005c 022e 0021 3.26   005c 022f 0021 6.28   005c 0230 0021 6.28
+# Then no control-port datagram up to 138 s (when this was written; the run went on).
+# 0x0013 body (16 bytes): 073a 0013 00000064 then 8 zero bytes.
+# 0x0021 body (68 bytes): 073a 0021 00000064 then 60 zero bytes.
+# ARC requests as before (all answered), from two ports (55596 and 62085), at 1.26 s.
+# Dante Controller's Device Info then showed vd-id: model virgil-dante, Dante version
+# 4.1.6.2, primary address 192.168.1.65, primary link speed 1Gbps, secondary N/A
+# (window capture, not kept). Released Virgil's row on the same page: 192.168.1.80, 1Gbps.

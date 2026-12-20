@@ -1,0 +1,63 @@
+The busy wait at a 0.5 ms tick, on Elite1 over SSH, 2026-12-16 night. As elite1-2026-12-16-side-by-side.txt:
+vd-virgil (Virgil branch m13-latency on virgil-dante), vd_tone's tone through AVIO-DAO2 CH1 and back
+through AVIO-DAI2 CH1, 2 minutes a setting (tick-receive-transmit, us), the installed service stopped
+meanwhile and started again after. Per setting: vd_tone listen, then from Virgil's diagnostics the
+engine ticks the computer held up, received-late and send-late reports, the oldest packet, packets
+older than the receive latency still played, and the sending thread's late wake-ups.
+old = the build of d796db1 (busy wait polls the event every turn); poll = the event every 20 us;
+rule = poll + no busy wait when Virgil's send delay is under 2.5 ms (a tick under 1 ms).
+
+== old,VIRGIL_DANTE_SPIN_US=0 500-1000-2500
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +244 frames (5.08 ms) varies  120/120 s steady  4 gaps
+engine held up 73; network-late 4; network-send-late 1
+worst network packet age 2.7 ms (receive latency 1.0 ms)
+1084 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.9 ms; over 0.5 ms 2795, over 1 ms 12, over 2 ms 0, over 4 ms 0
+
+== old,its_rule 500-1000-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +244 frames (5.08 ms) varies  120/120 s steady  5 gaps
+engine held up 4272; network-late 6; network-send-late 0
+worst network packet age 3.6 ms (receive latency 1.0 ms)
+961 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.4 ms; over 0.5 ms 535, over 1 ms 5, over 2 ms 0, over 4 ms 0
+
+== poll,its_rule 500-1000-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +244 frames (5.08 ms) varies  119/120 s steady  3 gaps
+engine held up 3636; network-late 3; network-send-late 0
+worst network packet age 2.6 ms (receive latency 1.0 ms)
+1021 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.2 ms; over 0.5 ms 352, over 1 ms 6, over 2 ms 0, over 4 ms 0
+
+== poll,its_rule 1000-1000-3500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +293 frames (6.10 ms)       120/120 s steady  0 gaps
+engine held up 13; network-late 0; network-send-late 0
+worst network packet age 2.1 ms (receive latency 1.0 ms)
+1934 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 3.5 ms): worst 1.0 ms; over 0.5 ms 350, over 1 ms 2, over 2 ms 0, over 4 ms 0
+
+== poll,its_rule 1000-4000-6000
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +557 frames (11.60 ms)      120/120 s steady  0 gaps
+engine held up 0; network-late 0; network-send-late 0
+worst network packet age 0.0 ms (receive latency 4.0 ms)
+sending thread woke up late (not dropouts while under the transmit latency of 6.0 ms): worst 1.3 ms; over 0.5 ms 1701, over 1 ms 31, over 2 ms 0, over 4 ms 0
+
+== rule 500-1000-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +244 frames (5.08 ms) varies  121/121 s steady  0 gaps
+engine held up 43; network-late 1; network-send-late 0
+worst network packet age 2.5 ms (receive latency 1.0 ms)
+642 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.4 ms; over 0.5 ms 3275, over 1 ms 11, over 2 ms 0, over 4 ms 0
+
+== rule 1000-1000-3500
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +293 frames (6.10 ms)       120/120 s steady  0 gaps
+engine held up 8; network-late 0; network-send-late 0
+worst network packet age 2.2 ms (receive latency 1.0 ms)
+1331 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 3.5 ms): worst 1.5 ms; over 0.5 ms 234, over 1 ms 3, over 2 ms 0, over 4 ms 0
+
+== rule 1000-4000-6000
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +557 frames (11.60 ms)      120/120 s steady  0 gaps
+engine held up 0; network-late 0; network-send-late 0
+worst network packet age 0.0 ms (receive latency 4.0 ms)
+sending thread woke up late (not dropouts while under the transmit latency of 6.0 ms): worst 1.4 ms; over 0.5 ms 1664, over 1 ms 56, over 2 ms 0, over 4 ms 0
+

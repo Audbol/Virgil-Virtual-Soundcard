@@ -1,0 +1,34 @@
+Elite1, 2026-12-16 20:04-20:09: as elite1-2026-12-16-m13-latency.txt, with virgil-dante d796db1 (the audio thread
+waits the last 0.25 ms before each wake-up busy at these transmit latencies). Settings tick/receive/transmit in us.
+
+== 1000-1000-3500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +292 frames (6.08 ms) varies  120/120 s steady  1 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 3.5 ms
+  network-late      1
+  engine-late       7
+  network-send-late 1
+  worst network packet age 3.1 ms (receive latency 1.0 ms)
+  2004 network packets older than the receive latency, still played (close to the limit)
+  audio engine work per tick: mean 0.01 ms, worst 0.12 ms (tick 1.0 ms; the rest of a late tick is the computer)
+  sending thread woke up late (not dropouts while under the transmit latency of 3.5 ms): worst 2.3 ms; over 0.5 ms 1106, over 1 ms 4, over 2 ms 1, over 4 ms 0
+  worst late send 2.6 ms (transmit latency 3.5 ms)
+  2026-12-16 20:04:44  [service] Audio engine started: 48.0 kHz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 3.5 ms
+-- UDP in 5 s: count src dst dstport udp.length
+  15056 192.168.8.181	192.168.8.227	55054	65
+  15055 192.168.8.227	192.168.8.206	14347	113
+
+== 500-1000-2500
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +245 frames (5.10 ms)       120/120 s steady  3 gaps
+Device  "vd-virgil" on 192.168.8.227, 48000 Hz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 2.5 ms
+  network-late      4
+  engine-late       7
+  network-send-late 1
+  worst network packet age 3.1 ms (receive latency 1.0 ms)
+  861 network packets older than the receive latency, still played (close to the limit)
+  audio engine work per tick: mean 0.00 ms, worst 0.30 ms (tick 0.5 ms; the rest of a late tick is the computer)
+  sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 2.5 ms; over 0.5 ms 290, over 1 ms 7, over 2 ms 1, over 4 ms 0
+  worst late send 2.9 ms (transmit latency 2.5 ms)
+  2026-12-16 20:07:10  [service] Audio engine started: 48.0 kHz, 8 out / 8 in, receive latency 1.0 ms, transmit latency 2.5 ms, mixing tick 0.5 ms
+-- UDP in 5 s: count src dst dstport udp.length
+  15056 192.168.8.227	192.168.8.206	14349	113
+  15056 192.168.8.181	192.168.8.227	62186	65

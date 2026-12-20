@@ -1,0 +1,69 @@
+30 minutes a run at a 0.5 ms tick, on Elite1 over SSH, 2026-12-16 23:44 to 2026-12-17 01:17. As
+elite1-2026-12-16-side-by-side.txt: vd-virgil, vd_tone's tone through AVIO-DAO2 CH1 and back through
+AVIO-DAI2 CH1, the installed service stopped meanwhile and started again after each run.
+ours = the build of a2e2d71 (no busy wait at a 0.5 ms tick); released = the installed release's
+virgild.exe (built 2026-12-02, the bridge). Per run: vd_tone listen 1800 s, Virgil's diagnostics
+counts and lines, and every received-late and send-late report.
+
+== ours 500-1000-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +244 frames (5.08 ms) varies  1801/1801 s steady  18 gaps
+engine ticks held up: 496 (in the reports below)
+network-late      18
+engine-late       203
+network-send-late 2
+clock-jump        1
+worst network packet age 3.3 ms (receive latency 1.0 ms)
+4862 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 2.9 ms; over 0.5 ms 12789, over 1 ms 47, over 2 ms 2, over 4 ms 0
+2026-12-16 23:44:55  [clock-jump] The media clock had to be realigned (audio paused briefly)
+2026-12-16 23:45:07  [network-late] 0.3 ms of audio from the network arrived too late and was lost (packets up to 2.6 ms old; receive latency is 1.0 ms)
+2026-12-16 23:45:13  [network-late] 0.3 ms of audio from the network arrived too late and was lost (packets up to 1.8 ms old; receive latency is 1.0 ms)
+2026-12-16 23:45:16  [network-late] 0.2 ms of audio from the network arrived too late and was lost (packets up to 1.9 ms old; receive latency is 1.0 ms)
+2026-12-16 23:45:36  [network-late] 0.4 ms of audio from the network arrived too late and was lost (packets up to 1.9 ms old; receive latency is 1.0 ms)
+2026-12-16 23:45:59  [clock] Locked to the Dante clock leader 00:1d:c1:61:b6:ac
+2026-12-16 23:48:24  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.7 ms old; receive latency is 1.0 ms)
+2026-12-16 23:49:42  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.6 ms old; receive latency is 1.0 ms)
+2026-12-16 23:51:26  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.7 ms old; receive latency is 1.0 ms)
+2026-12-16 23:54:54  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.6 ms old; receive latency is 1.0 ms)
+2026-12-16 23:56:56  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.7 ms old; receive latency is 1.0 ms)
+2026-12-17 00:00:01  [network-late] 0.2 ms of audio from the network arrived too late and was lost (packets up to 1.8 ms old; receive latency is 1.0 ms)
+2026-12-17 00:00:45  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.7 ms old; receive latency is 1.0 ms)
+2026-12-17 00:03:07  [network-late] 0.5 ms of audio from the network arrived too late and was lost (packets up to 3.3 ms old; receive latency is 1.0 ms)
+2026-12-17 00:03:07  [network-send-late] Audio to the network was dropped: Virgil's sending thread woke up to 3.2 ms late 1 time (transmit latency is 2.5 ms)
+2026-12-17 00:03:34  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.7 ms old; receive latency is 1.0 ms)
+2026-12-17 00:06:16  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.7 ms old; receive latency is 1.0 ms)
+2026-12-17 00:09:00  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.6 ms old; receive latency is 1.0 ms)
+2026-12-17 00:12:22  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.7 ms old; receive latency is 1.0 ms)
+2026-12-17 00:13:42  [network-late] 0.5 ms of audio from the network arrived too late and was lost (packets up to 3.3 ms old; receive latency is 1.0 ms)
+2026-12-17 00:13:42  [network-send-late] Audio to the network was dropped: Virgil's sending thread woke up to 3.1 ms late 1 time (transmit latency is 2.5 ms)
+2026-12-17 00:15:08  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.7 ms old; receive latency is 1.0 ms)
+
+== released 500-1000-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +245 frames (5.10 ms)       1800/1801 s steady  3 gaps
+engine ticks held up: 395 (in the reports below)
+network-late      4
+engine-late       232
+network-send-late 1
+clock-jump        1
+worst network packet age 3.5 ms (receive latency 1.0 ms)
+17734 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 2.5 ms; over 0.5 ms 140001, over 1 ms 257, over 2 ms 3, over 4 ms 0
+2026-12-17 00:15:23  [clock-jump] The media clock had to be realigned (audio paused briefly)
+2026-12-17 00:15:47  [clock] Locked to the Dante clock leader 00:1d:c1:61:b6:ac
+2026-12-17 00:15:48  [network-late] 0.5 ms of audio from the network arrived too late and was lost (packets up to 3.5 ms old; receive latency is 1.0 ms)
+2026-12-17 00:15:48  [network-send-late] Audio to the network was dropped: Virgil's sending thread woke up to 2.5 ms late 1 time (transmit latency is 2.5 ms)
+2026-12-17 00:20:46  [network-late] 0.5 ms of audio from the network arrived too late and was lost (packets up to 3.4 ms old; receive latency is 1.0 ms)
+2026-12-17 00:26:23  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 2.1 ms old; receive latency is 1.0 ms)
+2026-12-17 00:28:32  [network-late] 0.5 ms of audio from the network arrived too late and was lost (packets up to 3.2 ms old; receive latency is 1.0 ms)
+
+== ours 500-1500-2500
+rx  1   -42.7 dBFS    253 Hz  tx 1 of vd_tone    click +268 frames (5.58 ms) varies  1801/1801 s steady  0 gaps
+engine ticks held up: 467 (in the reports below)
+engine-late       208
+clock-jump        1
+worst network packet age 2.6 ms (receive latency 1.5 ms)
+66 network packets older than the receive latency, still played (close to the limit)
+sending thread woke up late (not dropouts while under the transmit latency of 2.5 ms): worst 1.5 ms; over 0.5 ms 14671, over 1 ms 37, over 2 ms 0, over 4 ms 0
+2026-12-17 00:47:10  [clock-jump] The media clock had to be realigned (audio paused briefly)
+2026-12-17 00:47:53  [clock] Locked to the Dante clock leader 00:1d:c1:61:b6:ac
+

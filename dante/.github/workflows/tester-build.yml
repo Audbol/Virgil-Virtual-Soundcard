@@ -1,0 +1,122 @@
+# Tester builds (M13): Virgil's own installers, built by Virgil's packaging
+# scripts from a branch of Virgil (default m13-latency) with this library in
+# place of its Dante bridge (Virgil's VIRGIL_DANTE_SOURCE_DIR build option).
+# Nothing is published: the installers are this run's artifacts, each file
+# name marked dante-beta and this commit. Started by hand only, as Actions
+# minutes are limited (the macOS job counts ten times):
+#   gh workflow run tester-build [-f platforms=windows] [-f virgil_ref=BRANCH]
+# The jobs follow Virgil's .github/workflows/release.yml.
+name: tester-build
+
+on:
+  workflow_dispatch:
+    inputs:
+      virgil_ref:
+        description: "Branch of Audbol/Virgil-Virtual-Soundcard to build"
+        default: "m13-latency"
+      platforms:
+        description: "Which platforms to build"
+        type: choice
+        options: [all, windows, linux, raspberry-pi, macos]
+        default: all
+      macos_runner:
+        description: "Mac runner (macos-15-intel when Apple-chip Macs are busy; both build universal)"
+        default: "macos-15"
+
+env:
+  CARGO_TERM_COLOR: always
+  VIRGIL_DANTE_SOURCE_DIR: ${{ github.workspace }}/virgil-dante
+
+jobs:
+  linux:
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'linux' }}
+    # Virgil's oldest supported runner: Debian 12 / Ubuntu 22.04 and newer.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: virgil-dante }
+      - uses: actions/checkout@v4
+        with: { repository: Audbol/Virgil-Virtual-Soundcard, ref: "${{ inputs.virgil_ref }}", path: virgil }
+      - working-directory: virgil
+        run: |
+          .github/apt-install.sh libasound2-dev libgtk-3-dev rpm dpkg-dev
+          packaging/linux/build-packages.sh all
+          packaging/linux/build-packages.sh portable
+      - run: virgil-dante/tools/mark-beta.sh virgil/dist
+      - uses: actions/upload-artifact@v4
+        with: { name: linux, path: "virgil/dist/*" }
+
+  raspberry-pi:
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'raspberry-pi' }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: virgil-dante }
+      - uses: actions/checkout@v4
+        with: { repository: Audbol/Virgil-Virtual-Soundcard, ref: "${{ inputs.virgil_ref }}", path: virgil }
+      - working-directory: virgil
+        run: |
+          .github/setup-arm64-cross.sh
+          VIRGIL_ARCH=arm64 packaging/linux/build-packages.sh deb
+          VIRGIL_ARCH=arm64 packaging/linux/build-packages.sh portable
+          packaging/raspberry-pi/build-installer.sh dist/virgil_*_arm64.deb
+      - run: virgil-dante/tools/mark-beta.sh virgil/dist
+      - uses: actions/upload-artifact@v4
+        with: { name: raspberry-pi, path: "virgil/dist/*" }
+
+  windows:
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'windows' }}
+    # Cross-built with MinGW-w64 and NSIS, as Virgil's releases.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: virgil-dante }
+      - uses: actions/checkout@v4
+        with: { repository: Audbol/Virgil-Virtual-Soundcard, ref: "${{ inputs.virgil_ref }}", path: virgil }
+      - run: virgil/.github/apt-install.sh g++-mingw-w64-x86-64 nsis zip
+      - run: rustup target add x86_64-pc-windows-gnu
+      - name: Fetch the Steinberg ASIO SDK (not redistributed with Virgil)
+        run: |
+          curl -fsSL -o asiosdk.zip https://www.steinberg.net/asiosdk
+          unzip -q asiosdk.zip -d asio
+          echo "ASIO_SDK_DIR=$(find "$PWD/asio" -maxdepth 3 -name asio.h -path '*/common/*' -printf '%h\n' | head -1 | xargs dirname)" >> "$GITHUB_ENV"
+      # As Virgil's release: the ASIO driver goes out under the GPLv3 option
+      # of the ASIO SDK licence, so refuse an SDK that does not offer it.
+      - name: Check the ASIO SDK licence
+        run: |
+          lic=$(grep -rlis "GNU GENERAL PUBLIC LICENSE" asio | head -1 || true)
+          if [ -z "$lic" ]; then
+            echo "::error::The downloaded ASIO SDK does not offer the GPLv3; not building a distributable ASIO driver."
+            exit 1
+          fi
+      - working-directory: virgil
+        run: packaging/windows/build-installer.sh
+      - name: Package ASIO SDK source used by the driver
+        run: |
+          mkdir -p asio-src
+          cp "$ASIO_SDK_DIR"/common/asio.h "$ASIO_SDK_DIR"/common/asiosys.h "$ASIO_SDK_DIR"/common/iasiodrv.h asio-src/
+          find asio -maxdepth 3 -type f \( -iname '*licen*' -o -iname '*copying*' -o -iname 'readme*' \) -exec cp {} asio-src/ \;
+          (cd asio-src && zip -q ../virgil/dist/asio-sdk-headers-source.zip *)
+      - run: virgil-dante/tools/mark-beta.sh virgil/dist
+      - uses: actions/upload-artifact@v4
+        with: { name: windows, path: "virgil/dist/*" }
+
+  macos:
+    if: ${{ inputs.platforms == 'all' || inputs.platforms == 'macos' }}
+    # Unsigned (ad-hoc signed): the signing secrets are Virgil's, not ours.
+    runs-on: ${{ inputs.macos_runner }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: virgil-dante }
+      - uses: actions/checkout@v4
+        with: { repository: Audbol/Virgil-Virtual-Soundcard, ref: "${{ inputs.virgil_ref }}", path: virgil }
+      - run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - working-directory: virgil
+        run: packaging/macos/build-pkg.sh
+      - run: virgil-dante/tools/mark-beta.sh virgil/dist
+      - uses: actions/upload-artifact@v4
+        with: { name: macos, path: "virgil/dist/*" }

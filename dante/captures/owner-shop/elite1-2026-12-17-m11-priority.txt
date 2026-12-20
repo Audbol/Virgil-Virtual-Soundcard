@@ -1,0 +1,41 @@
+Thread priorities on Elite1 over SSH, 2026-12-17 09:20 to 10:08. First a small test program (not
+kept) whose thread reads its own priority (NtQueryInformationThread) over 8,000 waits of 0.5 ms, in
+a high-priority-class process as Virgil's daemon:
+
+current (high class) mmcss true: priority while running {15: 8000}; late ms median 0.557 99% 1.000 99.9% 1.289 max 2.171
+mmcss (high class) mmcss true: priority while running {26: 8000}; late ms median 0.606 99% 1.040 99.9% 1.263 max 1.561
+tc-first (high class) mmcss true: priority while running {26: 8000}; late ms median 0.594 99% 1.032 99.9% 1.162 max 1.237
+
+(current = MMCSS "Pro Audio" at critical, then time-critical; mmcss = MMCSS only; tc-first =
+time-critical, then MMCSS.) Then virgild-prio.exe (Virgil m13-latency 898c50e on this library, both
+setting time-critical before MMCSS) in the M13 loop as elite1-2026-12-17-m11-2ms.txt, at 0.25 / 1.5 /
+2 ms: 2 minutes under a kernel trace (logman: process, thread, cswitch, dispatcher), read with xperf
+on the build PC, then 30 minutes.
+
+== 2 minutes, 250-1500-2000, traced
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +244 frames (5.08 ms) varies  120/120 s steady  0 gaps
+network-late      1
+engine-late       21
+sending thread woke up late (not dropouts while under the transmit latency of 2.0 ms): worst 1.2 ms; over 0.5 ms 2558, over 1 ms 8, over 2 ms 0, over 4 ms 0
+trace: Virgil's engine at priority 26 in 484,853 runs, the library's audio thread at 26 in 223,027 (both 15 in
+the morning's trace); ready to running over 0.3 ms 10 and 1 times, at most 0.35 ms, never over 1 ms
+
+== 30 minutes, 250-1500-2000
+rx  1   -42.7 dBFS    252 Hz  tx 1 of vd_tone    click +244 frames (5.08 ms) varies  1801/1801 s steady  9 gaps
+engine ticks held up: 964 (in 266 engine-late reports)
+network-late      4
+engine-late       266
+network-send-late 1
+worst network packet age 3.1 ms (receive latency 1.5 ms)
+longest computer stall 2.9 ms
+audio engine work per tick: mean 0.00 ms, worst 0.36 ms (tick 0.2 ms; the rest of a late tick is the computer)
+sending thread woke up late (not dropouts while under the transmit latency of 2.0 ms): worst 2.9 ms; over 0.5 ms 13531, over 1 ms 30, over 2 ms 1, over 4 ms 0
+worst late send 3.2 ms (transmit latency 2.0 ms)
+2026-12-17 09:37:58  [clock-jump] The media clock had to be realigned (audio paused briefly)
+2026-12-17 09:38:09  [network-late] 0.2 ms of audio from the network arrived too late and was lost (packets up to 2.2 ms old; receive latency is 1.5 ms)
+2026-12-17 09:38:47  [clock] Locked to the Dante clock leader 00:1d:c1:61:b6:ac
+2026-12-17 09:47:01  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.9 ms old; receive latency is 1.5 ms)
+2026-12-17 09:52:32  [network-late] 0.1 ms of audio from the network arrived too late and was lost (packets up to 1.9 ms old; receive latency is 1.5 ms)
+2026-12-17 10:02:54 (+8s)  [engine-late] The computer stalled 8 times, up to ~2.9 ms: Virgil's audio engine and apps waited, so audio to the network had gaps
+2026-12-17 10:03:00  [network-late] 0.2 ms of audio from the network arrived too late and was lost (packets up to 3.1 ms old; receive latency is 1.5 ms)
+2026-12-17 10:03:00  [network-send-late] Audio to the network was dropped: Virgil's sending thread woke up to 3.2 ms late 1 time (transmit latency is 2.0 ms)

@@ -1,0 +1,15 @@
+[workspace]
+resolver = "2"
+members = ["crates/dante-proto", "crates/dante-net", "crates/virgil-dante-capi"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Audbol/virgil-dante"
+rust-version = "1.75"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"

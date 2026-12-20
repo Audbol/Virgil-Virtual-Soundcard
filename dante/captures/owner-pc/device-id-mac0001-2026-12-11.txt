@@ -1,0 +1,94 @@
+device vd-alt (2 x 2) on 192.168.1.65, id e0d55ee2391b0001
+ARC port 4440, cmc port 24440, control port 24441 (other Dante software holds the standard ports)
+   1.51 s  cmc from 192.168.1.65:8800: protocol 0x1200 opcode 0x1001, 20 bytes, answered 0x0001, 32 bytes
+           12 00 00 14 00 17 10 01 00 00 00 00 e0 d5 5e e2 39 1b 00 00
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 86 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 04 87 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x00c1, 32 bytes, MakeModel, answered on 8702
+           ff ff 00 20 04 88 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 c1 00 00 00 00
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x1000, 10 bytes, answered 0x0001, 44 bytes
+           27 29 00 0a 00 cb 10 00 00 00
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x1102, 10 bytes, answered 0x0001, 12 bytes
+           27 29 00 0a 00 cc 11 02 00 00
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x00c1, 32 bytes, MakeModel, answered on 8702
+           ff ff 00 20 04 89 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 c1 00 00 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x1000, 10 bytes, answered 0x0001, 44 bytes
+           27 29 00 0a 00 92 10 00 00 00
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x1002, 10 bytes, answered 0x0001, 17 bytes
+           27 29 00 0a 00 cd 10 02 00 00
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x2000, 16 bytes, answered 0x0001, 51 bytes
+           27 29 00 10 00 ce 20 00 00 00 00 01 00 01 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x1102, 10 bytes, answered 0x0001, 12 bytes
+           27 29 00 0a 00 93 11 02 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x1002, 10 bytes, answered 0x0001, 17 bytes
+           27 29 00 0a 00 94 10 02 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x2000, 16 bytes, answered 0x0001, 51 bytes
+           27 29 00 10 00 95 20 00 00 00 00 01 00 01 00 00
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0013, 40 bytes, Interface, answered on 8702
+           ff ff 00 28 04 8a 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 13 00 00 00 64 00 00 00 00 00 00 00 00
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x3000, 16 bytes, answered 0x0001, 75 bytes
+           27 29 00 10 00 cf 30 00 00 00 00 01 00 01 00 00
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0013, 40 bytes, Interface, answered on 8702
+           ff ff 00 28 04 8b 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 13 00 00 00 64 00 00 00 00 00 00 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x3000, 16 bytes, answered 0x0001, 75 bytes
+           27 29 00 10 00 96 30 00 00 00 00 01 00 01 00 00
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0021, 92 bytes, Clock, not answered
+           ff ff 00 5c 04 8c 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 21 00 00 00 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x2010, 16 bytes, answered 0x0001, 35 bytes
+           27 29 00 10 00 d0 20 10 00 00 00 01 00 01 00 04
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x2200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 d1 22 00 00 00 00 01 00 01 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x2010, 16 bytes, answered 0x0001, 35 bytes
+           27 29 00 10 00 97 20 10 00 00 00 01 00 01 00 04
+   1.51 s  control from 192.168.1.65:8700: revision 0x073a operation 0x0021, 92 bytes, Clock, not answered
+           ff ff 00 5c 04 8d 00 00 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 21 00 00 00 64 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x3200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 d2 32 00 00 00 00 01 00 01 00 00
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x1100, 58 bytes, answered 0x0001, 112 bytes
+           27 29 00 3a 00 d3 11 00 00 00 00 17 02 01 82 04 82 05 02 10 02 11 82 18 82 19 83 01 83 02 83 06 03 10 03 11 03 03 80 21 00 f0 80 60 00 22 00 63 00 64 00 65 02 22 02 12 83 21
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x3300, 10 bytes, answered 0x0030, 10 bytes
+           27 29 00 0a 00 d4 33 00 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x2200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 98 22 00 00 00 00 01 00 01 00 00
+   1.51 s  arc from 192.168.1.65:55596: protocol 0x2729 opcode 0x2320, 10 bytes, answered 0x0030, 10 bytes
+           27 29 00 0a 00 d5 23 20 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x3200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 99 32 00 00 00 00 01 00 01 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x1100, 58 bytes, answered 0x0001, 112 bytes
+           27 29 00 3a 00 9a 11 00 00 00 00 17 02 01 82 04 82 05 02 10 02 11 82 18 82 19 83 01 83 02 83 06 03 10 03 11 03 03 80 21 00 f0 80 60 00 22 00 63 00 64 00 65 02 22 02 12 83 21
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x3300, 10 bytes, answered 0x0030, 10 bytes
+           27 29 00 0a 00 9b 33 00 00 00
+   1.51 s  arc from 192.168.1.65:62085: protocol 0x2729 opcode 0x2320, 10 bytes, answered 0x0030, 10 bytes
+           27 29 00 0a 00 9c 23 20 00 00
+ 122.41 s  arc from 192.168.1.65:64513: protocol 0x2729 opcode 0x1000, 10 bytes, answered 0x0001, 44 bytes
+           27 29 00 0a 00 02 10 00 00 00
+ 122.41 s  cmc from 192.168.1.65:64512: protocol 0x1200 opcode 0x1001, 20 bytes, answered 0x0001, 32 bytes
+           12 00 00 14 00 02 10 01 00 00 45 e0 e0 d5 5e e2 39 1b 00 00
+ 122.41 s  control from 192.168.1.65:64511: revision 0x073a operation 0x0061, 32 bytes, DanteModel, answered on 8702
+           ff ff 00 20 00 04 45 e0 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 61 00 00 00 00
+ 122.41 s  arc from 192.168.1.65:64513: protocol 0x2729 opcode 0x1002, 10 bytes, answered 0x0001, 17 bytes
+           27 29 00 0a 00 04 10 02 00 00
+ 122.41 s  control from 192.168.1.65:64511: revision 0x073a operation 0x00c1, 32 bytes, MakeModel, answered on 8702
+           ff ff 00 20 00 05 45 e0 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 c1 00 00 00 00
+ 122.41 s  arc from 192.168.1.65:64513: protocol 0x2729 opcode 0x1102, 10 bytes, answered 0x0001, 12 bytes
+           27 29 00 0a 00 06 11 02 00 00
+ 122.41 s  control from 192.168.1.65:64511: revision 0x073a operation 0x0013, 32 bytes, Interface, answered on 8702
+           ff ff 00 20 00 08 45 e0 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 13 00 00 00 00
+ 122.66 s  arc from 192.168.1.65:64513: protocol 0x2729 opcode 0x2000, 16 bytes, answered 0x0001, 51 bytes
+           27 29 00 10 00 08 20 00 00 00 00 01 00 01 00 02
+ 122.66 s  control from 192.168.1.65:64511: revision 0x073a operation 0x0021, 92 bytes, Clock, not answered
+           ff ff 00 5c 00 0b 45 e0 e0 d5 5e e2 39 1b 00 00 41 75 64 69 6e 61 74 65 07 3a 00 21 00 00 00 00 00 00 74 00 69 00 66 00 69 00 63 00 61 00 74 00 69 00 6f 00 6e 00 73 00 00 00 53 00 79 00 73 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+ 122.66 s  arc from 192.168.1.65:64513: protocol 0x2729 opcode 0x2010, 16 bytes, answered 0x0001, 35 bytes
+           27 29 00 10 00 0a 20 10 00 00 00 01 00 01 00 04
+ 122.92 s  arc from 192.168.1.65:64513: protocol 0x2729 opcode 0x2200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 0c 22 00 00 00 00 01 00 01 00 40
+ 122.92 s  arc from 192.168.1.65:64513: protocol 0x2729 opcode 0x3000, 16 bytes, answered 0x0001, 75 bytes
+           27 29 00 10 00 0e 30 00 00 00 00 01 00 01 00 02
+ 122.92 s  arc from 192.168.1.65:64513: protocol 0x2729 opcode 0x3200, 16 bytes, answered 0x0001, 44 bytes
+           27 29 00 10 00 10 32 00 00 00 00 01 00 01 00 40
+ 123.17 s  arc from 192.168.1.65:64513: protocol 0x2729 opcode 0x1100, 10 bytes, answered 0x0001, 120 bytes
+           27 29 00 0a 00 12 11 00 00 00
+arc 31 in, 31 out; cmc 2 in, 2 out; control 12 in, 12 status queries, 12 answers; 241 heartbeats, 2 notices; 0 mDNS conflicts, 0 send errors
+exit 0

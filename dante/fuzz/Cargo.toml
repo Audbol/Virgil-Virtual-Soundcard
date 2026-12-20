@@ -1,0 +1,160 @@
+[package]
+name = "dante-proto-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT OR Apache-2.0"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+dante-proto = { path = "../crates/dante-proto" }
+
+# Not part of the main workspace: it needs nightly and cargo-fuzz.
+[workspace]
+members = ["."]
+
+[profile.release]
+debug = 1
+
+[[bin]]
+name = "arc_header"
+path = "fuzz_targets/arc_header.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_channel_counts"
+path = "fuzz_targets/arc_channel_counts.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_device_name"
+path = "fuzz_targets/arc_device_name.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_tx_channels"
+path = "fuzz_targets/arc_tx_channels.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_rx_channels"
+path = "fuzz_targets/arc_rx_channels.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_tx_names"
+path = "fuzz_targets/arc_tx_names.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_subscribe"
+path = "fuzz_targets/arc_subscribe.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flow_allocate"
+path = "fuzz_targets/flow_allocate.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flow_stop_remap"
+path = "fuzz_targets/flow_stop_remap.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "media"
+path = "fuzz_targets/media.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "dns_message"
+path = "fuzz_targets/dns_message.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "mdns_handle"
+path = "fuzz_targets/mdns_handle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_device_requests"
+path = "fuzz_targets/arc_device_requests.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "arc_tx_flows"
+path = "fuzz_targets/arc_tx_flows.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "control_answer"
+path = "fuzz_targets/control_answer.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "conmon"
+path = "fuzz_targets/conmon.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flow_transmit"
+path = "fuzz_targets/flow_transmit.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "flow_receive"
+path = "fuzz_targets/flow_receive.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "ptp"
+path = "fuzz_targets/ptp.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "routes"
+path = "fuzz_targets/routes.rs"
+test = false
+doc = false
+bench = false

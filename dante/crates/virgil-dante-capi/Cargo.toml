@@ -1,0 +1,18 @@
+[package]
+name = "virgil-dante-capi"
+description = "The C interface Virgil calls (include/virgil_dante.h)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+publish = false
+
+[lib]
+name = "virgil_dante"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+dante-net = { path = "../dante-net" }
+# The MAC and netmask of the adapter with the bind address.
+network-interface = "2.0"

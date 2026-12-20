@@ -1,0 +1,297 @@
+# The owner's shop network, PC Elite1 (192.168.8.227), 2026-12-09 11:20 local:
+# tools/hardware-check.ps1 running the `sine` example as vd-test (8 x 8), released
+# Virgil's service on Elite1 stopped for the run. Other devices: AVIOAI2-61b6ac
+# (192.168.8.181, PTP leader), AVIOAO2-2fc3a0 (.206), AVIOUSBC-559db3 (.103),
+# Virgil-CSL-PI3 (.176), Virgil-CSL-PI4 (.245), Virgil-cslyoga3-ThinkPad-Yoga-1
+# (.200), Dante Via on Elite1 ("Elite1", ARC 24440). Routes made by the owner in
+# Dante Controller and Sidecar. The capture elite1-2026-12-09-avio.pcapng keeps,
+# from pktmon's NIC capture: every flow-control (4455) packet to or from vd-test,
+# the AVIO's mDNS packets, and the first PTP packets of each kind per sender.
+# pktmon logged some packets twice.
+#
+# vd-test's counters (sine.log), seconds since it started; the capture's clock
+# is about 20 s ahead (vd-test's first flow request, sent at sine 184.8 s, is at
+# capture 204.82 s):
+#   151 s  first packets sent to Virgil-CSL-PI4 (it asked for vd-test 01-02 at 170.13)
+#   184 s  first packets from Virgil-CSL-PI4: all late, max age 1796676320511 ms
+#   193-202 s  recv_err rises 192 -> 18202, about 3000 a second, while vd-test
+#          has a flow from the AVIO (asked at capture 214.51 and 218.72, 32 frames
+#          per packet); none counted as received or late; no keepalives sent
+#          (they go to a media source port, learned from the first accepted packet)
+#   199 s  late stops at 20797 (Virgil-CSL-PI4's flow stopped at 218.72)
+#   151-480 s  packets sent to Virgil-CSL-PI4 at about 1490 a second (32 frames
+#          per packet), its keepalives heard 4 a second throughout
+#   wake-up lag on Elite1: >1 ms about 30 times a second, >2 ms about 10, worst
+#          121 ms in one second
+#
+# Lines of sine.log (columns: tx rx late gaps missing recv_err ... age ... ka out in):
+ 151 s  tx 3448 rx 0 late 0 gaps 0 missing 0 recv_err 0 send_err 0  age 0.00 ms  lag 7.25 ms (>1 ms 4717, >2 ms 2033)  ka out 0 in 9  check 0 near 0 wrong 0 silent 0 other 0
+ 184 s  tx 51338 rx 0 late 1137 gaps 0 missing 0 recv_err 0 send_err 0  age 1796676320511.27 ms  lag 14.88 ms (>1 ms 5474, >2 ms 2289)  ka out 3 in 141  check 0 near 0 wrong 0 silent 0 other 31328
+ 187 s  tx 55685 rx 0 late 5612 gaps 0 missing 0 recv_err 0 send_err 0  age 1796676320506.06 ms  lag 6.90 ms (>1 ms 5567, >2 ms 2307)  ka out 14 in 153  check 0 near 0 wrong 0 silent 0 other 224142
+ 190 s  tx 60141 rx 0 late 10110 gaps 0 missing 0 recv_err 0 send_err 0  age 1796676320501.62 ms  lag 1.65 ms (>1 ms 5609, >2 ms 2314)  ka out 26 in 165  check 0 near 0 wrong 0 silent 0 other 512032
+ 193 s  tx 64465 rx 0 late 14583 gaps 0 missing 0 recv_err 192 send_err 0  age 1796676320517.67 ms  lag 18.50 ms (>1 ms 5699, >2 ms 2337)  ka out 38 in 177  check 0 near 0 wrong 0 silent 0 other 80014
+ 196 s  tx 68704 rx 0 late 19083 gaps 0 missing 0 recv_err 9040 send_err 0  age 1796676320512.00 ms  lag 12.50 ms (>1 ms 5789, >2 ms 2370)  ka out 50 in 189  check 0 near 0 wrong 0 silent 0 other 1087
+ 199 s  tx 73116 rx 0 late 20797 gaps 0 missing 0 recv_err 14612 send_err 0  age 0.00 ms  lag 5.27 ms (>1 ms 5840, >2 ms 2380)  ka out 54 in 201  check 0 near 0 wrong 0 silent 0 other 1364334
+ 202 s  tx 77594 rx 0 late 20797 gaps 0 missing 0 recv_err 18202 send_err 0  age 0.00 ms  lag 1.60 ms (>1 ms 5872, >2 ms 2385)  ka out 54 in 213  check 0 near 0 wrong 0 silent 0 other 1652074
+ 205 s  tx 82086 rx 0 late 20797 gaps 0 missing 0 recv_err 18202 send_err 0  age 0.00 ms  lag 3.69 ms (>1 ms 5917, >2 ms 2389)  ka out 54 in 225  check 0 near 0 wrong 0 silent 0 other 1940752
+
+# ---------------------------------------------------------------------------
+# Run 2, 2026-12-09 11:53 local, after commit ba31601 (the receiver asks for the
+# advertised frames per packet) with sine --trace. Stopped with Q at 3:35.
+# elite1-2026-12-09-run2.pcapng: every flow-control packet to or from vd-test,
+# and the first two status queries and answers (8700/8702) of each kind per
+# sender and receiver. elite1-2026-12-09-run2-keepalives.pcapng: from the
+# audio sample near the end, the first 12 datagrams AVIOAO2 sent from its media
+# port to vd-test (UDP length 8: no payload) and 4 of vd-test's media packets
+# to it (pktmon kept 128 bytes of each); 69 of those empty datagrams came in
+# the 20.02 s sample.
+#
+# vd-test's counters every 15 s (console.txt): late rose about 2950 a second
+# from 1:00 to 3:30 while its flow from AVIOAI2 (asked for 16 frames per
+# packet) ran, with keepalives sent 4 a second; gaps 0; received 0 (all late:
+# no PTP yet). AVIOAO2 asked vd-test for a flow at capture 98.80 s and kept it.
+#   00:45  sent 64013, received 0 (late 0); keepalives sent 0, heard 173
+#   01:00  sent 86390, received 0 (late 19343); keepalives sent 26, heard 232
+#   02:00  sent 183752, received 0 (late 186193); keepalives sent 248, heard 469
+#   03:30  sent 314803, received 0 (late 456187); keepalives sent 607, heard 778
+#
+# Requests vd-test received (sine --trace, requests.txt), by kind: count,
+# first and last second, socket, sender, protocol or revision, opcode:
+#   144  0.98-237.04 arc     192.168.8.227 0x27ff 0x3000 answered 0x0001
+#    18  8.97-233.04 arc     192.168.8.227 0x27ff 0x1000, 0x2000, 0x2010 answered
+#     4 53.25- 93.71 arc     192.168.8.227 0x27ff 0x3010 answered; 2 x 0x3014 answered
+#     2  1.20-106.11 cmc     192.168.8.227 0x1200 0x1001 answered 0x0001
+#    50  1.20-236.71 control 192.168.8.227:9710  revision 0x0734 operation 0x0061, not answered
+#    16 46.85-179.46 control 192.168.8.227:63843 revision 0x0734 operation 0x0021, not answered
+#    11 106.1-109.42 control 192.168.8.227:62567 revision 0x0735 operation 0x0061, not answered
+#     2 104.99-106.9 arc     192.168.8.227 0x2729 0x1000 0x1002 0x1102 0x2000 0x2010 0x2200
+#                            0x3000 0x3200 0x1100, all answered 0x0001
+# (0x2729 is Dante Controller's protocol id, as on the owner's PC; 0x27ff is another
+# controller on Elite1, probably Sidecar, whose panel showed vd-test.) Dante Controller's
+# Device Info then showed vd-test with no model, versions or address, Clock
+# Status showed Sync red, and its Device Config tab stayed on "Retrieving model
+# information" with "Cannot retrieve Device Latency" (the owner's screenshots).
+
+# ---------------------------------------------------------------------------
+# Run 3, 2026-12-09 12:17 local, after commit 883683e (status queries of any
+# revision answered). No capture kept from it: our own answers only.
+#
+# vd-test's counters (console.txt): the flow from AVIOAI2 ran all 3:45 (late
+# about 3000 a second, no PTP yet), AVIOAO2's flow from vd-test too
+# (keepalives heard 768).
+#   00:15  sent 20672, received 0 (late 0); keepalives sent 0, heard 48
+#   01:00  sent 87349, received 0 (late 128266); keepalives sent 171, heard 202
+#   03:45  sent 330455, received 0 (late 623287); keepalives sent 830, heard 768
+#
+# Requests on the control port (requests.txt): 0x0061, 0x00C1 and 0x0013 once
+# each from 192.168.8.227, all answered; 0x0021 (clock) 27 times from
+# 192.168.8.227 (1.30-230.80 s) and 16 times from 192.168.8.245 (Virgil-CSL-PI4,
+# which also sent ARC requests with protocol 0x27ff), not answered. Dante
+# Controller's ARC 0x3300 was answered 0x0030, every other ARC request 0x0001.
+#
+# What Dante Controller showed (the owner's screenshots): vd-test in the
+# routing grid as transmitter and receiver (its receive row with the green
+# subscription tick); Device Info model "virgil-dante", Dante version 4.1.6.2,
+# address 192.168.8.227, Primary Link Speed "Unavailable", product version
+# blank (as for the three released Virgil devices); Clock Status Sync red,
+# clock source Dante; Network Status primary "Unavailable", latency 4 msec;
+# Device View Status: manufacturer, model and Dante model "virgil-dante",
+# firmware 4.1.6.2, hardware 4.1.3.1, ROM/boot 1.0.0, Unmuted, Sync Disabled,
+# MAC 00:00:00:00:00:00; Device Config: sample rate and encoding "This device
+# does not support ... configuration", latency 4.0 msec (greyed), and the
+# Clocking box (Unicast Delay Requests) "Retrieving model information - please
+# wait..". Elite1's own Dante Via device still had no routing row.
+
+# ---------------------------------------------------------------------------
+# Run 4, 2026-12-09 12:30 local, after commit 358a39c (sine reports the
+# adapter's MAC, netmask and --speed). No capture kept.
+#
+# vd-test's interface answer (from control.pcapng): link speed 1000, MAC
+# ac:e2:d3:16:38:24 (Elite1's Intel I219-LM "Ethernet"), address
+# 192.168.8.227, netmask 255.255.255.0. Dante Controller then showed vd-test's
+# Primary Link Speed and Primary Status as 1Gbps (the owner's screenshots).
+# Device Config unchanged (Clocking box "Retrieving model information"); the
+# Transmit tab listed channels 01-08 with no multicast flows.
+#
+# Counters: 05:16  sent 464144, received 0 (late 853408); keepalives sent
+# 1135, heard 1077. Requests: as in run 3; the clock query 0x0021 asked 39
+# times by 192.168.8.227 and 24 by 192.168.8.245, not answered; ARC 0x3300
+# answered 0x0030. (The trace's one "flow from 192.168.8.181, not answered"
+# in runs 3 and 4 is the AVIO's reply to our own flow request.)
+
+# ---------------------------------------------------------------------------
+# Run 5, 2026-12-09 13:06 local, kit 5 (commit 0390f47: the PTP follower).
+# Kept: elite1-2026-12-09-run5-media.pcapng (the last 2 s of the 20 s audio
+# sample: vd-test's packets to AVIO-DAO2 and its keepalives) and
+# elite1-2026-12-09-run5-ptp.pcapng (the 7.5 s of PTP recorded right after).
+#
+# PTP: vd-test locked to AVIOAI2-61b6ac (001dc161b6ac) within 5 s and stayed
+# locked for the whole 900 s with no step: 3599 syncs, path delay 150-190 us
+# (AVIOAI2's link is 10 Mbps, shown red in Dante Controller), the leader's
+# time running +20 to +25 ppm against Elite1's performance counter. Single
+# Syncs fell up to 1.25 ms below the estimate while Elite1 stalled.
+#
+# Routes (the owner's screenshots): vd-test 01, 02 -> AVIOAO2-2fc3a0 CH1, CH2
+# and AVIOAI2-61b6ac CH1, CH2 -> vd-test 01, 02, all green ticks. Clock
+# Status: vd-test Sync still red (clock query not answered), clock source
+# Dante, Primary v1 Multicast N/A; AVIOAI2 Leader, AVIOAO2 and AVIOUSBC
+# Follower. Network Status: AVIOAO2 Latency Setting 1 msec, Latency Status
+# red, Packet Errors green; vd-test 1Gbps, latency 4 msec.
+#
+# Counters (end, 900 s): sent 1,333,102, received 2,611,317 from AVIOAI2
+# (16-frame packets, 3000 a second), late 19,070 (0.73 %, 13,265 of them in
+# the first 90 s), gaps 1192, keepalives sent 3500, heard 3090. Every second
+# with late packets had the audio thread wake more than 3 ms late (up to
+# 137 ms while Dante Controller was in use); the late count is Elite1's
+# scheduling, not the clock: each such second's worst packet age was the
+# wake-up lag plus about 1 ms. Before the PTP follower (run 4) every packet
+# was late.
+#
+# Our packets to AVIO-DAO2: from the 20 s sample, each left 0.57 to 3.61 ms
+# (median 1.13 ms) after the media time of its first frame, past the
+# AVIO's 1 ms latency: hence its red Latency Status. Method: capture times
+# mapped to the leader's time by the upper envelope of (Follow_Up precise
+# time - Sync capture time) per second, a line through it, plus the path
+# delay. Caution: Windows' system clock, which stamps pktmon's packets,
+# stepped back about 9.2 ms between the main recording (it ends 1.6 s before
+# the sample) and control-2 (it starts 1.1 s after); with the main
+# recording's line the sample comes out 10.3-13.3 ms late instead. The
+# control-2 line is the right one: our receiver's packet ages (wake-up lag
+# plus about 1 ms) put our clock within a millisecond of the AVIO's media
+# times, and our packets cannot leave before frame + 32 frames by our clock.
+# Kit 6 records PTP in the same file as the audio.
+#
+# AVIO-DAO2 kept the flow up with empty UDP datagrams to our source port
+# (69 in 20 s; 18 bytes in pktmon's record are Ethernet padding).
+
+# ---------------------------------------------------------------------------
+# Run 6, 2026-12-09 13:47 local, kit 6 (commit 75e17bd: sends 3 ms ahead).
+# Kept: elite1-2026-12-09-run6-media.pcapng (the last 1 s of the 20 s
+# sample: AVIOAI2's audio to us, ours to AVIOAO2, keepalives, and the whole
+# sample's PTP) and AVIO-DAO2's heartbeats from runs 4, 5 and 6
+# (elite1-2026-12-09-run{4,5,6}-dao2-heartbeats.pcapng).
+#
+# Routes as in run 5. Dante Controller (the owner's screenshots): AVIOAO2
+# Latency Setting 1 msec, Latency Status still red, Packet Errors green;
+# vd-test's Sync still red. PTP locked to AVIOAI2 for all 900 s, path delay
+# 163 us, rate +22.5 ppm.
+#
+# Counters (end, 900 s): sent 1,337,841, received 2,561,402, late 10,446
+# (0.41 %), gaps 763; wake-up lag over 2 ms 1161 times.
+#
+# From the 20 s sample (PTP in the same file this time): our packets left
+# 0.97-2.27 ms (median 1.71) before the media time of their first frame;
+# AVIOAI2's 16-frame packets (contiguous media times, 3000 a second)
+# arrived 0.51-2.88 ms (median 0.57) after theirs.
+#
+# AVIO-DAO2's heartbeat (0x8003 flow latency, 0x8004 late packets, entry 0
+# = our flow): 0x8003 263-299 samples (median 279) in run 6, against 96-6776
+# (median 128) in run 5 and 96191 in every heartbeat of runs 2-4 (our clock
+# then TAI, ~1.8e9 s ahead of the AVIO's). 0x8004 is a running count: +229
+# in run 5, +31 in run 6, nearly all in intervals where our audio thread
+# woke over 5 ms late (sine.log aligned by the first flow at 20.7 s into
+# the capture). So the AVIO plays our flow later than 1 ms after its media
+# time (no late packets in run 5, when ours came up to 3.6 ms after it),
+# and its latency figure rose when ours came earlier. What the figure is,
+# and what Dante Controller turns red on, kit 7 is to show.
+
+# ---------------------------------------------------------------------------
+# Run 7, 2026-12-09 14:42 local, kit 7 (commit 6571837, run.cmd fixed): sine
+# --sweep 60 stepped the send delay -3, -1, 0, +1, +2, +3 ms, a minute each,
+# from the start (sine.log's first line: start 1796845390.059 s since 1970,
+# which lines its seconds up with pktmon's times).
+# Kept: elite1-2026-12-09-run7-dao2-heartbeats.pcapng.
+#
+# Routes: AVIO-DAO2 took one flow of two channels from vd-test (01 -> CH1,
+# 02 -> CH2; asked at 0.94 s, an 88-byte request), stopped at 845.6 s when
+# the owner unrouted it. The reference routes (a Virgil Pi, then AVIOAI2,
+# into CH2) were not made, so heartbeat entry 1 stayed 0. A Tesira FORTE
+# DAN (TesiraForte03952694-DAN, a follower) joined the network.
+# Dante Controller: AVIOAO2 Latency Status red while fed by vd-test (taken
+# in a -3 ms minute), grey after the unroute; vd-test's Sync still red.
+#
+# Per step, AVIO-DAO2's 0x8003 entry 0 (median per minute) and new late
+# packets (0x8004 growth):
+#   -3 ms  279 / 283 / 279 samples   late 2 / 1299 / 191
+#   -1 ms  199 / 199 / 195           late 11 / 0 / 7
+#    0     156 / 126 / 156 (min 96)  late 53 / 6 / 0
+#   +1 ms  192 / 176                 late 168 / 40
+#   +2 ms  216 / 216                 late 1114 / 716
+#   +3 ms  278 / 272                 late 73,664 / 74,828 (of ~90,000)
+# Counters (end, 900 s): sent 1,252,970, received 2,259,041, late 11,678.
+#
+# After run 7 (the owner's screenshot, vd-test feeding AVIO-DAO2 with the
+# kit 6/7 default of -3 ms): AVIO-DAO2's Device View, Latency tab:
+# "vd-test @ 4 msec", Setting 4 msec, Peak 6.1 msec, Average 5.5 msec,
+# Late 4, Duration 00:00:38; one red bar at the right edge of a 0-4 ms axis
+# (log scale 1-100).
+#
+# Run 8, 2026-12-09 afternoon, kit 8 (commit 8ee4b1a: send delay 0, each
+# packet leaves once its last frame's time has come). Routes as in kit 6.
+# Only screenshots came back (no results zip).
+# AVIO-DAO2's Device View, Latency tab, after Clear: "vd-test @ 4 msec",
+# Setting 4 msec, Peak 6.9 msec, Average 2.7 msec, Late 14, Duration
+# 00:02:06. Bars (log scale, read from the screenshot): green from 2 to
+# about 3.3 ms (about 65, 32, 34, 14), orange about 3.3-4 ms (about 5, 8),
+# red past 4 ms (about 12).
+# Then Virgil-CSL-PI4 (released Virgil on a Pi) into AVIO-DAO2, after Clear:
+# "Virgil-CSL-PI4 @ 2 msec", Setting 2 msec, Peak 10.4 msec, Average 10.4
+# msec, Late 0, Duration 00:02:00, one red bar past 2 ms (about 140).
+# AVIO-DAO2's Status tab: AVIO-DAO2, Product Version 1.3.4, Dante Firmware
+# 4.2.4.1, Hardware 4.2.3.4, ROM/Boot 2.0.0, Sync Locked, Frequency Offset
+# 1 ppm.
+#
+# Run 7, clock: every device's 0x0020 answer (to 224.0.0.231:8702) came
+# 29 times in the 15 minutes, every 15-48 s (192.168.8.102, a new device,
+# 87). vd-test was asked 0x0021 119 times, 64 bytes each: from
+# 192.168.8.227 (Elite1's own Dante software) UDP 9710 (3), 50709 (4) and
+# 52167 (56), and from 192.168.8.245 UDP 54387 (56); first at 1.27, 3.27,
+# 6.27 s, then bursts about 0.7 s apart about every 43 s. Unanswered.
+#
+# Run 9, 2026-12-09 late afternoon, kit 9 (commit d7ae40b: the clock answer
+# 0x0020). Only screenshots came back.
+# Clock Status: vd-test Sync GREEN, Clock Source Dante, Primary/Secondary v1
+# and v2 Multicast N/A, Preferred Leader and Enable Sync To External
+# unticked. Header: "Primary Leader Clocks: AVIOAI2-61b6ac, Unknown Device*"
+# (as before). All other devices as in run 7.
+# vd-test's Device View, Status: Manufacturer virgil-dante, Model Name
+# virgil-dante, Dante Model virgil-dante, Firmware 4.1.6.2, Hardware 4.1.3.1,
+# ROM/Boot 1.0.0; Mute Status Unmuted, Sync Status Locked, External Word
+# Clock No, Preferred No, Frequency Offset 23 ppm; interface P, 1G,
+# 192.168.8.227, AC:E2:D3:16:38:24, Tx/Rx Utilization N/A, Errors N/A.
+# Device Config: Sample Rate, Pull-up and Encoding "This device does not
+# support ... configuration"; Clocking: Unicast Delay Requests, "This
+# device does not support Unicast Delay Requests configuration"; Device
+# Latency 4.0 msec (greyed); Reboot and Factory Reset greyed.
+#
+# Run 10, 2026-12-09 evening, kit 10 (commit 43b6ea8: the statistics answer
+# 0x0040, the PTP leader, run with -PtpLead). Dante Controller ran on
+# Elite1 itself this time (its requests come from 192.168.8.227). Kept:
+# elite1-2026-12-09-run10-requests.txt. Also returned: sine.log,
+# console.txt, discover.txt, an empty sine-errors.log, two screenshots.
+# vd-test ran 900 s: PTP Locking 4 s, then Locked to 001dc161b6ac (AVIOAI2)
+# for 897 s, never Leading; rate +20.4 to +25.5 ppm, path delay 131 to 216
+# us, no step. Audio (routes as kit 8): tx 1,327,937, rx 2,407,364, late
+# 24,196 (1.0 %), gaps 1,353, missing 387,136 frames; wake-ups later than
+# 2 ms: 2,065 (Elite1's stalls, as before).
+# requests.txt: 326 ARC requests; on the control port Clock 31, Interface
+# 1, Dante model 1, make and model 1, and no statistics query (0x0041).
+# vd-test's Device View, Status: Sync Status Locked, Frequency Offset
+# 24 ppm, Tx/Rx Utilization N/A, Errors N/A (as in run 9).
+# The window (and console.txt) stopped after its 05:01 status line while
+# vd-sine ran to the end (sine.log to 900 s): the script was paused at its
+# next line of output, most likely by a click in the window (QuickEdit
+# mode); kit 11 turns QuickEdit off.
+#
+# Run 11, 2026-12-09 evening, kit 11 (commit e1b3b7c: the heartbeat's
+# 0x8000 traffic record; QuickEdit off), with -PtpLead and the kit 8
+# routes. Results zip without recordings: "pktmon did not start" (kit 10's
+# window had been closed mid-run, so its clean-up never ran; the Virgil
+# service was found stopped too). The window ran to the end this time.
+# vd-test ran 900 s: PTP Locking 4 s, then Locked to 001dc161b6ac for
+# 897 s, never Leading, rate about +22 ppm, path delay about 163 us. Audio:
+# tx 1,333,124, rx 2,591,987, late 17,749 (0.7 %), gaps 969, wake-ups
+# later than 2 ms 1,371. From 300 to 600 s: 1481 packets a second sent,
+# 2977 received.
+# vd-test's Device View, Status: Locked, Frequency Offset 21 ppm, Tx
+# Utilization 2 Mbps, Rx Utilization 3 Mbps, Errors 0 and 0.
