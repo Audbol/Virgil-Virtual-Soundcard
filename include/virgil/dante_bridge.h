@@ -1,4 +1,4 @@
-// C interface of the Virgil <-> Inferno bridge (bridge/src/lib.rs).
+// C interface of Virgil's Dante library (dante/crates/virgil-dante-capi).
 #pragma once
 
 #include <stdint.h>

@@ -26,8 +26,8 @@ use the installer Virgil-<version>-macos.pkg instead.
 Remove the driver: sudo rm -rf /Library/Audio/Plug-Ins/HAL/VirgilAudio.driver
 and then: sudo killall coreaudiod
 
-Independent project: Virgil is built on Inferno, an independent open-source
-project, and is not affiliated with, authorized or endorsed by Audinate.
+Independent project: Virgil is not affiliated with, authorized or endorsed
+by Audinate.
 Dante is a registered trademark of Audinate Pty Ltd. ASIO is a trademark and
 software of Steinberg Media Technologies GmbH. See NOTICE.md.
 License: GPLv3 (see LICENSE). No warranty.

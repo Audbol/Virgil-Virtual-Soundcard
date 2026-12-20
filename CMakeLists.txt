@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.16)
-project(virgil VERSION 0.8.8 LANGUAGES C CXX)
+project(virgil VERSION 0.9.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -44,22 +44,22 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   target_link_libraries(virgil_client PUBLIC rt)
 endif()
 
-# ---- network library: PTP + Dante (Inferno) --------------------------------------
+# ---- network library: PTP + Dante (dante/) ---------------------------------------
 add_library(virgil_net STATIC
   src/common/log.cpp
   src/common/net.cpp
   src/common/ptp.cpp
   src/common/config.cpp
   src/daemon/engine.cpp)
-# VIRGIL_DANTE_SOURCE_DIR (or the environment variable): build the Dante
-# library from that virgil-dante checkout instead of the bridge.
-set(VIRGIL_DANTE_SOURCE_DIR "$ENV{VIRGIL_DANTE_SOURCE_DIR}" CACHE PATH
-    "A virgil-dante checkout to build the Dante library from, instead of the bridge")
-if(VIRGIL_DANTE_SOURCE_DIR)
-  include(cmake/virgil_dante_library.cmake)
-else()
-  include(cmake/rust_bridge.cmake)
+# The Dante library is virgil-dante in dante/; VIRGIL_DANTE_SOURCE_DIR (or
+# the environment variable) builds it from another virgil-dante checkout.
+set(_vd_source "$ENV{VIRGIL_DANTE_SOURCE_DIR}")
+if(NOT _vd_source)
+  set(_vd_source "${CMAKE_SOURCE_DIR}/dante")
 endif()
+set(VIRGIL_DANTE_SOURCE_DIR "${_vd_source}" CACHE PATH
+    "The virgil-dante checkout to build the Dante library from (default: dante/)")
+include(cmake/virgil_dante_library.cmake)
 target_link_libraries(virgil_net PUBLIC virgil_client virgil_dante)
 if(WIN32)
   target_link_libraries(virgil_net PUBLIC ws2_32 iphlpapi)
@@ -253,7 +253,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
   set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
       "Low-latency Dante-compatible virtual soundcard (unofficial)")
   set(CPACK_PACKAGE_DESCRIPTION
-      "Virgil joins Dante networks as an audio device and exposes its channels as an ALSA soundcard. Network compatibility comes from Inferno, an independent open-source project. Virgil is not affiliated with or endorsed by Audinate; Dante is a registered trademark of Audinate Pty Ltd.")
+      "Virgil joins Dante networks as an audio device and exposes its channels as an ALSA soundcard. Network compatibility comes from virgil-dante, Virgil's own clean-room Dante-compatible library. Virgil is not affiliated with or endorsed by Audinate; Dante is a registered trademark of Audinate Pty Ltd.")
   set(CPACK_PACKAGE_HOMEPAGE_URL "https://github.com/Audbol/Virgil-Virtual-Soundcard")
 
   set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)

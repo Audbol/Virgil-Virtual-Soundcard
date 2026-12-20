@@ -444,7 +444,7 @@ void Diagnostics::sample(const EngineCounters& c, const Config& cfg, int64_t now
       last_stall_ms_ = now;
       add_locked(Kind::EngineLate, std::string(), stalls, ms, now, std::string());
     }
-    // The Dante sending thread woke up after the transmit latency: Inferno
+    // The Dante sending thread woke up after the transmit latency: the Dante library
     // skipped that audio. Like EngineLate, only audible with an app attached.
     const uint64_t sl = delta(c.tx_late_wakeups, prev_.tx_late_wakeups);
     if (sl && !c.apps.empty()) {

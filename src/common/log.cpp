@@ -12,7 +12,7 @@ namespace virgil {
 int g_log_level = kLogInfo;
 
 namespace {
-// Never destroyed: Inferno's log thread can still log while the process
+// Never destroyed: the Dante library's threads can still log while the process
 // exits (after main returned, static destructors had freed these and a late
 // line wrote to the freed deque).
 std::mutex& g_err_mutex = *new std::mutex;

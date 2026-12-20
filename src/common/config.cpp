@@ -256,7 +256,7 @@ bool validate_config(Config* c, std::string* error) {
 
   // Ring: comfortably larger than every latency in play (all bounded above,
   // so this stays far below 2^20 frames). The drivers' shared ring does not
-  // hold the Dante latencies themselves (Inferno applies them in its own
+  // hold the Dante latencies themselves (the Dante library applies them in its own
   // rings, see dante_*_ring_frames), so latencies past 40 ms (Wi-Fi) count
   // as 40 ms here: the shared memory stays the size it was.
   const auto capped = [c](uint32_t us) { return uint64_t(c->us_to_frames(std::min<uint32_t>(us, 40000))); };
@@ -287,7 +287,7 @@ uint32_t pow2_at_least(uint64_t n, uint32_t floor) {
 }
 }  // namespace
 
-// Inferno writes received audio at its stamp + the receive latency, so up to
+// The Dante library writes received audio at its stamp + the receive latency, so up to
 // that far ahead of the engine reading it, plus however early its sender
 // stamped it: another Virgil stamps its transmit latency ahead, up to
 // kMaxLatencyUs. The engine silences half a ring ahead: the write must stay
@@ -299,7 +299,7 @@ uint32_t Config::dante_rx_ring_frames() const {
       ring_frames);
 }
 
-// Inferno sends samples up to the transmit latency late (after a stall) and
+// The Dante library sends samples up to the transmit latency late (after a stall) and
 // reads them by media time; the engine writes a tick ahead.
 uint32_t Config::dante_tx_ring_frames() const {
   if (tx_latency_us <= 40000) return ring_frames;

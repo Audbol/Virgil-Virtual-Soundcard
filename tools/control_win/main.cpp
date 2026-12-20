@@ -446,7 +446,7 @@ void paint(HWND hwnd) {
   if (g_logo) g_rt->DrawBitmap(g_logo, D2D1::RectF(kPad, 16, kPad + 44, 60));
   const float tx = kPad + 58;
   text(widen(s.reachable ? s.name : "Virgil"), g_f_title, D2D1::RectF(tx, 14, W / 2 + 60, 38), kText);
-  std::wstring sub = L"Virtual Interface Routing Gateway for Inferno-based Low-latency audio";
+  std::wstring sub = L"Virtual Interface Routing Gateway for Interoperable Low-latency audio";
   if (s.reachable && !s.address.empty())
     sub = widen(s.address) + fmt(L"   \u00b7   %.1f kHz   \u00b7   %u out / %u in   \u00b7   %.1f ms", s.rate / 1000.0,
                                  s.tx, s.rx, s.latency_us / 1000.0);
@@ -868,9 +868,9 @@ void command(int id) {
       }
       const std::wstring msg =
           L"Virgil " + widen(ver) +
-          L"\nVirtual Interface Routing Gateway for Inferno-based Low-latency audio\n\n"
+          L"\nVirtual Interface Routing Gateway for Interoperable Low-latency audio\n\n"
           L"Free software under the GNU GPL v3, with no warranty. Network compatibility comes "
-          L"from Inferno, an independent open-source project.\n\n"
+          L"from virgil-dante, Virgil's own clean-room Dante-compatible library.\n\n"
           L"Virgil is not affiliated with, authorized or endorsed by Audinate. Dante is a "
           L"registered trademark of Audinate Pty Ltd. ASIO is a trademark and software of "
           L"Steinberg Media Technologies GmbH. See NOTICE.md in the install folder.";

@@ -239,7 +239,7 @@ class PtpClock : public ClockSource {
     return d > 0 ? double(d) / 1e9 : 0.0;
   }
 
-  // Called whenever the clock model changes (Virgil feeds Inferno from it).
+  // Called whenever the clock model changes (Virgil feeds the Dante library from it).
   void set_listener(void (*fn)(const ClockModel&, void*), void* ctx) {
     listener_ = fn;
     listener_ctx_ = ctx;

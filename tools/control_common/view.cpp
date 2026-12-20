@@ -155,7 +155,7 @@ void StatusView::paint(Canvas& c, float W, float H) {
   const float tx = kPad + 58;
   c.text(s.reachable && !s.name.empty() ? s.name : "Virgil", Font::Title, Rect{tx, 14, W / 2 + 60, 38}, kText,
          Align::Left);
-  std::string sub = "Virtual Interface Routing Gateway for Inferno-based Low-latency audio";
+  std::string sub = "Virtual Interface Routing Gateway for Interoperable Low-latency audio";
   if (s.reachable && !s.address.empty())
     sub = s.address + fmt("   ·   %.1f kHz   ·   %u out / %u in   ·   %.1f ms", s.rate / 1000.0, s.tx,
                           s.rx, s.latency_us / 1000.0);

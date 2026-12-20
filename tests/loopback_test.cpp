@@ -1,4 +1,4 @@
-// Soundcard path end to end, with Inferno replaced by a network simulator:
+// Soundcard path end to end, with the Dante library replaced by a network simulator:
 // two playback clients -> mixer -> Dante TX ring --(sent at f + tx latency,
 // written by the receiver at + rx latency)--> Dante RX ring -> capture ring
 // -> client. Verifies mixing, 32-bit conversion and frame alignment.
@@ -54,7 +54,7 @@ static void loopback(uint32_t C, uint32_t tick_us = 1000, uint32_t latency_us = 
   CHECK(e.start());
   if (!e.running()) return;
   wait_ms(50);  // first ticks publish the clock
-  // Inferno sends frame f at media time f + send delay, stamped f + tx
+  // The Dante library sends frame f at media time f + send delay, stamped f + tx
   // latency; the receiver writes it at stamp + its latency.
   const uint64_t L = c.us_to_frames(c.tx_send_delay_us()), RL = c.us_to_frames(c.latency_us);
   const uint64_t D = c.us_to_frames(c.tx_latency_us) + RL;
@@ -62,7 +62,7 @@ static void loopback(uint32_t C, uint32_t tick_us = 1000, uint32_t latency_us = 
   const uint64_t txmask = c.dante_tx_ring_frames() - 1, rxmask = c.dante_rx_ring_frames() - 1;
   CHECK(e.dante_tx_ring().size() == size_t(txmask + 1) * C && e.dante_rx_ring().size() == size_t(rxmask + 1) * C);
 
-  // Network simulator: what Inferno + the wire + a receiving Inferno do.
+  // Network simulator: what the Dante library, the wire and a receiving device do.
   std::atomic<bool> sim_run{true};
   std::thread sim([&] {
     auto& tx = e.dante_tx_ring();
@@ -73,7 +73,7 @@ static void loopback(uint32_t C, uint32_t tick_us = 1000, uint32_t latency_us = 
       const uint64_t media = e.header()->now_frames.load();
       if (!media) continue;  // no tick yet: 0 is not a media time
       if (done == 0) done = media - 64;
-      // Inferno sends a frame L after its media time; the simulator forwards
+      // The Dante library sends a frame L after its media time; the simulator forwards
       // as soon as the mixer is surely done with it (two ticks) so a slow CI
       // machine cannot make it late. Latency timing is covered by e2e_netns.sh.
       const uint64_t lag = std::min<uint64_t>(L, 2 * c.period_frames());
@@ -179,7 +179,7 @@ TEST(soundcard_loopback_half_ms_tick_128_channels) { loopback(kMaxChannels, 500)
 // Wi-Fi latencies: 150 ms receive, 120 ms transmit, beyond the drivers' ring.
 TEST(soundcard_loopback_wifi_latencies) { loopback(8, 1000, 150000, 120000); }
 // Above 4 ms the transmit latency is split evenly between the engine and the
-// sending thread: at 6 ms Inferno reads frames 3.5 ms (not 2.5 ms) after
+// sending thread: at 6 ms the Dante library reads frames 3.5 ms (not 2.5 ms) after
 // their media time; the stamps, and so the latency, stay the same.
 TEST(soundcard_loopback_split_tx_latency) { loopback(8, 1000, 20000, 6000); }
 

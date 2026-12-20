@@ -2,23 +2,26 @@
 
 ## Independent project
 
-Virgil (Virtual Interface Routing Gateway for Inferno-based Low-latency audio)
+Virgil (Virtual Interface Routing Gateway for Interoperable Low-latency audio)
 is an independent, non-commercial open-source project. It is **not affiliated
 with, authorized, sponsored, endorsed or certified by Audinate Pty Ltd** or any
 other company named below.
 
 Virgil contains no Audinate software, firmware, SDKs or documentation. Its
-compatibility with Dante networks comes from
-[Inferno](https://github.com/teodly/inferno), an independent open-source
-interoperability project, vendored with small patches in `third_party/inferno`
-(the patches are listed in `third_party/inferno/README.md`).
+compatibility with Dante networks comes from virgil-dante (`dante/`), a
+library written for Virgil from public sources and packet captures of the
+project's own equipment only. Each protocol fact it uses is listed with its
+source in `dante/docs/protocol-facts.md`, and `dante/PROVENANCE.md` records
+where every file came from. Virgil up to version 0.8.7 was built on
+[Inferno](https://github.com/teodly/inferno) instead; since 0.9.0 it contains
+no Inferno code.
 
 For interoperability only, Virgil's device announcements carry the fixed
 8-byte identifier field that the network protocol requires and that Dante
 Controller checks before it will show a device's details and channels. That
 value is a technical protocol constant; it is not a statement that Virgil is
 made, sold or endorsed by Audinate, and Virgil identifies itself everywhere
-else (device name, manufacturer and model fields) as Virgil / Inferno.
+else (device name, manufacturer and model fields) as Virgil / virgil-dante.
 
 Virgil is provided "as is", without warranty of any kind (see sections 15 and
 16 of the GNU General Public License in `LICENSE`). Do not rely on it where a
@@ -44,13 +47,10 @@ in `branding/` belong to this project.
 ## Licences
 
 - **Virgil**: GNU General Public License version 3 (`LICENSE`).
-- **Inferno** (`third_party/inferno/inferno_aoip`): GPLv3-or-later or
-  AGPLv3-or-later, used here under the GPLv3
-  (`third_party/inferno/LICENSE`, `third_party/inferno/LICENSE.GPL`).
-- **searchfire** (`third_party/inferno/searchfire`): MIT or Apache-2.0.
-- **usrvclock shim** (`third_party/inferno/usrvclock-rs`): MIT or Apache-2.0.
-- Rust crates linked into `virgild` are listed with their licences in
-  `bridge/Cargo.lock`; all are under permissive or GPL-compatible licences.
+- **virgil-dante** (`dante/`): MIT or Apache-2.0, at your option
+  (`dante/LICENSE-MIT`, `dante/LICENSE-APACHE`).
+- Rust crates linked into `virgild` are listed in `dante/Cargo.lock`; all are
+  under permissive or GPL-compatible licences.
 - **ASIO SDK**: the Windows ASIO driver is built against the Steinberg ASIO
   SDK, which is **not** included in this repository; the build downloads it
   from Steinberg. The SDK is offered by Steinberg under the GPLv3 (as an

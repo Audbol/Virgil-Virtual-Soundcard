@@ -47,10 +47,11 @@ route it like any other device, and your audio apps see an ordinary soundcard:
 - Installers for Windows, macOS, Debian/Ubuntu, Fedora and a one-step
   installer for the Raspberry Pi; portable versions that need no install.
 
-Virgil (Dante's guide through the *Inferno*) is built on
-[**Inferno**](https://github.com/teodly/inferno), an independent open-source
-implementation of the Dante protocol by Teodor Woźniak and contributors. Inferno
-is vendored in `third_party/inferno` with a few patches; see its README.
+Virgil (Dante's guide through the *Inferno*) speaks Dante through its own
+library, **virgil-dante** (`dante/`): written in Rust from public sources and
+packet captures only (see `dante/PROVENANCE.md`), licensed MIT or Apache-2.0.
+Versions up to 0.8.7 were built on [Inferno](https://github.com/teodly/inferno)
+instead.
 
 > **Independent project.** Virgil is not affiliated with, authorized,
 > endorsed or certified by Audinate, and contains no Audinate software,
@@ -108,9 +109,9 @@ at once: both need the PTP clock ports 319/320.
 ## Architecture
 
 ```
- apps ─► ALSA plugin ─┐                               ┌─► Inferno ─► Dante flows ─► network
+ apps ─► ALSA plugin ─┐                               ┌─► virgil-dante ─► Dante flows ─► network
  apps ─► CoreAudio  ──┼─► shared-memory soundcard ◄───┤   (discovery, control, audio)
- apps ─► ASIO driver ─┘   (lock-free, per-frame        └─◄ Inferno ◄─ Dante devices
+ apps ─► ASIO driver ─┘   (lock-free, per-frame        └─◄ virgil-dante ◄─ Dante devices
                            addressed by media clock)
                                     ▲
                     virgild daemon ── PTPv1 follower (or leader), mixer, control panel
@@ -119,12 +120,12 @@ at once: both need the PTP clock ports 319/320.
 * **One clock.** `virgild` steers a media clock to the Dante clock leader with a
   PI servo. It publishes a `(host time, media frame, rate)` anchor in shared
   memory. Every driver runs its callbacks from that anchor: CoreAudio zero
-  timestamps, ASIO buffer switches and the ALSA hw pointer. Inferno gets the
+  timestamps, ASIO buffer switches and the ALSA hw pointer. virgil-dante gets the
   same clock in-process. Apps therefore run in lock-step with the network.
   There is no resampling and no drift correction anywhere.
 * **Rings indexed by absolute media frame.** Frame *t* lives in slot
-  `t mod ring`, in the apps' rings and in the 32-bit rings Inferno reads and
-  writes. Received audio lands at the slot of its own timestamp plus the
+  `t mod ring`, in the apps' rings and in the 32-bit rings virgil-dante reads
+  and writes. Received audio lands at the slot of its own timestamp plus the
   latency, which makes the ring a free jitter buffer. Playback from up to 8
   clients is summed by the daemon, so several apps can play at once without
   a lock.
@@ -611,7 +612,7 @@ format as on Windows, with Core Audio device UIDs as device ids and bundle IDs
 ## Building
 
 Requirements: CMake ≥ 3.16, a C++17 compiler and a Rust toolchain (stable,
-via [rustup](https://rustup.rs)); Cargo builds the vendored Inferno. Linux
+via [rustup](https://rustup.rs)); Cargo builds the Dante library in `dante/`. Linux
 also needs `libasound2-dev`.
 
 ```sh
@@ -685,7 +686,7 @@ Configuration reference: [`config/virgil.conf.example`](config/virgil.conf.examp
 
 | Component | How it was verified |
 |---|---|
-| Dante (Inferno) path | `tests/e2e_netns.sh`: two `virgild` instances in separate network namespaces, one as clock leader. The [netaudio](https://pypi.org/project/netaudio/) Dante CLI, standing in for Dante Controller, discovers both and subscribes B's receive channels to A's transmit channels. A 1 kHz tone played into A arrives at B sample-accurately, 168 frames (3.5 ms) later, with no dropouts. A probe asks for the clock status the way Dante Controller does. In use on Windows 11 with Dante Controller, a Behringer WING (clock leader) and an AVIO USB adapter |
+| Dante path | `tests/e2e_netns.sh`: two `virgild` instances in separate network namespaces, one as clock leader. The [netaudio](https://pypi.org/project/netaudio/) Dante CLI, standing in for Dante Controller, discovers both and subscribes B's receive channels to A's transmit channels. A 1 kHz tone played into A arrives at B sample-accurately, 168 frames (3.5 ms) later, with no dropouts. A probe asks for the clock status the way Dante Controller does. In use on Windows 11 with Dante Controller, a Behringer WING (clock leader) and an AVIO USB adapter |
 | PTPv1 clock | Unit tests: message encoding, leader/follower lock, servo in simulation. Across namespaces the follower locks within about 10 µs |
 | Engine, config | Unit tests; loopback through the Dante rings is bit-exact (24-bit), at the 1 ms and the 0.5 ms tick (4 and 128 channels); the desktop audio engine test also runs at both ticks; the transmit latency suggestion (rounding, minimum, raising after late sends, no churn) |
 | ALSA driver | Real `aplay`/`arecord` through the daemon, 64-frame periods |
@@ -703,7 +704,7 @@ Known limitations:
 * Timestamps are software-only (kernel receive timestamps on Linux). Expect
   tens of µs of clock jitter. That is fine for audio, but Dante Controller
   may show the clock as less stable than hardware.
-* Dante features Inferno does not implement are missing: AES67 mode, Dante
+* Dante features virgil-dante does not implement are missing: AES67 mode, Dante
   Domain Manager, device locking, encrypted control, and changing latency
   or sample rate from Dante Controller (set them in Virgil instead).
 * Changing the sample rate or channel counts restarts the audio engine;

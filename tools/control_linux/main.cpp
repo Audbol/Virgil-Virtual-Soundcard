@@ -760,8 +760,8 @@ void show_about() {
   gtk_about_dialog_set_program_name(a, "Virgil");
   gtk_about_dialog_set_version(a, VIRGIL_VERSION);
   gtk_about_dialog_set_comments(
-      a, "Virtual Interface Routing Gateway for Inferno-based Low-latency audio.\n\n"
-         "A virtual soundcard for Dante® networks, built on Inferno. Independent project: not affiliated "
+      a, "Virtual Interface Routing Gateway for Interoperable Low-latency audio.\n\n"
+         "A virtual soundcard for Dante® networks. Independent project: not affiliated "
          "with or endorsed by Audinate. Dante is a registered trademark of Audinate Pty Ltd.");
   gtk_about_dialog_set_license_type(a, GTK_LICENSE_GPL_3_0);
   gtk_about_dialog_set_website(a, "https://github.com/Audbol/Virgil-Virtual-Soundcard");

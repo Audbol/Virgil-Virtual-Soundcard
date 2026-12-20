@@ -61,7 +61,7 @@ Engine::Engine(Config cfg) : cfg_(std::move(cfg)) {}
 Engine::~Engine() { stop(); }
 
 void Engine::on_clock(const ClockModel& m, void*) {
-  // Inferno's overlay: ptp = t + shift + (t - last_sync) * freq_scale.
+  // The clock overlay the Dante library takes: ptp = t + shift + (t - last_sync) * freq_scale.
   vg_dante_set_clock(m.base_local, m.base_ptp - m.base_local, m.ratio - 1.0);
 }
 
@@ -321,7 +321,7 @@ void Engine::stop() {
     return;
   }
   if (tick_thread_.joinable()) tick_thread_.join();
-  // Until Inferno stops it keeps sending from the ring: silence, not the
+  // Until the Dante library stops it keeps sending from the ring: silence, not the
   // last ring of audio.
   std::fill(dtx_.begin(), dtx_.end(), 0);
   bool was_current = false;
@@ -362,7 +362,7 @@ void Engine::clear_rings() {
 // The real-time tick, once per tick_us on media-clock boundaries T:
 //   1. publish the clock anchor drivers use to time their callbacks
 //   2. mix [T-P, T) from every client slot into the Dante transmit ring
-//      (Inferno sends frame f at media time f + tx_send_delay)
+//      (the Dante library sends frame f at media time f + tx_send_delay)
 //   3. copy received frames [T-2P, T) from the Dante ring to the capture
 //      ring. The network library writes each packet at its timestamp +
 //      rx_latency as it arrives, drivers read frame f at f + 2P or later:
@@ -409,7 +409,7 @@ void Engine::tick_loop() {
   float* rx = rx_ring_at(hdr_, ring, txch);
   const int64_t spin = int64_t(cfg_.spin_us) * 1000;
   const int64_t resync_ns = std::max<int64_t>(50000000, 4 * period_ns);
-  // Inferno reads frame f of the transmit ring at f + tx_send_delay; the
+  // The Dante library reads frame f of the transmit ring at f + tx_send_delay; the
   // tick that writes [T-P, T) is due at T: later than send_delay - P and the
   // network got silence instead.
   const int64_t overdue_ns =
@@ -471,7 +471,7 @@ void Engine::tick_loop() {
         // silence.
         if (rxch) zero_before(rx, mask, rxch, to + ring / 2 - P, skipped + ring / 2 + P);
         // Transmit ring: [o-P, to-P) never written, half a ring ahead not
-        // silenced. Inferno is reading it: silence goes out.
+        // silenced. The Dante library is reading it: silence goes out.
         if (txch) zero_before(dtx_.data(), dtmask, txch, to + dtring_ / 2 - P, skipped + dtring_ / 2);
         // Receive ring: [o-3P, to-2P) would have been cleared; frames from
         // to-2P on are still to be copied.
@@ -598,7 +598,7 @@ void Engine::tick_loop() {
       zero_frames(rx, mask, rxch, next + ring / 2 - P, P);
     }
     if (txch) {
-      // Inferno reads the transmit ring by media time and never clears it:
+      // The Dante library reads the transmit ring by media time and never clears it:
       // silence the slots half a ring ahead, so a stalled tick sends
       // silence, not audio from a ring ago.
       zero_frames(dtx_.data(), dtmask, txch, next + dtring_ / 2 - P, P);

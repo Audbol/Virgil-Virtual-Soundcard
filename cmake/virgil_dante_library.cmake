@@ -1,10 +1,9 @@
-# The Dante library from virgil-dante (MIT OR Apache-2.0) in place of the
-# Dante bridge: its C interface (crates/virgil-dante-capi) built by cargo as a
-# static library, under the target name the bridge has (virgil_dante), which
-# Virgil's engine calls through include/virgil/dante_bridge.h.
+# The Dante library, virgil-dante (MIT OR Apache-2.0): its C interface
+# (crates/virgil-dante-capi) built by cargo as a static library, target
+# virgil_dante, which Virgil's engine calls through include/virgil/dante_bridge.h.
 #
-# Used when VIRGIL_DANTE_SOURCE_DIR (a CMake cache entry, or the environment
-# variable of that name) points to a checkout of virgil-dante. Native builds,
+# Built from VIRGIL_DANTE_SOURCE_DIR (a CMake cache entry, or the environment
+# variable of that name): dante/ unless set to another checkout. Native builds,
 # the MinGW-w64 cross build for Windows, the aarch64 cross build for the Pi
 # and the universal macOS build (CMAKE_OSX_ARCHITECTURES) are covered.
 if(NOT EXISTS "${VIRGIL_DANTE_SOURCE_DIR}/crates/virgil-dante-capi/Cargo.toml")

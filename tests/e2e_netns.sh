@@ -59,13 +59,13 @@ EOF
 }
 conf VirgilA virgil-e2e-a false
 conf VirgilB virgil-e2e-b true
-# Separate Inferno state per device.
+# Separate Dante library state per device.
 HOME="$work/home-a" ip netns exec vg-a "$build/virgild" -c "$work/VirgilA.conf" -i va \
   >"$work/a.log" 2>&1 &
 pids+=($!)
 # B is the clock master and its clock counts from "power-on" like a Dante
 # device's, so the transmitter A steps back by decades when it locks
-# (regression: Inferno's transmitter then ignored commands such as adding
+# (regression: the transmitter then ignored commands such as adding
 # channel 2 or stopping).
 # E2E_LOCAL_DANTE=1: something else on B's computer holds the Dante control
 # port for all addresses, as Dante Controller's service does on Windows: B

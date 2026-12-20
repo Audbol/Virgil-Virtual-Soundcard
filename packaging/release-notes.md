@@ -1,4 +1,11 @@
-**Virgil** (**V**irtual **I**nterface **R**outing **G**ateway for **I**nferno-based **L**ow-latency audio) is a free, open-source virtual soundcard for Dante® networks. It appears as a device that Dante-compatible routing software can route, and your audio apps see an ordinary soundcard (ASIO, Core Audio, ALSA). Network compatibility comes from [Inferno](https://github.com/teodly/inferno), an independent open-source project. See [CHANGELOG.md](https://github.com/Audbol/Virgil-Virtual-Soundcard/blob/HEAD/CHANGELOG.md) for what changed.
+**Virgil** (**V**irtual **I**nterface **R**outing **G**ateway for **I**nteroperable **L**ow-latency audio) is a free, open-source virtual soundcard for Dante® networks. It appears as a device that Dante-compatible routing software can route, and your audio apps see an ordinary soundcard (ASIO, Core Audio, ALSA). Network compatibility comes from virgil-dante, Virgil's own Dante-compatible library, written from public sources only. See [CHANGELOG.md](https://github.com/Audbol/Virgil-Virtual-Soundcard/blob/HEAD/CHANGELOG.md) for what changed.
+
+## New in 0.9.0
+
+- **A new Dante engine.** Virgil now speaks Dante through its own library, virgil-dante (in `dante/`, MIT or Apache-2.0), instead of Inferno.
+- **Lower latency:** about 3 ms less round trip at default settings than 0.8.7 on our test PC.
+- **Clearer route errors**, for example "access control denied" when Dante Via's access control does not allow Virgil.
+- **Updating from 0.8.x:** if Virgil's receive channels show no routes after the update, route them again once in Dante Controller.
 
 ## Downloads
 

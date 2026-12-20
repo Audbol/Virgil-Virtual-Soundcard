@@ -45,9 +45,9 @@ VIAddVersionKey "LegalCopyright" "Virgil Project"
 !define MUI_ABORTWARNING
 !define MUI_ICON "${SRC_DIR}\branding\virgil.ico"
 !define MUI_UNICON "${SRC_DIR}\branding\virgil.ico"
-!define MUI_WELCOMEPAGE_TEXT "This installs Virgil (Virtual Interface Routing Gateway for Inferno-based Low-latency audio):$\r$\n$\r$\n\
+!define MUI_WELCOMEPAGE_TEXT "This installs Virgil (Virtual Interface Routing Gateway for Interoperable Low-latency audio):$\r$\n$\r$\n\
   - virgild, a background service that appears in Dante Controller as an audio device \
-(independent; built on the open-source Inferno project)$\r$\n\
+(independent; not made or endorsed by Audinate)$\r$\n\
   - an ASIO driver named $\"Virgil$\" for your DAW$\r$\n$\r$\n\
 After installing, open Virgil Control (Start menu or desktop) to pick the \
 network interface.$\r$\n$\r$\n\

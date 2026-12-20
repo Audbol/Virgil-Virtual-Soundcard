@@ -1,8 +1,8 @@
 // The virgild audio engine: PTP media clock, the shared-memory soundcard the
-// OS drivers attach to, and the Dante device (Inferno) on the network.
+// OS drivers attach to, and the Dante device (dante/) on the network.
 //
-//   apps -> drivers -> shm client rings --tick: mix--> Dante TX ring -> Inferno -> network
-//   apps <- drivers <- shm capture ring <--tick: copy-- Dante RX ring <- Inferno <- network
+//   apps -> drivers -> shm client rings --tick: mix--> Dante TX ring -> virgil-dante -> network
+//   apps <- drivers <- shm capture ring <--tick: copy-- Dante RX ring <- virgil-dante <- network
 //
 // Every ring is indexed by the same absolute media frame (PTP time x rate),
 // so the hand-over is a copy at the same index.
@@ -43,12 +43,12 @@ struct EngineCounters {
   int64_t max_work_ns = 0;
   uint64_t work_ns_total = 0, work_ticks = 0;
   uint64_t resyncs = 0;        // media clock realigned while running (clock steps)
-  // Frames of received audio that Inferno wrote after the engine had handed
+  // Frames of received audio that the Dante library wrote after the engine had handed
   // them to the apps for the last time: arrived too late and lost.
   uint64_t rx_lost_late_samples = 0;
   int64_t max_offset_ns = 0;   // largest |PTP offset| since the last sample
   uint64_t rx_packets = 0, rx_late_packets = 0, rx_gaps = 0, rx_missing_samples = 0;
-  // rx_late_packets: older than the receive latency on arrival (Inferno). The
+  // rx_late_packets: older than the receive latency on arrival (the Dante library). The
   // engine's second copy usually still saves them: rx_lost_late_samples
   // counts what was actually lost.
   uint64_t rx_max_age_samples = 0;  // since the last sample
@@ -117,7 +117,7 @@ class Engine {
   // Picks up names the device published or that were changed from the
   // network, and hands them to the drivers. Call about once a second.
   void sync_channel_names();
-  // Releases slots of apps that died, reports the clock leader to Inferno.
+  // Releases slots of apps that died, reports the clock leader to the Dante library.
   // Call about once a second, not from the tick thread.
   void housekeeping();
   struct Rename {

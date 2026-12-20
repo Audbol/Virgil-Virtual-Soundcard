@@ -105,7 +105,7 @@ struct Config {
   uint32_t tx_lead_frames() const {
     return tx_lead_us ? us_to_frames(tx_lead_us) : 2 * period_frames();
   }
-  // Sizes of the rings shared with Inferno (frames, powers of two): at least
+  // Sizes of the rings shared with the Dante library (frames, powers of two): at least
   // ring_frames, and large enough for the receive / transmit latency, which
   // can exceed what the drivers' shared-memory ring is sized for (40 ms).
   uint32_t dante_rx_ring_frames() const;

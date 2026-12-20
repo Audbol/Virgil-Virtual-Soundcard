@@ -791,8 +791,8 @@ RemoteInfo parse_remote(const std::string& status_body) {
     @"ApplicationName" : @"Virgil",
     @"ApplicationVersion" : @VIRGIL_VERSION,
     @"Credits" : [[NSAttributedString alloc]
-        initWithString:@"Virtual Interface Routing Gateway for Inferno-based Low-latency audio.\n\nA virtual "
-                       @"soundcard for Dante® networks, built on Inferno. Independent project: not "
+        initWithString:@"Virtual Interface Routing Gateway for Interoperable Low-latency audio.\n\nA virtual "
+                       @"soundcard for Dante® networks. Independent project: not "
                        @"affiliated with or endorsed by Audinate. Dante is a registered trademark of Audinate "
                        @"Pty Ltd. Licensed under the GPLv3."],
   }];
