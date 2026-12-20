@@ -1,16 +1,17 @@
-# Rules for every session in this repository
+# Rules for work on virgil-dante (Virgil's `dante/` folder)
 
 This is a clean-room, permissively licensed (MIT OR Apache-2.0) Dante-compatible
-audio-over-IP library for Virgil. It must stay free of Inferno's copyright
-(Inferno is GPL/AGPL-licensed).
+audio-over-IP library for Virgil, kept in Virgil's repository since Virgil
+0.9.0 (before that in its own repository, Audbol/virgil-dante, whose history
+it keeps). It must stay free of Inferno's copyright (Inferno is
+GPL/AGPL-licensed). Virgil's own rules are in `../CLAUDE.md`.
 
 ## Provenance (hard rules)
 
 - **Never open, read, search, quote or paraphrase Inferno source code.** That
-  includes teodly/inferno and its forks, and in the Virgil repository
-  (Audbol/Virgil-Virtual-Soundcard) the folders `third_party/` and `bridge/`.
-  If you need Virgil's own C++ code, check out only `src/`, `include/`, `tools/`,
-  `tests/` and `docs/` with a sparse checkout, never the whole repo. If a search
+  includes teodly/inferno and its forks, and the folders `third_party/` and
+  `bridge/` in Virgil's history before 0.9.0; `../CLAUDE.md` says how to keep
+  them out of the checkout. If a search
   result or tool output shows you Inferno code anyway, stop reading it, don't use
   it, and tell the user.
 - Allowed sources are listed in `PROVENANCE.md`. The main one is netaudio
@@ -32,11 +33,10 @@ audio-over-IP library for Virgil. It must stay free of Inferno's copyright
   number from the benchmark in `docs/plan.md`.
 - Run `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` and
   `cargo test` before every push.
-- Develop on `main` unless the user says otherwise. Do not open pull requests,
-  publish releases or touch the Virgil repository unless asked.
+- Branches, pushes and releases follow `../CLAUDE.md`.
 
 ## Where to start
 
 Read `docs/plan.md` (milestones and acceptance tests), then
 `docs/protocol-facts.md`, then `include/virgil_dante.h` (the C interface Virgil
-will call).
+calls).
