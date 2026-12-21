@@ -1,0 +1,79 @@
+Virgil 0.9.0 (the release, Windows setup) on Elite1, 2026-12-21
+
+Why: 0.9.0 is the first release with virgil-dante inside and had not run on
+hardware. All over SSH; Elite1's console was idle (no one at the shop).
+
+Install
+- Before: released Virgil 0.8.7 as the service "Virgil-Elite1", config
+  C:\ProgramData\Virgil\virgil.conf: 64 x 64 channels, latency_us 4000,
+  tx_latency_us 3500, interface Ethernet, PTP follower. No receive routes
+  (route.exe ... 0 showed all 64 empty). Config and report saved first.
+- Virgil-0.9.0-win64-setup.exe from the GitHub release, SHA-256 checked
+  against the release's SHA256SUMS (ab76bf9e...4c9072), run with /S:
+  exit 0 in a few seconds. The installer stopped the service, kept
+  virgil.conf, closed the open Virgil Control window, started the service.
+  virgild.exe 7,267,328 -> 2,426,880 bytes.
+- The service came up with the same name and config: "virgil-dante 0.0.0:
+  Virgil-Elite1 on 192.168.8.227, 64 out / 64 in", media through RIO,
+  followed AVIO-DAI2's clock (preferred leader), "audio unmuted" 9 s after
+  start. virgild --status says free-run for about a minute, then ptp-locked
+  (offset -12.8 us): Virgil's own servo holds its lock decision that long,
+  as before.
+- Note: the log line prints the library's crate version, 0.0.0.
+
+On the network (mDNS, a standard-library Python query on Elite1)
+- _netaudio-arc: arcp_vers=2.7.41 arcp_min=0.2.4 router_vers=4.0.2
+  mf=virgil-dante model=virgil-dante, port 4440
+- _netaudio-cmc: id=ace2d31638240001 ... channels=0x6000004d
+  mf=virgil-dante model=virgil-dante, port 8800
+- _netaudio-dbc: dbcp1=0x1102 dbcp=0x1102, port 4455
+- channels "TX n" and default names "nn", latency_ns=1000000 fpp=16,2
+  nchan=64
+
+Routes (route.exe from the M13 kit, ARC 0x3010)
+- AVIO-DAO2 (AVIOAO2-2fc3a0) CH2 <- 01@Virgil-Elite1: 0x0009
+- Virgil-Elite1 RX 1 <- CH1@AVIOAI2-61b6ac: 0x0009
+- Virgil-Elite1 RX 3, 4 <- Dante Via's Left/Right (Elite1): 0x0060.
+  Virgil's log, once: "Elite1 (192.168.8.227) refused to send to receive
+  channel(s) 3, 4, code 0x0341: its access control does not allow
+  Virgil-Elite1 (in Dante Via: allow Virgil-Elite1 under access control)".
+  Via's apec.log: the access-control failure every 15 s (our retries).
+  Our request, sniffed: the same as the one Via accepted on 2026-12-20 but
+  for the name, flow name and media port (48 frames per packet).
+  AVIO-DAO2 CH2 routed from Via's Left got 0x0060 as well, though
+  AVIOAO2-2fc3a0 is on the allow list too: Via refuses every receiver now.
+  Its allow list is unchanged since 2026-12-20 17:23 (all six names), but
+  its saved model, rewritten at 01:40 today, no longer lists the USB
+  source the allow-list channels belong to (only "All Running
+  Applications"), while apec still advertises the source's two channels.
+  Via's own state, not ours; left as it is for the owner.
+- The service restarted (below): "3 receive route(s) restored from
+  C:\ProgramData\virgil-dante\Virgil-Elite1.routes", AVIO-DAO2 CH2 back at
+  0x0009 without being touched.
+- Afterwards all of these were cleared again (AVIO-DAO2 CH2 empty,
+  Virgil-Elite1 RX 1-4 empty); AVIO-DAO2 CH1 <- TX 1@vd-virgil, the kit's
+  loop, was not touched.
+
+Latency (the M13 kit, m13-shop.ps1 -Virgild "C:\Program Files\Virgil\
+virgild.exe": the installed 0.9.0 program as "vd-virgil", 8 x 8, the
+service stopped meanwhile; vd_tone out of TX 1 to AVIO-DAO2 CH1, cabled to
+AVIO-DAI2 CH1, routed to RX 1)
+  tick 1 ms, rx 4 ms, tx 6 ms, 120 s:
+    click +556 frames (11.58 ms), 120/120 s steady, 0 gaps
+    (2026-12-16: the M13 test build 11.58 ms 0 gaps; released 0.8.7
+    14.58 ms 0 gaps)
+    sending thread late: worst 1.8 ms; over 1 ms 147, over 2 ms 0
+  tick 0.5 ms, rx 1.5 ms, tx 2.5 ms, 1800 s:
+    click +268 frames (5.58 ms), 1801/1801 s steady, 3 gaps
+    (2026-12-17: the M13 test build 5.58 ms 0 gaps; 2026-12-18 24 h at
+    these settings 5.4 gaps an hour, most beside SSD errors)
+    network-late 4, network-send-late 4, engine-late 234; worst packet
+    age 3.6 ms; sending thread late: worst 2.5 ms, over 2 ms 2
+    the late events: 13:11:37 (before listening began), 13:26:02,
+    13:37:30, 13:38:47; Windows' System log, WHEA-Logger 17 (the SSD's
+    corrected PCIe errors): 13:26:02.922, 13:37:30.980, 13:38:48.676.
+    So each gap in the listening window comes with an SSD error.
+
+Put back: routes as found; the service running 0.9.0 with its old
+virgil.conf; the test scripts deleted from Elite1 (the saved 0.8.7 config
+and route lists stay in a folder on its desktop). Dante Via untouched.

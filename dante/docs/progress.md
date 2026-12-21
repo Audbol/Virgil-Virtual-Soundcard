@@ -5,6 +5,20 @@ hardware, captures or a machine this session did not have.
 
 ## M12: Long runs and failures (started 2026-12-17)
 
+### Virgil 0.9.0 on Elite1 (2026-12-21)
+
+The released Windows setup installed silently over 0.8.7 and kept the
+configuration (64 x 64, "Virgil-Elite1"); audio unmuted 9 s after start
+[cap] `captures/owner-shop/elite1-2026-12-21-v090.txt`. It advertises
+manufacturer and model "virgil-dante". Routes to and from the AVIOs
+connected (0x0009) and came back by themselves after a service restart.
+Dante Via refused every receiver that day, an AVIO as well as ours (0x0060,
+its access control; its saved setup had lost the source the allow list
+names); our log named Via and what to allow. The installed program in the
+M13 loop: 11.58 ms at the old defaults, 0 gaps (as the test build; 0.8.7
+was 14.58 ms); 5.58 ms at 0.5/1.5/2.5 ms for 30 minutes with 3 gaps, each
+beside one of Elite1's SSD errors.
+
 ### A tester's Dante Via refused the test build (2026-12-19 and 20)
 
 A tester's Dante Via would not send to the 0.8.8 test build on a Pi: Dante
