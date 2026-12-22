@@ -1,0 +1,23 @@
+Dante Via's permission setting, Elite1, 2026-12-21 and 22
+
+Dante Via 1.4.1.2 on Elite1 (192.168.8.227), released Virgil 0.9.0 there as
+"Virgil-Elite1". "enabled" is the field in dante-via-remote-access.json.
+
+- 12-21 13:06, enabled true, Virgil-Elite1 and AVIOAO2-2fc3a0 listed for the
+  USB source since 12-20: both refused (0x0341, shown as 0x0060). Not
+  explained.
+- 12-21 16:01, the owner switched it off (enabled false): Virgil still
+  refused through 16:32, over a restart of Via's service and of its window;
+  AVIO-DAO2 refused too (about 16:25). apec.log each time:
+  apec_txflow_action_check_access_control: finished (error=-65494)
+- 12-22 10:27, still false, source "System Sounds" (chan TXT ids 44291 and
+  44292, fpp=48,1, latency_ns=10000000): refused. Dante Controller:
+  "TX device refused the subscription. The TX device may not allow the
+  subscription because it is locked." (locked was false.)
+- 12-22 10:32:16, after the owner followed the guide's Privacy steps: the
+  file has enabled true and one entry, Virgil-Elite1 [tx] for
+  application.SYSTEM-SOUNDS.0 and .1; the older entries are gone.
+  Last refusal 10:33:08; by 10:33:34 both channels at 0x0009.
+- Virgil's report then: worst packet age 10.0 ms at 4.0 ms receive latency,
+  24 packets older than it, still played; no loss reported.
+Not checked by ear.

@@ -237,7 +237,7 @@ fn a_refusal_says_who_refused_and_why() {
     };
     assert_eq!(
         refusal_message("Virgil-Pi", &via),
-        "virgil-dante: Elite1 (192.168.8.227) refused to send to receive channel(s) 1, 2, code 0x0341: its access control does not allow Virgil-Pi (in Dante Via: allow Virgil-Pi under access control)"
+        "virgil-dante: Elite1 (192.168.8.227) refused to send to receive channel(s) 1, 2, code 0x0341: its access control does not allow Virgil-Pi (in Dante Via: click Allow in its Access Control Request for Virgil-Pi; if none appears, see Preferences > Privacy)"
     );
     let other = Refusal {
         rx: vec![3],

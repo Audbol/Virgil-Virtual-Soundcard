@@ -1000,7 +1000,7 @@ fn refusal_message(name: &str, r: &Refusal) -> String {
     let channels: Vec<String> = r.rx.iter().map(u16::to_string).collect();
     let why = match r.code {
         status::ACCESS_DENIED => format!(
-            ": its access control does not allow {name} (in Dante Via: allow {name} under access control)"
+            ": its access control does not allow {name} (in Dante Via: click Allow in its Access Control Request for {name}; if none appears, see Preferences > Privacy)"
         ),
         status::NO_CHANNEL => ": it has no such channel, or runs at another sample rate".to_string(),
         status::RESOURCE_UNAVAILABLE => ": it has no flow free, or does not take this format".to_string(),

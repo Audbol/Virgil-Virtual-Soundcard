@@ -1311,6 +1311,14 @@ on Elite1, 2026-12-19 and 20):
   while its chan TXT advertises `fpp=48,1`. Our receiver asks for the
   advertised 48 and got its flow (0x0009 on both channels). Via applied an
   allow-list change some minutes after it was saved, not at once.
+* Where the owner allows a receiver: Preferences > Privacy, "Network devices
+  require my permission ..."; ticked, Via shows an "Access Control Request"
+  pop-up at a device's first connection, and "Clear Permissions" there
+  revokes them all (Audinate's Dante Via 1.4 user guide, pages 27, 28 and
+  44: https://dev.audinate.com/GA/via/userguide-1-4/pdf/latest). The guide
+  says unticked lets every device in, but with `enabled` false Via still
+  answered 0x0341 to us and to an AVIO [cap]
+  `captures/owner-shop/elite1-2026-12-22-via-permission.txt`; cause unknown.
 * Via's chan TXT: `dbcp1=0x1200` (the AVIOs' is 0x1102; a request with
   revision 0x1102 is answered with 0x1102), `id` 43265 and 43266 for its two
   channels where its ARC 0x2000 page numbers them 1 and 2 (the TXT `id` is
