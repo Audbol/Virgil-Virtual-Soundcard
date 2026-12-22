@@ -815,6 +815,19 @@ The CPUs kept going to the same idle state, so Windows did not apply the
 limit on this machine, and the late timer stayed. No 30-minute run; the
 setting is back at 0. Left to try: processor idle off altogether, then
 dynamic tick off (a restart each way), both the owner's call.
+
+Dynamic tick off, tried 2026-12-22 with the owner's OK (`bcdedit /set
+{current} disabledynamictick yes`, a restart, then deleted and another
+restart; now as it was). `wakeups 50 0 --tick 500` on Elite1, no other
+load of ours, the owner's Chrome open afterwards (not checked before):
+
+| Dynamic tick | Late over 0.5 ms | Over 1 ms | Worst |
+|---|---|---|---|
+| On (default), before | 22,255 | 574 | 1.77 ms |
+| Off, 6 minutes after the restart | 26,926; 25,813 | 2,867; 2,949 | 1.98 ms |
+| On again, 6 minutes after the restart | 19,887; 18,379 | 702; 899 | 1.96, 1.58 ms |
+
+Off is three to five times worse over 1 ms: leave it on.
  It needs one `sudo`
 typed by the owner at the Pi, so it waits for the next visit; the Pi's
 wake-ups (step 1's last part) come from Virgil's report in the same run.
