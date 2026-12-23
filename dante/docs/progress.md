@@ -5,6 +5,23 @@ hardware, captures or a machine this session did not have.
 
 ## M12: Long runs and failures (started 2026-12-17)
 
+### A failed start is tried again; the link speed (2026-12-23)
+
+Virgil 0.9.0 on Elite1 stayed off the network after a restart of Windows:
+it started on the adapter's temporary 169.254 address, which was gone before
+mDNS bound to it (error 10049), and Virgil's daemon watched for address
+changes only while an engine ran. It now starts the engine again after 5,
+10, 20, 40, then every 60 s, and at once when the address changes. Two
+failures in network namespaces, before and after: a 169.254 address replaced
+while the start fails (before: down until the end of the run; after: up
+within 2 s of the change) and the ARC port held for 7 s (before: down; after:
+up at the second retry). Not yet seen at a real Windows boot.
+
+The interface answer (0x0011) carried link speed 0 since 0.9.0, as a tester
+reported; it now carries the adapter's (`crates/virgil-dante-capi/src/link.rs`):
+10000 read back from a veth pair on Linux, this PC's adapters right on
+Windows; the macOS code only compiled. Control only, no bench number.
+
 ### Virgil 0.9.0 on Elite1 (2026-12-21)
 
 The released Windows setup installed silently over 0.8.7 and kept the

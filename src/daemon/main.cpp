@@ -160,6 +160,7 @@ int run_daemon(virgil::DaemonContext& ctx, void (*on_started)()) {
   virgil::SharedMemory soundcard;
 
   int rc = 0;
+  int failed_starts = 0;  // in a row
   while (!g_quit) {
     virgil::Config cfg;
     {
@@ -208,6 +209,7 @@ int run_daemon(virgil::DaemonContext& ctx, void (*on_started)()) {
         ctx.status = "running";
         ctx.error.clear();
         rc = 0;
+        failed_starts = 0;
         ctx.diag.engine_started(ctx.cfg, virgil::wall_ms());
         ctx.diag.set_clock_problem(engine->clock_error(), virgil::wall_ms());
       } else {
@@ -218,14 +220,35 @@ int run_daemon(virgil::DaemonContext& ctx, void (*on_started)()) {
         // manager restarts us). With it, stay up and show the error.
         if (!panel_up) break;
         set_status("error", err.empty() ? "engine failed to start" : err);
+        ++failed_starts;
       }
     }
+    // A failed start is tried again: after 5 s, then 10, 20, 40 and every
+    // 60 s, or as soon as the interface's address changes. (At boot Windows
+    // can give the adapter a temporary 169.254 address that is gone before
+    // the engine has bound to it.)
+    const bool start_failed = !stopped && !engine && !g_quit && !ctx.reload;
+    const int retry_s = failed_starts < 5 ? 5 << (failed_starts > 0 ? failed_starts - 1 : 0) : 60;
+    int failed_s = 0;
 
     // Watchdog: if the Dante stack dies (a crash in one of its threads),
     // restart the audio engine rather than staying silent.
     int addr_gone_s = 0;
     while (!g_quit && !ctx.reload) {
       wait_reload(1000000000LL);
+      if (start_failed && !g_quit && !ctx.reload) {
+        uint32_t now_addr = 0;
+        const bool moved = interface_address(cfg.interface, &now_addr) && now_addr != addr;
+        if (moved || ++failed_s >= retry_s) {
+          if (moved)
+            VIRGIL_LOG_INFO("the network address changed from %s to %s: starting the audio engine again",
+                            virgil::ipv4_to_string(addr).c_str(), virgil::ipv4_to_string(now_addr).c_str());
+          else
+            VIRGIL_LOG_INFO("starting the audio engine again");
+          ctx.reload = true;
+          break;
+        }
+      }
       // The engine is bound to the address it started with. When that
       // address goes away (DHCP renewal, Wi-Fi joining another network, a
       // cable or adapter change), every send fails with "address not

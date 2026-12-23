@@ -44,6 +44,7 @@ use dante_net::dante_proto::routes::Latency;
 use dante_net::device::{Config, Device};
 use dante_net::sys;
 
+mod link;
 mod saved;
 mod scan;
 
@@ -300,7 +301,7 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     let rx_ring = unsafe { lent_ring(c.rx_ring, rx, c.rx_ring_frames, "receive") }?;
 
     let mut config = Config::new(interface, name, tx, rx);
-    let (mac, netmask) = adapter_of(interface);
+    let (mac, netmask, speed) = adapter_of(interface);
     match mac {
         Some(mac) => config = config.with_mac(mac),
         None => log.say(
@@ -311,6 +312,7 @@ unsafe fn start(c: &VgDanteConfig) -> io::Result<Handle> {
     if let Some(netmask) = netmask {
         config.link.netmask = netmask.octets();
     }
+    config.link.speed_mbps = speed.unwrap_or(0);
     if c.alt_port != 0 {
         // The header: the first of four ports, in the order ARC, CMC,
         // flow control, info (`docs/protocol-facts.md` section 7, "Monitoring port").
@@ -644,10 +646,10 @@ fn offset_of(theirs: impl Fn() -> i64) -> i64 {
 }
 
 /// The MAC and netmask of the adapter that has `address`.
-fn adapter_of(address: Ipv4Addr) -> (Option<[u8; 6]>, Option<Ipv4Addr>) {
+fn adapter_of(address: Ipv4Addr) -> (Option<[u8; 6]>, Option<Ipv4Addr>, Option<u32>) {
     use network_interface::{Addr, NetworkInterface, NetworkInterfaceConfig};
     let Ok(interfaces) = NetworkInterface::show() else {
-        return (None, None);
+        return (None, None, None);
     };
     let Some((interface, netmask)) = interfaces.iter().find_map(|i| {
         i.addr.iter().find_map(|a| match a {
@@ -655,7 +657,7 @@ fn adapter_of(address: Ipv4Addr) -> (Option<[u8; 6]>, Option<Ipv4Addr>) {
             _ => None,
         })
     }) else {
-        return (None, None);
+        return (None, None, None);
     };
     let mac = interface.mac_addr.as_deref().and_then(|text| {
         let bytes: Vec<u8> = text
@@ -665,7 +667,8 @@ fn adapter_of(address: Ipv4Addr) -> (Option<[u8; 6]>, Option<Ipv4Addr>) {
         let mac: [u8; 6] = bytes.try_into().ok()?;
         (mac != [0; 6]).then_some(mac)
     });
-    (mac, netmask)
+    let speed = link::speed_mbps(&interface.name, interface.index);
+    (mac, netmask, speed)
 }
 
 /// The device thread: runs the device, passes the clock leader on and
