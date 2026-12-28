@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.1
 - **Virgil starts by itself when the network is late.** If the audio engine could not start, Virgil stayed off the Dante network until it was restarted by hand. On a Windows PC this happened at boot: the network adapter still had a temporary 169.254 address, which was gone a moment later. Virgil now tries again after 5 s, then less often (at most every 60 s), and at once when the adapter's address changes.
 - **Dante Controller shows the real link speed.** Since 0.9.0 Virgil always reported its link speed as unknown.
 

@@ -15,7 +15,14 @@ changes only while an engine ran. It now starts the engine again after 5,
 failures in network namespaces, before and after: a 169.254 address replaced
 while the start fails (before: down until the end of the run; after: up
 within 2 s of the change) and the ARC port held for 7 s (before: down; after:
-up at the second retry). Not yet seen at a real Windows boot.
+up at the second retry).
+
+On Elite1 (Windows, 2026-12-28, build 2dc58cc): with another program holding
+the ARC port for 10 s, the service failed at its start and again at the 5 s
+retry, then came up at the next one, 6 s after the port was free, with its
+routes and settings, and locked to the leader. A real boot the same day came
+up at the first try (it waited 4 s for the adapter), so the 169.254 case
+itself has not been seen again on Windows.
 
 The interface answer (0x0011) carried link speed 0 since 0.9.0, as a tester
 reported; it now carries the adapter's (`crates/virgil-dante-capi/src/link.rs`):

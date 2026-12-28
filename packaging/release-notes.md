@@ -1,5 +1,11 @@
 **Virgil** (**V**irtual **I**nterface **R**outing **G**ateway for **I**nteroperable **L**ow-latency audio) is a free, open-source virtual soundcard for Dante® networks. It appears as a device that Dante-compatible routing software can route, and your audio apps see an ordinary soundcard (ASIO, Core Audio, ALSA). Network compatibility comes from virgil-dante, Virgil's own Dante-compatible library, written from public sources only. See [CHANGELOG.md](https://github.com/Audbol/Virgil-Virtual-Soundcard/blob/HEAD/CHANGELOG.md) for what changed.
 
+## New in 0.9.1
+
+- **Virgil starts by itself when the network is late.** If its first start failed, for example because Windows was still bringing up the network adapter, 0.9.0 stayed off the Dante network until it was restarted by hand. Virgil now keeps trying.
+- **Dante Controller shows the real link speed**, which 0.9.0 always reported as unknown.
+- **Open report:** one Raspberry Pi user lost some hundred milliseconds of audio every few seconds with 0.9.0. The cause is not known. If you see this, please send a report (Settings › Dropouts and diagnostics… › Save report…).
+
 ## New in 0.9.0
 
 - **A new Dante engine.** Virgil now speaks Dante through its own library, virgil-dante (in `dante/`, MIT or Apache-2.0), instead of Inferno.
