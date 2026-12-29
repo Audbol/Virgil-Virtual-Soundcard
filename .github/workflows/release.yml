@@ -196,10 +196,16 @@ jobs:
         with: { name: macos, path: "dist/*" }
 
   publish:
-    # Runs when every selected platform built; platforms left out are skipped.
+    # Runs when every selected platform built. A job GitHub finds no machine for
+    # ends as "cancelled", not "failure" (v0.9.1 went out without macOS that
+    # way), and only a run limited to one platform may skip any. A run by hand
+    # publishes only with a version, also when it is started from a tag.
     if: >-
       ${{ !cancelled() && !contains(needs.*.result, 'failure') &&
-          (startsWith(github.ref, 'refs/tags/v') ||
+          !contains(needs.*.result, 'cancelled') &&
+          (!contains(needs.*.result, 'skipped') ||
+           (github.event.inputs.platforms != '' && github.event.inputs.platforms != 'all')) &&
+          ((github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) ||
            (github.event_name == 'workflow_dispatch' && startsWith(github.event.inputs.version, 'v'))) }}
     needs: [version-check, linux-packages, linux-portable, raspberry-pi, windows, macos]
     runs-on: ubuntu-24.04
